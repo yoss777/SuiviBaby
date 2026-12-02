@@ -95,8 +95,6 @@ exports.reconcileAccessIndexNightly = adminMaintenance.reconcileAccessIndexNight
 const mediaPhotos = require("./src/media/photos");
 exports.deletePhotoThumbnail = mediaPhotos.deletePhotoThumbnail;
 exports.generatePhotoThumbnail = mediaPhotos.generatePhotoThumbnail;
-exports.mirrorLegacyPhotoDelete = mediaPhotos.mirrorLegacyPhotoDelete;
-exports.mirrorLegacyPhotoUpload = mediaPhotos.mirrorLegacyPhotoUpload;
 
 const sharedPhotos = require("./src/shared/photos");
 exports.photoRefToPath = sharedPhotos.photoRefToPath;

@@ -84,13 +84,22 @@ second chargement à chaque affichage).
 6. **Transition** : le miroir couvre les anciennes versions (elles écrivent et
    suppriment encore aux États-Unis). Fin quand la version minimale imposée
    (`AppUpdateManager`) est celle de l'étape 3.
-7. **Bascule finale** : relancer le script (vérification), retirer
-   `LEGACY_STORAGE_BUCKET` des suppressions côté app et fonctions, supprimer les
-   deux fonctions miroir.
+7. ✅ **Bascule finale** (2026-12-02) : script relancé (« 0 à copier », 52 objets US,
+   54 UE, « 0 URL à réécrire ») ; aucune lecture ni écriture sur le bucket US depuis
+   le 2026-11-02 (métrique `storage.googleapis.com/api/request_count`, seuls les
+   listages du contrôle hebdomadaire). Fonctions miroir et paramètre
+   `LEGACY_PHOTOS_BUCKET` retirés ; l'app ne vise plus que le bucket UE (au prochain
+   build). Les fonctions **continuent** d'effacer les copies US (comptes, enfants,
+   modération) jusqu'à l'étape 9, pour qu'une demande d'effacement n'en laisse
+   aucune.
 8. **Textes** : politiques de confidentialité du site et de l'app, « photos
    stockées dans l'UE (europe-west1) » ; retirer le transfert US pour les photos.
-9. **Supprimer l'ancien bucket** après 30 jours sans accès, en purgeant les
-   objets orphelins.
+9. **Supprimer l'ancien bucket** (2026-12-16, accord de Yoss du 2026-12-02) : d'abord
+   retirer `legacyPhotosBucket()` de `photoBuckets()` (`functions/lib/projectConfig.js`)
+   et déployer, puis relancer le script, purger les objets orphelins, supprimer le
+   bucket, enfin retirer la cible `legacy` de `firebase.json` et `.firebaserc`. Les
+   versions installées de l'app tolèrent le bucket absent (404 traité comme un succès
+   dans `photoCleanup.ts`).
 
 ## Retour arrière
 

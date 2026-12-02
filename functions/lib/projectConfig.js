@@ -11,8 +11,6 @@ const { defineString } = require("firebase-functions/params");
 
 /** Bucket EU des photos (déclencheurs `generatePhotoThumbnail`, `deletePhotoThumbnail`). */
 const PHOTOS_BUCKET_PARAM = defineString("PHOTOS_BUCKET");
-/** Ancien bucket par défaut (déclencheurs `mirrorLegacyPhoto*`). */
-const LEGACY_PHOTOS_BUCKET_PARAM = defineString("LEGACY_PHOTOS_BUCKET");
 
 /** Identifiant du projet déployé ; lève plutôt que de deviner un projet. */
 function projectId() {
@@ -32,9 +30,14 @@ function photosBucket() {
   return process.env.PHOTOS_BUCKET || `${projectId()}-photos-eu`;
 }
 
-/** Ancien bucket par défaut du projet. */
+/**
+ * Ancien bucket US par défaut du projet. Plus aucune écriture depuis le
+ * 2026-11-02 ; il reste visé par les suppressions (comptes, enfants, photos)
+ * jusqu'à sa suppression (SUIVI_ACTIONS 1.9, 2026-12-16), pour que ses copies
+ * ne survivent pas à une demande d'effacement. À retirer juste avant 1.9.
+ */
 function legacyPhotosBucket() {
-  return process.env.LEGACY_PHOTOS_BUCKET || `${projectId()}.firebasestorage.app`;
+  return `${projectId()}.firebasestorage.app`;
 }
 
 /** Tous les buckets de photos (une suppression doit les viser tous). */
@@ -49,7 +52,6 @@ function functionsBaseUrl() {
 
 module.exports = {
   PHOTOS_BUCKET_PARAM,
-  LEGACY_PHOTOS_BUCKET_PARAM,
   projectId,
   photosBucket,
   legacyPhotosBucket,
