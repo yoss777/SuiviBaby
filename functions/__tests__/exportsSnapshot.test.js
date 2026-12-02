@@ -99,12 +99,12 @@ describe("exports snapshot (deployed function names, triggers, options)", () => 
     expect(actual).toEqual(expected);
   });
 
-  it("exports every function in europe-west1 except the legacy-bucket mirrors", () => {
+  it("exports every function in europe-west1 (legacy US mirrors removed, SUIVI 1.8)", () => {
     const regions = Object.entries(actual)
       .filter(([, e]) => e.region)
       .filter(([, e]) => !e.region.includes("europe-west1"))
       .map(([n]) => n);
-    expect(regions).toEqual(["mirrorLegacyPhotoDelete", "mirrorLegacyPhotoUpload"]);
+    expect(regions).toEqual([]);
   });
 
   it("par défaut, aucun callable n'impose App Check (surveillance seule)", () => {

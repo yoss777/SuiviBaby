@@ -26,7 +26,10 @@ admin.initializeApp({
 });
 
 const db = admin.firestore();
-const bucket = admin.storage().bucket();
+// Photos : bucket UE, plus l'ancien bucket US tant qu'il existe (SUIVI 1.9,
+// suppression prévue le 2026-12-16 ; retirer alors LEGACY_BUCKET). Une demande
+// d'effacement ne doit laisser aucune copie.
+const PHOTO_BUCKETS = ["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"];
 
 const CHILD_COLLECTIONS = [
   "events",
@@ -105,10 +108,20 @@ async function removeChildFromUsers(userIds) {
 
 async function deleteStoragePrefix(prefix) {
   if (isDryRun) return 0;
-  const [files] = await bucket.getFiles({ prefix });
-  if (!files.length) return 0;
-  await Promise.all(files.map((file) => file.delete().catch(() => null)));
-  return files.length;
+  let count = 0;
+  for (const name of PHOTO_BUCKETS) {
+    let files;
+    try {
+      [files] = await admin.storage().bucket(name).getFiles({ prefix });
+    } catch (error) {
+      // Bucket supprimé (après 1.9) : rien à effacer. Toute autre erreur est signalée.
+      if (error?.code === 404) continue;
+      throw error;
+    }
+    await Promise.all(files.map((file) => file.delete().catch(() => null)));
+    count += files.length;
+  }
+  return count;
 }
 
 async function run() {

@@ -238,34 +238,6 @@
   "handleReportCreated": {
     "nonTrigger": "function"
   },
-  "mirrorLegacyPhotoDelete": {
-    "platform": "gcfv2",
-    "region": [
-      "us-central1"
-    ],
-    "labels": {},
-    "eventTrigger": {
-      "eventType": "google.cloud.storage.object.v1.deleted",
-      "eventFilters": {
-        "bucket": "params.LEGACY_PHOTOS_BUCKET"
-      },
-      "retry": false
-    }
-  },
-  "mirrorLegacyPhotoUpload": {
-    "platform": "gcfv2",
-    "region": [
-      "us-central1"
-    ],
-    "labels": {},
-    "eventTrigger": {
-      "eventType": "google.cloud.storage.object.v1.finalized",
-      "eventFilters": {
-        "bucket": "params.LEGACY_PHOTOS_BUCKET"
-      },
-      "retry": false
-    }
-  },
   "onReportCreated": {
     "platform": "gcfv2",
     "region": [
@@ -514,11 +486,11 @@
     }
   },
   "resolveReport": {
+    "maxInstances": 2,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
     ],
-    "maxInstances": 2,
     "secretEnvironmentVariables": [
       {
         "key": "RESEND_API_KEY"
@@ -617,11 +589,11 @@
     }
   },
   "setAdminClaim": {
+    "maxInstances": 2,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
     ],
-    "maxInstances": 2,
     "secretEnvironmentVariables": [
       {
         "key": "INITIAL_ADMIN_EMAIL"
