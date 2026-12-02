@@ -97,7 +97,15 @@ second chargement à chaque affichage).
 9. **Supprimer l'ancien bucket** (2026-12-16, accord de Yoss du 2026-12-02) : d'abord
    retirer `legacyPhotosBucket()` de `photoBuckets()` (`functions/lib/projectConfig.js`)
    et déployer, puis relancer le script, purger les objets orphelins, supprimer le
-   bucket, enfin retirer la cible `legacy` de `firebase.json` et `.firebaserc`. Les
+   bucket, enfin retirer la cible `legacy` de `firebase.json` et `.firebaserc`.
+   Avant la suppression, scan en lecture seule des autres références possibles au
+   bucket US (URL `firebasestorage.googleapis.com/v0/b/<bucket US>`, `gs://<bucket US>`,
+   `storage.googleapis.com/<bucket US>`) : `events.photos` et `photoPath` (supprimés
+   logiquement compris), `content_reports.photoPath`, `children` (`photoUrl`, `photoUri`,
+   `photo`), `users` et `users_public` (`photoURL`), `baby_attachment_requests`
+   (`babyData.photoUri`) ; et liste des objets US absents du bucket UE. Retirer aussi
+   l'ancien bucket de `scripts/deleteChildAdmin.js` et mettre à jour
+   `app/settings/privacy.tsx` (mention d'anciennes photos aux États-Unis). Les
    versions installées de l'app tolèrent le bucket absent (404 traité comme un succès
    dans `photoCleanup.ts`).
 
