@@ -813,7 +813,7 @@ export default function StatsScreen() {
       return (
         Object.entries(lieux)
           .filter(([_, v]) => v > 0)
-          .map(([k, v]) => `${locLabel[k] || k}: ${v}`)
+          .map(([k, v]) => `${escapeHtml(locLabel[k] || k)}: ${v}`)
           .join(", ") || "—"
       );
     };

@@ -7,7 +7,9 @@
 // Lignes rouges : aucune interprétation clinique. On restitue ce qui a été saisi
 // (valeurs, dates, plages de percentiles OMS), jamais « normal », « anormal »,
 // « alerte ». Jours découpés en jours LOCAUX du calendrier (jamais des tranches
-// de 24 h en millisecondes : faux au changement d'heure).
+// de 24 h en millisecondes : faux au changement d'heure). La couverture est
+// mesurée PAR DOMAINE (alimentation, couches, sommeil) : un jour où seule une
+// température a été saisie n'est pas un jour à « 0 tétée ».
 
 import {
   OMS_MAX_DAY,
@@ -36,7 +38,8 @@ export type CaregiverRole = "parent" | "proche" | "nounou";
 export interface ReportChild {
   name: string;
   birthDate: DateLike;
-  sex?: OMSSex | null;
+  /** Sexe de la fiche ; toute autre valeur que male/female = pas de repères OMS. */
+  sex?: string | null;
   allergies?: unknown;
   /** Terme de naissance en semaines d'aménorrhée, s'il est renseigné. */
   termWeeks?: number | null;
@@ -48,6 +51,7 @@ export interface PediatricReportInput {
   events: ReportEvent[];
   /** Mesures de croissance depuis la naissance (pour les courbes et le tableau). */
   growthEvents: ReportEvent[];
+  /** Bornes ramenées aux jours locaux entiers (début du premier, fin du dernier). */
   period: { from: Date; to: Date };
   generatedAt: Date;
   /** Rôle de chaque auteur (uid → rôle) ; seuls les rôles apparaissent, jamais les noms. */
@@ -66,6 +70,7 @@ export interface GrowthRow {
   date: Date;
   ageDays: number;
   ageLabel: string;
+  isBirth: boolean;
   poidsKg?: number;
   tailleCm?: number;
   teteCm?: number;
@@ -77,27 +82,37 @@ export interface GrowthPoint {
   value: number;
 }
 
-export interface DailyFeeding {
+/** Une journée ; `null` = domaine non saisi ce jour-là (jamais 0). */
+export interface DailyRow {
   dayKey: string;
   date: Date;
-  /** false : aucune saisie ce jour-là (« non saisi », jamais 0). */
-  hasEntries: boolean;
-  tetees: number;
-  laitInfantileMl: number;
-  laitMaternelBiberonMl: number;
-  solides: number;
+  feeding: {
+    tetees: number;
+    laitInfantileMl: number;
+    laitMaternelBiberonMl: number;
+    biberonNonPreciseMl: number;
+    autresBiberonsMl: number;
+    solides: number;
+  } | null;
+  diapers: { mictions: number; selles: number } | null;
+  sleep: { totalMin: number; nightMin: number; napMin: number; unspecifiedMin: number } | null;
 }
 
 export interface WeeklyAverages {
   label: string;
-  daysWithEntries: number;
+  feedingDays: number;
+  diaperDays: number;
+  sleepDays: number;
   teteesPerDay: number | null;
   laitInfantileMlPerDay: number | null;
   laitMaternelBiberonMlPerDay: number | null;
+  biberonNonPreciseMlPerDay: number | null;
   solidesPerDay: number | null;
   mictionsPerDay: number | null;
   sellesPerDay: number | null;
   sleepMinutesPerDay: number | null;
+  nightMinutesPerDay: number | null;
+  napMinutesPerDay: number | null;
 }
 
 export interface PediatricReportModel {
@@ -115,9 +130,14 @@ export interface PediatricReportModel {
     daysInPeriod: number;
     daysWithEntries: number;
     daysWithoutEntries: number;
+    feedingDays: number;
+    diaperDays: number;
+    sleepDays: number;
+    incompleteSleeps: number;
+    excludedEntries: number;
     pendingCount: number;
   };
-  /** 5 lignes chiffrées, sans commentaire. */
+  /** Lignes chiffrées, sans commentaire. */
   summary: { label: string; value: string }[];
   growth: {
     rows: GrowthRow[];
@@ -129,30 +149,33 @@ export interface PediatricReportModel {
   symptoms: { date: Date; symptomes: string[]; intensite?: string }[];
   medications: { date: Date; nom: string; dosage?: string; voie?: string }[];
   immunizations: { date: Date; kind: "vaccin" | "vitamine"; nom: string; dosage?: string }[];
-  feeding: {
-    weekly: WeeklyAverages[];
-    last7Days: DailyFeeding[];
-    newFoods: { date: Date; nom: string; reaction?: string; allergenes: string[] }[];
-  };
-  diapers: { stoolColors: { couleur: string; count: number }[] };
-  sleep: { cododoCount: number };
+  daily: DailyRow[];
+  weekly: WeeklyAverages[];
+  last7Days: DailyRow[];
+  newFoods: { date: Date; nom: string; reaction?: string; allergenes: string[] }[];
+  stoolColors: { couleur: string; count: number }[];
+  cododoCount: number;
   parentNotes: string;
 }
 
 export const MAX_PARENT_NOTES_CHARS = 2000;
+/** Terme en dessous duquel une naissance est prématurée (semaines d'aménorrhée). */
+export const PRETERM_WEEKS = 37;
 
 // ---------------------------------------------------------------------------
 // Dates et jours locaux
 // ---------------------------------------------------------------------------
 
+const validDate = (d: Date): Date | null => (Number.isNaN(d.getTime()) ? null : d);
+
 export function toDate(value: DateLike | undefined | null): Date | null {
   if (value == null) return null;
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (value instanceof Date) return validDate(value);
   if (typeof value === "object" && typeof (value as { toDate?: unknown }).toDate === "function") {
-    return (value as { toDate: () => Date }).toDate();
+    const d = (value as { toDate: () => Date }).toDate();
+    return d instanceof Date ? validDate(d) : null;
   }
-  const d = new Date(value as string | number);
-  return Number.isNaN(d.getTime()) ? null : d;
+  return validDate(new Date(value as string | number));
 }
 
 /** Clé du jour LOCAL (AAAA-MM-JJ), insensible au changement d'heure. */
@@ -163,11 +186,14 @@ export function localDayKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export const startOfLocalDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+export const endOfLocalDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+
 /** Jours locaux de la période, du jour de `from` au jour de `to` inclus. */
 export function localDaysBetween(from: Date, to: Date): Date[] {
   const days: Date[] = [];
-  const cursor = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-  const last = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  const cursor = startOfLocalDay(from);
+  const last = startOfLocalDay(to);
   while (cursor.getTime() <= last.getTime()) {
     days.push(new Date(cursor));
     cursor.setDate(cursor.getDate() + 1); // jour calendaire, pas 24 h
@@ -182,28 +208,39 @@ export function ageInDays(birth: Date, at: Date): number {
   return Math.round((b - a) / 86_400_000);
 }
 
+const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+
+/** Même jour du mois que la naissance, borné à la fin du mois (né le 31 → 28/29/30). */
+function monthAnniversary(birth: Date, months: number): Date {
+  const target = new Date(birth.getFullYear(), birth.getMonth() + months, 1);
+  const day = Math.min(birth.getDate(), daysInMonth(target.getFullYear(), target.getMonth()));
+  return new Date(target.getFullYear(), target.getMonth(), day);
+}
+
 /** « 3 mois et 12 jours », « 1 an et 2 mois », « 9 jours ». */
 export function formatAge(birth: Date, at: Date): string {
+  if (ageInDays(birth, at) < 0) return "0 jour";
   let months = (at.getFullYear() - birth.getFullYear()) * 12 + (at.getMonth() - birth.getMonth());
-  if (at.getDate() < birth.getDate()) months -= 1;
-  if (months < 0) return "0 jour";
-  const anchor = new Date(birth.getFullYear(), birth.getMonth() + months, birth.getDate());
-  const days = Math.max(0, ageInDays(anchor, at));
+  if (startOfLocalDay(monthAnniversary(birth, months)) > startOfLocalDay(at)) months -= 1;
+  months = Math.max(0, months);
+  const days = Math.max(0, ageInDays(monthAnniversary(birth, months), at));
   const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
   if (months === 0) return plural(days, "jour", "jours");
   if (months < 24) {
-    return days > 0
-      ? `${plural(months, "mois", "mois")} et ${plural(days, "jour", "jours")}`
-      : plural(months, "mois", "mois");
+    return days > 0 ? `${months} mois et ${plural(days, "jour", "jours")}` : `${months} mois`;
   }
   const years = Math.floor(months / 12);
   const rest = months % 12;
-  return rest > 0 ? `${plural(years, "an", "ans")} et ${plural(rest, "mois", "mois")}` : plural(years, "an", "ans");
+  return rest > 0 ? `${plural(years, "an", "ans")} et ${rest} mois` : plural(years, "an", "ans");
 }
 
 // ---------------------------------------------------------------------------
 // Percentiles OMS : plage seulement (D8), jamais un percentile calculé
 // ---------------------------------------------------------------------------
+
+export function normalizeSex(value: unknown): OMSSex | null {
+  return value === "male" || value === "female" ? value : null;
+}
 
 export function omsBand(
   sex: OMSSex | null | undefined,
@@ -211,10 +248,11 @@ export function omsBand(
   ageDays: number,
   value: number | undefined,
 ): string | undefined {
-  if (!sex || value == null || !Number.isFinite(value)) return undefined;
+  const s = normalizeSex(sex);
+  if (!s || value == null || !Number.isFinite(value) || !Number.isFinite(ageDays)) return undefined;
   const day = Math.round(ageDays);
   if (day < 0 || day > OMS_MAX_DAY) return undefined;
-  const t = OMS_PERCENTILES[sex][metric];
+  const t = OMS_PERCENTILES[s][metric];
   if (value < t.p3[day]) return "inférieur à P3";
   if (value < t.p15[day]) return "entre P3 et P15";
   if (value <= t.p85[day]) return "entre P15 et P85";
@@ -231,28 +269,34 @@ const num = (v: unknown): number | undefined =>
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;
 
-function sleepMinutes(e: ReportEvent): number {
+/** Durée d'un sommeil en minutes ; null s'il est en cours ou incomplet. */
+function sleepMinutes(e: ReportEvent): number | null {
   const duree = num(e.duree);
   if (duree != null && duree > 0) return duree;
   const start = toDate(e.heureDebut as DateLike);
   const end = toDate(e.heureFin as DateLike);
   if (start && end && end > start) return Math.round((end.getTime() - start.getTime()) / 60_000);
-  return 0; // en cours ou incomplet : non compté
+  return null;
 }
+
+const FEEDING = new Set(["tetee", "biberon", "solide"]);
+const DIAPERS = new Set(["miction", "selle", "couche"]);
 
 const avg = (total: number, days: number) => (days > 0 ? total / days : null);
 
 export function buildPediatricReport(input: PediatricReportInput): PediatricReportModel {
-  const { child, period, generatedAt } = input;
+  const { child, generatedAt } = input;
+  const period = { from: startOfLocalDay(input.period.from), to: endOfLocalDay(input.period.to) };
   const birth = toDate(child.birthDate) ?? period.from;
-  const sex = child.sex ?? null;
+  const sex = normalizeSex(child.sex);
+  let excludedEntries = 0;
 
   const inPeriod = input.events
     .map((e) => ({ e, d: toDate(e.date) }))
     .filter((x): x is { e: ReportEvent; d: Date } => !!x.d && x.d >= period.from && x.d <= period.to)
     .sort((a, b) => a.d.getTime() - b.d.getTime());
 
-  // --- Jours et qualité des données
+  // --- Jours
   const days = localDaysBetween(period.from, period.to);
   const byDay = new Map<string, { e: ReportEvent; d: Date }[]>();
   for (const day of days) byDay.set(localDayKey(day), []);
@@ -263,101 +307,85 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
   const roles = new Set<CaregiverRole>();
   for (const { e } of inPeriod) {
     const role = e.userId ? input.authorRoles?.[e.userId] : undefined;
-    if (role) roles.add(role);
+    if (role === "parent" || role === "proche" || role === "nounou") roles.add(role);
   }
 
-  // --- Par jour : alimentation, couches, sommeil
-  type Day = DailyFeeding & { mictions: number; selles: number; sleepMin: number; hasEntries: boolean };
-  const daily: Day[] = days.map((date) => {
+  // --- Par jour, par domaine
+  let incompleteSleeps = 0;
+  const daily: DailyRow[] = days.map((date) => {
     const list = byDay.get(localDayKey(date)) ?? [];
-    const row: Day = {
-      dayKey: localDayKey(date),
-      date,
-      tetees: 0,
-      laitInfantileMl: 0,
-      laitMaternelBiberonMl: 0,
-      solides: 0,
-      mictions: 0,
-      selles: 0,
-      sleepMin: 0,
-      hasEntries: list.length > 0,
-    };
+    const row: DailyRow = { dayKey: localDayKey(date), date, feeding: null, diapers: null, sleep: null };
     for (const { e } of list) {
-      switch (e.type) {
-        case "tetee":
-          row.tetees += 1;
-          break;
-        case "biberon": {
+      if (FEEDING.has(e.type)) {
+        row.feeding ??= {
+          tetees: 0, laitInfantileMl: 0, laitMaternelBiberonMl: 0,
+          biberonNonPreciseMl: 0, autresBiberonsMl: 0, solides: 0,
+        };
+        const f = row.feeding;
+        if (e.type === "tetee") f.tetees += 1;
+        else if (e.type === "solide") f.solides += 1;
+        else {
           const ml = num(e.quantite) ?? 0;
-          if (e.typeBiberon === "lait_maternel") row.laitMaternelBiberonMl += ml;
-          else if (e.typeBiberon === undefined || e.typeBiberon === "lait_infantile") row.laitInfantileMl += ml;
-          break;
+          if (e.typeBiberon === "lait_infantile") f.laitInfantileMl += ml;
+          else if (e.typeBiberon === "lait_maternel") f.laitMaternelBiberonMl += ml;
+          else if (e.typeBiberon == null || e.typeBiberon === "") f.biberonNonPreciseMl += ml;
+          else f.autresBiberonsMl += ml;
         }
-        case "solide":
-          row.solides += 1;
-          break;
-        case "miction":
-          row.mictions += 1;
-          break;
-        case "selle":
-          row.selles += 1;
-          break;
-        case "sommeil":
-          row.sleepMin += sleepMinutes(e); // rattaché au jour de début
-          break;
+      } else if (DIAPERS.has(e.type)) {
+        row.diapers ??= { mictions: 0, selles: 0 };
+        if (e.type === "selle") row.diapers.selles += 1;
+        else row.diapers.mictions += 1; // miction, ou ancien type « couche » sans détail
+      } else if (e.type === "sommeil") {
+        const min = sleepMinutes(e);
+        if (min == null) {
+          incompleteSleeps += 1;
+          continue;
+        }
+        row.sleep ??= { totalMin: 0, nightMin: 0, napMin: 0, unspecifiedMin: 0 };
+        row.sleep.totalMin += min; // rattaché au jour de début
+        if (e.isNap === true) row.sleep.napMin += min;
+        else if (e.isNap === false) row.sleep.nightMin += min;
+        else row.sleep.unspecifiedMin += min;
       }
     }
     return row;
   });
 
-  // --- Moyennes par semaine (sur les jours saisis seulement)
+  // --- Moyennes par semaine, chaque domaine sur SES jours saisis
+  const weeklyOf = (chunk: DailyRow[], label: string): WeeklyAverages => {
+    const fd = chunk.filter((d) => d.feeding);
+    const dd = chunk.filter((d) => d.diapers);
+    const sd = chunk.filter((d) => d.sleep);
+    const sf = (k: keyof NonNullable<DailyRow["feeding"]>) => fd.reduce((s, d) => s + d.feeding![k], 0);
+    const sdia = (k: keyof NonNullable<DailyRow["diapers"]>) => dd.reduce((s, d) => s + d.diapers![k], 0);
+    const ss = (k: keyof NonNullable<DailyRow["sleep"]>) => sd.reduce((s, d) => s + d.sleep![k], 0);
+    return {
+      label,
+      feedingDays: fd.length,
+      diaperDays: dd.length,
+      sleepDays: sd.length,
+      teteesPerDay: avg(sf("tetees"), fd.length),
+      laitInfantileMlPerDay: avg(sf("laitInfantileMl"), fd.length),
+      laitMaternelBiberonMlPerDay: avg(sf("laitMaternelBiberonMl"), fd.length),
+      biberonNonPreciseMlPerDay: avg(sf("biberonNonPreciseMl"), fd.length),
+      solidesPerDay: avg(sf("solides"), fd.length),
+      mictionsPerDay: avg(sdia("mictions"), dd.length),
+      sellesPerDay: avg(sdia("selles"), dd.length),
+      sleepMinutesPerDay: avg(ss("totalMin"), sd.length),
+      nightMinutesPerDay: avg(ss("nightMin"), sd.length),
+      napMinutesPerDay: avg(ss("napMin"), sd.length),
+    };
+  };
+  const multiYear = period.from.getFullYear() !== period.to.getFullYear();
   const weekly: WeeklyAverages[] = [];
   for (let i = 0; i < daily.length; i += 7) {
     const chunk = daily.slice(i, i + 7);
-    const saisis = chunk.filter((d) => d.hasEntries);
-    const n = saisis.length;
-    const sum = (k: keyof Day) => saisis.reduce((s, d) => s + (d[k] as number), 0);
     const first = chunk[0].date;
     const last = chunk[chunk.length - 1].date;
-    weekly.push({
-      label: `${formatShortDate(first)} – ${formatShortDate(last)}`,
-      daysWithEntries: n,
-      teteesPerDay: avg(sum("tetees"), n),
-      laitInfantileMlPerDay: avg(sum("laitInfantileMl"), n),
-      laitMaternelBiberonMlPerDay: avg(sum("laitMaternelBiberonMl"), n),
-      solidesPerDay: avg(sum("solides"), n),
-      mictionsPerDay: avg(sum("mictions"), n),
-      sellesPerDay: avg(sum("selles"), n),
-      sleepMinutesPerDay: avg(sum("sleepMin"), n),
-    });
+    const fmt = (d: Date) => formatShortDate(d) + (multiYear ? ` ${d.getFullYear()}` : "");
+    weekly.push(weeklyOf(chunk, `${fmt(first)} – ${fmt(last)}`));
   }
-
-  const last7Days: DailyFeeding[] = daily.slice(-7).map((d) => ({
-    dayKey: d.dayKey,
-    date: d.date,
-    hasEntries: d.hasEntries,
-    tetees: d.tetees,
-    laitInfantileMl: d.laitInfantileMl,
-    laitMaternelBiberonMl: d.laitMaternelBiberonMl,
-    solides: d.solides,
-  }));
-
-  // --- Synthèse chiffrée (période entière, jours saisis)
-  const saisis = daily.filter((d) => d.hasEntries);
-  const n = saisis.length;
-  const total = (k: keyof Day) => saisis.reduce((s, d) => s + (d[k] as number), 0);
-  const fmtAvg = (v: number | null, unit: string, decimals = 1) =>
-    v == null ? "non renseigné" : `${formatNumber(v, decimals)}${unit ? ` ${unit}` : ""} par jour`;
-  const summary = [
-    { label: "Tétées", value: fmtAvg(avg(total("tetees"), n), "") },
-    { label: "Lait infantile (biberon)", value: fmtAvg(avg(total("laitInfantileMl"), n), "ml", 0) },
-    { label: "Couches mouillées", value: fmtAvg(avg(total("mictions"), n), "") },
-    { label: "Selles", value: fmtAvg(avg(total("selles"), n), "") },
-    {
-      label: "Sommeil",
-      value: n > 0 ? `${formatDuration(total("sleepMin") / n)} par jour` : "non renseigné",
-    },
-  ];
+  const whole = weeklyOf(daily, "période");
 
   // --- Croissance (depuis la naissance)
   const growthRows: GrowthRow[] = input.growthEvents
@@ -376,7 +404,10 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
       if (bp) bands.poids = bp;
       if (bt) bands.taille = bt;
       if (bh) bands.tete = bh;
-      return { date: d, ageDays, ageLabel: formatAge(birth, d), poidsKg, tailleCm, teteCm, bands };
+      return {
+        date: d, ageDays, ageLabel: formatAge(birth, d), isBirth: ageDays === 0,
+        poidsKg, tailleCm, teteCm, bands,
+      };
     })
     .filter((r) => r.poidsKg != null || r.tailleCm != null || r.teteCm != null);
 
@@ -385,47 +416,91 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
       .filter((r) => r[k] != null && r.ageDays >= 0 && r.ageDays <= OMS_MAX_DAY)
       .map((r) => ({ ageDays: r.ageDays, value: r[k] as number }));
 
-  // --- Santé
-  const temperatures = inPeriod
-    .filter(({ e }) => e.type === "temperature" && num(e.valeur) != null)
-    .map(({ e, d }) => ({ date: d, valeur: num(e.valeur) as number, modePrise: str(e.modePrise) }));
-  const symptoms = inPeriod
-    .filter(({ e }) => e.type === "symptome")
-    .map(({ e, d }) => ({
-      date: d,
-      symptomes: Array.isArray(e.symptomes) ? (e.symptomes as unknown[]).map(String).filter(Boolean) : [],
-      intensite: str(e.intensite),
-    }));
-  const medications = inPeriod
-    .filter(({ e }) => e.type === "medicament" && str(e.nomMedicament))
-    .map(({ e, d }) => ({ date: d, nom: str(e.nomMedicament) as string, dosage: str(e.dosage), voie: str(e.voie) }));
-  const immunizations = inPeriod
-    .filter(({ e }) => (e.type === "vaccin" && str(e.nomVaccin)) || (e.type === "vitamine" && str(e.nomVitamine)))
-    .map(({ e, d }) => ({
-      date: d,
-      kind: e.type as "vaccin" | "vitamine",
-      nom: (e.type === "vaccin" ? str(e.nomVaccin) : str(e.nomVitamine)) as string,
-      dosage: str(e.dosage),
-    }));
-
-  const newFoods = inPeriod
-    .filter(({ e }) => e.type === "solide" && e.nouveauAliment === true)
-    .map(({ e, d }) => ({
-      date: d,
-      nom: str(e.nomNouvelAliment) ?? str(e.ingredients) ?? "non précisé",
-      reaction: str(e.reaction),
-      allergenes: Array.isArray(e.allergenes) ? (e.allergenes as unknown[]).map(String).filter(Boolean) : [],
-    }));
-
-  // Couleurs des selles telles que saisies (D9), sans commentaire.
+  // --- Santé (les saisies inexploitables sont comptées, jamais cachées)
+  const temperatures: PediatricReportModel["temperatures"] = [];
+  const symptoms: PediatricReportModel["symptoms"] = [];
+  const medications: PediatricReportModel["medications"] = [];
+  const immunizations: PediatricReportModel["immunizations"] = [];
+  const newFoods: PediatricReportModel["newFoods"] = [];
   const colors = new Map<string, number>();
-  for (const { e } of inPeriod) {
-    if (e.type !== "selle") continue;
-    const c = str(e.couleur);
-    if (c) colors.set(c, (colors.get(c) ?? 0) + 1);
+  let cododoCount = 0;
+
+  for (const { e, d } of inPeriod) {
+    switch (e.type) {
+      case "temperature": {
+        const valeur = num(e.valeur);
+        if (valeur == null) excludedEntries += 1;
+        else temperatures.push({ date: d, valeur, modePrise: str(e.modePrise) });
+        break;
+      }
+      case "symptome":
+        symptoms.push({
+          date: d,
+          symptomes: Array.isArray(e.symptomes) ? (e.symptomes as unknown[]).map(String).filter(Boolean) : [],
+          intensite: str(e.intensite),
+        });
+        break;
+      case "medicament": {
+        const nom = str(e.nomMedicament);
+        if (!nom) excludedEntries += 1;
+        else medications.push({ date: d, nom, dosage: str(e.dosage), voie: str(e.voie) });
+        break;
+      }
+      case "vaccin":
+      case "vitamine": {
+        const nom = e.type === "vaccin" ? str(e.nomVaccin) : str(e.nomVitamine);
+        if (!nom) excludedEntries += 1;
+        else immunizations.push({ date: d, kind: e.type, nom, dosage: str(e.dosage) });
+        break;
+      }
+      case "solide":
+        if (e.nouveauAliment === true) {
+          newFoods.push({
+            date: d,
+            nom: str(e.nomNouvelAliment) ?? str(e.ingredients) ?? "non précisé",
+            reaction: str(e.reaction),
+            allergenes: Array.isArray(e.allergenes) ? (e.allergenes as unknown[]).map(String).filter(Boolean) : [],
+          });
+        }
+        break;
+      case "selle": {
+        const c = str(e.couleur); // telle que saisie (D9), sans commentaire
+        if (c) colors.set(c, (colors.get(c) ?? 0) + 1);
+        break;
+      }
+      case "sommeil":
+        if (e.location === "cododo") cododoCount += 1;
+        break;
+    }
   }
 
-  const cododoCount = inPeriod.filter(({ e }) => e.type === "sommeil" && e.location === "cododo").length;
+  // --- Synthèse chiffrée (période entière, chaque domaine sur ses jours saisis)
+  const perDay = (v: number | null, unit: string, decimals = 1) =>
+    v == null ? "non renseigné" : `${formatNumber(v, decimals)}${unit ? ` ${unit}` : ""} par jour`;
+  const lastWeight = [...growthRows].reverse().find((r) => r.poidsKg != null);
+  const summary = [
+    {
+      label: "Dernier poids saisi",
+      value: lastWeight
+        ? `${formatNumber(lastWeight.poidsKg as number, 3)} kg le ${formatLongDate(lastWeight.date)}`
+        : "non renseigné",
+    },
+    { label: "Tétées", value: perDay(whole.teteesPerDay, "") },
+    { label: "Lait infantile au biberon", value: perDay(whole.laitInfantileMlPerDay, "ml", 0) },
+    { label: "Lait maternel au biberon", value: perDay(whole.laitMaternelBiberonMlPerDay, "ml", 0) },
+    { label: "Couches mouillées", value: perDay(whole.mictionsPerDay, "") },
+    { label: "Selles", value: perDay(whole.sellesPerDay, "") },
+    {
+      label: "Sommeil total",
+      value: whole.sleepMinutesPerDay == null ? "non renseigné" : `${formatDuration(whole.sleepMinutesPerDay)} par jour`,
+    },
+  ];
+  if ((whole.biberonNonPreciseMlPerDay ?? 0) > 0) {
+    summary.splice(4, 0, {
+      label: "Biberon, type non précisé",
+      value: perDay(whole.biberonNonPreciseMlPerDay, "ml", 0),
+    });
+  }
 
   return {
     header: {
@@ -442,6 +517,11 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
       daysInPeriod: days.length,
       daysWithEntries,
       daysWithoutEntries: days.length - daysWithEntries,
+      feedingDays: whole.feedingDays,
+      diaperDays: whole.diaperDays,
+      sleepDays: whole.sleepDays,
+      incompleteSleeps,
+      excludedEntries,
       pendingCount: input.pendingCount ?? 0,
     },
     summary,
@@ -455,13 +535,14 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
     symptoms,
     medications,
     immunizations,
-    feeding: { weekly, last7Days, newFoods },
-    diapers: {
-      stoolColors: [...colors.entries()]
-        .map(([couleur, count]) => ({ couleur, count }))
-        .sort((a, b) => b.count - a.count),
-    },
-    sleep: { cododoCount },
+    daily,
+    weekly,
+    last7Days: daily.slice(-7),
+    newFoods,
+    stoolColors: [...colors.entries()]
+      .map(([couleur, count]) => ({ couleur, count }))
+      .sort((a, b) => b.count - a.count || a.couleur.localeCompare(b.couleur)),
+    cododoCount,
     parentNotes: (input.parentNotes ?? "").slice(0, MAX_PARENT_NOTES_CHARS),
   };
 }
@@ -471,9 +552,11 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
 // ---------------------------------------------------------------------------
 
 export function formatNumber(value: number, decimals = 1): string {
-  const fixed = value.toFixed(decimals);
-  const trimmed = decimals > 0 ? fixed.replace(/\.?0+$/, "") : fixed;
-  return trimmed.replace(".", ",");
+  if (!Number.isFinite(value)) return "non renseigné";
+  let out = (Math.abs(value) < 0.5 * 10 ** -decimals ? 0 : value).toFixed(decimals);
+  // Zéros inutiles retirés APRÈS la virgule seulement (10 reste 10, 4,200 → 4,2).
+  if (out.includes(".")) out = out.replace(/0+$/, "").replace(/\.$/, "");
+  return out.replace(".", ",");
 }
 
 export function formatDuration(minutes: number): string {
@@ -498,8 +581,18 @@ export function formatLongDate(d: Date): string {
   return `${day} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+/** « UTC+1 », « UTC+5:30 » : fuseau du téléphone au moment de la date. */
+export function formatUtcOffset(d: Date): string {
+  const offset = -d.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "−";
+  const abs = Math.abs(offset);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return `UTC${sign}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
+}
+
 export function formatDateTime(d: Date): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${hh}:${mm}`;
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${hh}:${mm}`;
 }

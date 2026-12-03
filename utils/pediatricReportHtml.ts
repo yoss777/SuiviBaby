@@ -2,10 +2,11 @@
 //
 // Gabarit HTML A4 du rapport pour le pédiatre (imprimé par expo-print).
 // - CSP stricte : aucune ressource distante, aucun script ; images en data: seulement.
-// - Toute saisie libre passe par escapeHtml (prénom, médicaments, notes...).
+// - Toute valeur venant des données passe par escapeHtml, libellés compris.
 // - Le titre du document ne contient jamais le prénom (métadonnées du PDF).
-// - Tailles en points, contraste élevé, lisible en noir et blanc.
+// - Tailles en points (≥ 10 pt), contraste élevé, lisible en noir et blanc.
 // - Aucune interprétation : pas de couleur d'alerte, pas de « anormal ».
+// - Vides : « non saisi » = rien saisi ce jour-là ; « non renseigné » = champ vide.
 
 import { escapeHtml } from "@/utils/htmlEscape";
 import {
@@ -14,6 +15,9 @@ import {
   formatLongDate,
   formatNumber,
   formatShortDate,
+  formatUtcOffset,
+  PRETERM_WEEKS,
+  type DailyRow,
   type PediatricReportModel,
 } from "@/utils/pediatricReportAggregate";
 import { buildGrowthSvg, GROWTH_METRIC_LABELS } from "@/utils/pediatricReportGrowthSvg";
@@ -29,9 +33,16 @@ export const OMS_CARNET_NOTE =
   "Courbes OMS (0 à 24 mois), différentes des courbes du carnet de santé (2018).";
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'";
-
+const NB = " ";
 const NA = "non renseigné";
+const NOT_ENTERED = "non saisi";
 const e = escapeHtml;
+
+/** Libellé d'une valeur de liste ; une valeur inconnue est recopiée telle quelle (échappée). */
+function label(map: Record<string, string>, value: string | undefined, fallback = NA): string {
+  if (value == null || value === "") return fallback;
+  return e(Object.prototype.hasOwnProperty.call(map, value) ? map[value] : value);
+}
 
 const ROLE_LABELS: Record<string, string> = { parent: "parent", proche: "proche", nounou: "nounou" };
 const SEX_LABELS: Record<string, string> = { male: "garçon", female: "fille" };
@@ -44,42 +55,61 @@ const MODE_LABELS: Record<string, string> = {
 };
 const INTENSITY_LABELS: Record<string, string> = { leger: "léger", modere: "modéré", fort: "fort" };
 const REACTION_LABELS: Record<string, string> = { aucune: "aucune", legere: "légère", importante: "importante" };
+const ROUTE_LABELS: Record<string, string> = { orale: "orale", topique: "cutanée", inhalation: "inhalation", autre: "autre" };
 
-const fmtTemp = (v: number) => `${formatNumber(v, 1)} °C`;
-const fmtOpt = (v: number | null, decimals = 1) => (v == null ? NA : formatNumber(v, decimals));
+const fmtTemp = (v: number) => `${formatNumber(v, 1)}${NB}°C`;
+const fmtOpt = (v: number | null, decimals = 1) => (v == null ? NOT_ENTERED : formatNumber(v, decimals));
+const fmtDur = (v: number | null) => (v == null ? NOT_ENTERED : formatDuration(v));
+const dateWithYear = (d: Date) => `${formatShortDate(d)}${NB}${d.getFullYear()}`;
 
 function section(title: string, body: string, extraClass = ""): string {
   return `<section class="block ${extraClass}"><h2>${title}</h2>${body}</section>`;
 }
 
 function table(caption: string, headers: string[], rows: string[][]): string {
-  if (rows.length === 0) return `<p class="empty">${caption}\u00A0: aucune saisie sur la période.</p>`;
+  if (rows.length === 0) return `<p class="empty">${caption}${NB}: aucune saisie sur la période.</p>`;
   const head = headers.map((h) => `<th scope="col">${h}</th>`).join("");
   const body = rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
   return `<table><caption>${caption}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function dailyFeedingCells(d: DailyRow): string[] {
+  if (!d.feeding) return [NOT_ENTERED, NOT_ENTERED, NOT_ENTERED, NOT_ENTERED];
+  const f = d.feeding;
+  return [
+    String(f.tetees),
+    formatNumber(f.laitInfantileMl, 0),
+    formatNumber(f.laitMaternelBiberonMl, 0),
+    String(f.solides),
+  ];
 }
 
 export function renderPediatricReportHtml(model: PediatricReportModel): string {
   const h = model.header;
   const q = model.quality;
 
+  let termText = "";
+  if (h.termWeeks != null) {
+    const weeks = `${formatNumber(h.termWeeks, 0)}${NB}semaines d'aménorrhée`;
+    termText = h.termWeeks < PRETERM_WEEKS ? ` (naissance prématurée, terme${NB}: ${weeks})` : ` (terme${NB}: ${weeks})`;
+  }
+  const born = h.sex === "female" ? "Née" : h.sex === "male" ? "Né" : "Naissance";
   const identity = [
-    `<p class="who"><strong>${e(h.name)}</strong>${h.sex ? `, ${SEX_LABELS[h.sex]}` : ""}</p>`,
-    `<p>${h.sex === "female" ? "Née" : h.sex === "male" ? "Né" : "Naissance"} le ${formatLongDate(h.birthDate)}, âge : ${e(h.ageLabel)}${
-      h.termWeeks ? ` (naissance prématurée, terme : ${formatNumber(h.termWeeks, 0)} semaines d'aménorrhée)` : ""
-    }</p>`,
-    `<p>Période : du ${formatLongDate(h.period.from)} au ${formatLongDate(h.period.to)}</p>`,
-    `<p>Saisies faites par : ${
-      h.authorRoles.length ? h.authorRoles.map((r) => ROLE_LABELS[r] ?? r).join(", ") : NA
+    `<p class="who"><strong>${e(h.name)}</strong>${h.sex ? `, ${label(SEX_LABELS, h.sex, "")}` : ""}</p>`,
+    `<p>${born} le ${formatLongDate(h.birthDate)}, âge${NB}: ${e(h.ageLabel)}${termText}</p>`,
+    `<p>Période${NB}: du ${formatLongDate(h.period.from)} au ${formatLongDate(h.period.to)}</p>`,
+    `<p>Saisies faites par${NB}: ${
+      h.authorRoles.length ? h.authorRoles.map((r) => label(ROLE_LABELS, r)).join(", ") : NA
     }</p>`,
   ].join("");
 
   const quality = `<ul class="facts">
-    <li>Jours couverts : ${q.daysWithEntries} sur ${q.daysInPeriod}</li>
-    <li>Jours sans aucune saisie : ${q.daysWithoutEntries} (absence de saisie, pas absence d'événement)</li>
+    <li>Jours avec au moins une saisie${NB}: ${q.daysWithEntries} sur ${q.daysInPeriod} (jours sans saisie${NB}: ${q.daysWithoutEntries}, absence de saisie et non absence d'événement)</li>
+    <li>Jours saisis par domaine${NB}: alimentation ${q.feedingDays}, couches ${q.diaperDays}, sommeil ${q.sleepDays}${NB}; chaque moyenne est calculée sur les jours saisis de son domaine</li>
+    ${q.incompleteSleeps > 0 ? `<li>${q.incompleteSleeps} sommeil(s) sans heure de fin, non compté(s)</li>` : ""}
+    ${q.excludedEntries > 0 ? `<li>${q.excludedEntries} saisie(s) incomplète(s) (sans nom ou sans valeur), non reprise(s)</li>` : ""}
     ${q.pendingCount > 0 ? `<li>${q.pendingCount} saisie(s) en attente de synchronisation, non incluse(s)</li>` : ""}
-    <li>Moyennes calculées sur les jours saisis</li>
-    <li>Généré le ${formatDateTime(h.generatedAt)} (heure du téléphone)</li>
+    <li>Généré le ${formatDateTime(h.generatedAt)} (heure du téléphone, ${formatUtcOffset(h.generatedAt)})</li>
   </ul>`;
 
   const summary = `<table class="summary"><caption>Synthèse de la période</caption><tbody>${model.summary
@@ -88,56 +118,58 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
 
   // --- Croissance
   const growthTable = table(
-    "Mesures depuis la naissance",
-    ["Date", "Âge", "Poids (kg)", "Plage OMS", "Taille (cm)", "Plage OMS", "P. crânien (cm)", "Plage OMS"],
+    "Mesures depuis la naissance (âge réel, non corrigé)",
+    ["Date", "Âge", "Poids (kg)", "OMS", "Taille (cm)", "OMS", `P.${NB}crânien (cm)`, "OMS"],
     model.growth.rows.map((r) => [
-      formatShortDate(r.date) + ` ${r.date.getFullYear()}`,
-      e(r.ageLabel),
+      `<span class="nowrap">${dateWithYear(r.date)}</span>`,
+      r.isBirth ? "naissance" : e(r.ageLabel),
       r.poidsKg != null ? formatNumber(r.poidsKg, 3) : NA,
-      e(r.bands.poids ?? "—"),
+      e(r.bands.poids ?? "hors repères"),
       r.tailleCm != null ? formatNumber(r.tailleCm, 1) : NA,
-      e(r.bands.taille ?? "—"),
+      e(r.bands.taille ?? "hors repères"),
       r.teteCm != null ? formatNumber(r.teteCm, 1) : NA,
-      e(r.bands.tete ?? "—"),
+      e(r.bands.tete ?? "hors repères"),
     ]),
   );
   const charts = (["poids", "taille", "tete"] as OMSMetric[])
     .map((m) => {
       const svg = buildGrowthSvg(h.sex, m, model.growth.points[m]);
-      return svg ? `<figure>${svg}<figcaption>${GROWTH_METRIC_LABELS[m].title}</figcaption></figure>` : "";
+      return svg
+        ? `<figure>${svg}<figcaption>${GROWTH_METRIC_LABELS[m].title}. ${OMS_CARNET_NOTE} Âge réel, non corrigé.</figcaption></figure>`
+        : "";
     })
     .join("");
   const growth =
     growthTable +
-    `<p class="note">${OMS_CARNET_NOTE} Plages de percentiles seulement, sans interprétation.${
-      model.growth.beyondOmsRange ? " Mesures au-delà de 24 mois : hors des repères OMS embarqués." : ""
-    }${h.sex ? "" : " Sexe non renseigné : pas de repères OMS."}</p>` +
+    `<p class="note">OMS${NB}: plage de percentiles OMS, sans interprétation. ${OMS_CARNET_NOTE}${
+      model.growth.beyondOmsRange ? ` Mesures au-delà de 24 mois${NB}: hors des repères OMS embarqués.` : ""
+    }${h.sex ? "" : ` Sexe non renseigné ou autre${NB}: pas de repères OMS.`}</p>` +
     charts;
 
   // --- Santé
   const allergies = model.allergies.length
     ? `<p>${model.allergies.map(e).join(", ")} <span class="note">(signalées par le parent)</span></p>`
-    : `<p class="empty">Aucune allergie signalée.</p>`;
+    : `<p class="empty">Aucune allergie saisie dans l'application.</p>`;
   const temps = table(
     "Toutes les températures de la période",
     ["Date et heure", "Température", "Voie de mesure"],
-    model.temperatures.map((t) => [formatDateTime(t.date), fmtTemp(t.valeur), e(MODE_LABELS[t.modePrise ?? ""] ?? NA)]),
+    model.temperatures.map((t) => [formatDateTime(t.date), fmtTemp(t.valeur), label(MODE_LABELS, t.modePrise)]),
   );
   const symptoms = table(
     "Symptômes notés par le parent",
     ["Date et heure", "Symptômes", "Intensité notée"],
-    model.symptoms.map((s) => [formatDateTime(s.date), e(s.symptomes.join(", ") || NA), e(INTENSITY_LABELS[s.intensite ?? ""] ?? s.intensite ?? NA)]),
+    model.symptoms.map((s) => [formatDateTime(s.date), e(s.symptomes.join(", ") || NA), label(INTENSITY_LABELS, s.intensite)]),
   );
   const meds = table(
     "Médicaments (dose recopiée telle que saisie)",
     ["Date et heure", "Médicament", "Dose saisie", "Voie"],
-    model.medications.map((m) => [formatDateTime(m.date), e(m.nom), e(m.dosage ?? NA), e(m.voie ?? NA)]),
+    model.medications.map((m) => [formatDateTime(m.date), e(m.nom), e(m.dosage ?? NA), label(ROUTE_LABELS, m.voie)]),
   );
   const immun = table(
-    "Vaccins et vitamines saisis (le carnet de santé fait foi)",
+    "Vaccins et vitamines saisis (se reporter au carnet de santé)",
     ["Date", "Type", "Nom", "Dose saisie"],
     model.immunizations.map((i) => [
-      formatShortDate(i.date) + ` ${i.date.getFullYear()}`,
+      `<span class="nowrap">${dateWithYear(i.date)}</span>`,
       i.kind === "vaccin" ? "vaccin" : "vitamine",
       e(i.nom),
       e(i.dosage ?? NA),
@@ -145,57 +177,58 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
   );
 
   // --- Alimentation, couches, sommeil
-  const weekly = table(
-    "Moyennes par jour saisi, par semaine",
-    ["Semaine", "Jours saisis", "Tétées", "Lait infantile (ml)", "Lait maternel au biberon (ml)", "Solides", "Couches mouillées", "Selles", "Sommeil"],
-    model.feeding.weekly.map((w) => [
+  const weeklyFeeding = table(
+    "Alimentation, moyenne par jour saisi",
+    ["Semaine", "Jours saisis", "Tétées par jour", "Lait infantile (ml/jour)", "Lait maternel au biberon (ml/jour)", "Solides par jour"],
+    model.weekly.map((w) => [
       e(w.label),
-      String(w.daysWithEntries),
+      String(w.feedingDays),
       fmtOpt(w.teteesPerDay),
       fmtOpt(w.laitInfantileMlPerDay, 0),
       fmtOpt(w.laitMaternelBiberonMlPerDay, 0),
       fmtOpt(w.solidesPerDay),
+    ]),
+  );
+  const weeklyCare = table(
+    "Couches et sommeil, moyenne par jour saisi",
+    ["Semaine", "Couches mouillées par jour", "Selles par jour", "Sommeil total", "Nuit", "Siestes"],
+    model.weekly.map((w) => [
+      e(w.label),
       fmtOpt(w.mictionsPerDay),
       fmtOpt(w.sellesPerDay),
-      w.sleepMinutesPerDay == null ? NA : formatDuration(w.sleepMinutesPerDay),
+      fmtDur(w.sleepMinutesPerDay),
+      fmtDur(w.nightMinutesPerDay),
+      fmtDur(w.napMinutesPerDay),
     ]),
   );
   const last7 = table(
     "Détail des 7 derniers jours",
-    ["Jour", "Tétées", "Lait infantile (ml)", "Lait maternel au biberon (ml)", "Solides"],
-    model.feeding.last7Days.map((d) =>
-      d.hasEntries
-        ? [
-            formatShortDate(d.date),
-            String(d.tetees),
-            formatNumber(d.laitInfantileMl, 0),
-            formatNumber(d.laitMaternelBiberonMl, 0),
-            String(d.solides),
-          ]
-        : [formatShortDate(d.date), "non saisi", "non saisi", "non saisi", "non saisi"],
-    ),
+    ["Jour", "Tétées", "Lait infantile (ml)", "Lait maternel au biberon (ml)", "Solides", "Couches mouillées", "Selles"],
+    model.last7Days.map((d) => [
+      `<span class="nowrap">${formatShortDate(d.date)}</span>`,
+      ...dailyFeedingCells(d),
+      d.diapers ? String(d.diapers.mictions) : NOT_ENTERED,
+      d.diapers ? String(d.diapers.selles) : NOT_ENTERED,
+    ]),
   );
   const foods = table(
     "Nouveaux aliments",
     ["Date", "Aliment", "Réaction notée", "Allergènes notés"],
-    model.feeding.newFoods.map((f) => [
-      formatShortDate(f.date),
+    model.newFoods.map((f) => [
+      `<span class="nowrap">${formatShortDate(f.date)}</span>`,
       e(f.nom),
-      e(REACTION_LABELS[f.reaction ?? ""] ?? NA),
+      label(REACTION_LABELS, f.reaction),
       e(f.allergenes.join(", ") || NA),
     ]),
   );
-  const stools = model.diapers.stoolColors.length
-    ? `<p>Couleurs des selles telles que saisies : ${model.diapers.stoolColors
+  const stools = model.stoolColors.length
+    ? `<p>Couleurs des selles telles que saisies${NB}: ${model.stoolColors
         .map((c) => `${e(c.couleur)} (${c.count})`)
         .join(", ")}</p>`
     : `<p class="empty">Aucune couleur de selle saisie.</p>`;
-  const cododo =
-    model.sleep.cododoCount > 0
-      ? `<p>Sommeils en cododo saisis : ${model.sleep.cododoCount}</p>`
-      : "";
+  const cododo = model.cododoCount > 0 ? `<p>Sommeils en cododo saisis${NB}: ${model.cododoCount}</p>` : "";
   const notes = model.parentNotes.trim()
-    ? `<p class="notes">${e(model.parentNotes).replace(/\n/g, "<br>")}</p>`
+    ? `<p class="notes">${e(model.parentNotes).replace(/\r?\n/g, "<br>")}</p>`
     : `<p class="empty">Aucune note.</p>`;
 
   return `<!DOCTYPE html>
@@ -208,46 +241,45 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
 <style>
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
-body { font-family: -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.4; color: #000; margin: 0; }
+body { font-family: -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.3; color: #000; margin: 0; }
 h1 { font-size: 16pt; margin: 0 0 4pt; }
 h2 { font-size: 13pt; margin: 0 0 4pt; border-bottom: 1pt solid #000; padding-bottom: 2pt; }
 p { margin: 2pt 0; }
-.block { margin: 0 0 10pt; break-inside: avoid; page-break-inside: avoid; }
-.growth { break-inside: auto; page-break-inside: auto; }
+.block { margin: 0 0 8pt; break-inside: avoid; page-break-inside: avoid; }
+.splittable { break-inside: auto; page-break-inside: auto; }
 .who { font-size: 13pt; }
 table { width: 100%; border-collapse: collapse; font-size: 10pt; margin: 4pt 0 6pt; }
 caption { text-align: left; font-weight: bold; font-size: 10pt; padding: 2pt 0; }
-th, td { border: 0.75pt solid #374151; padding: 3pt 4pt; text-align: left; vertical-align: top; }
-thead th { font-weight: bold; background: #f3f4f6; }
+th, td { border: 0.75pt solid #374151; padding: 2pt 4pt; text-align: left; vertical-align: top; }
+thead th { font-weight: bold; vertical-align: bottom; background: #f3f4f6; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+thead { display: table-header-group; }
 tr { break-inside: avoid; page-break-inside: avoid; }
-td:not(:first-child) { font-variant-numeric: tabular-nums; }
+td { font-variant-numeric: tabular-nums; }
+.nowrap { white-space: nowrap; }
 .summary th { width: 45%; }
 .facts { margin: 0; padding-left: 14pt; }
-.note { font-size: 9.5pt; color: #374151; }
-.empty { color: #374151; font-style: normal; }
-.notes { white-space: normal; }
+.note { font-size: 10pt; color: #374151; }
+.empty { color: #374151; }
 figure { margin: 6pt 0; break-inside: avoid; page-break-inside: avoid; }
-figcaption { font-size: 10pt; font-weight: bold; }
-footer { margin-top: 12pt; border-top: 1pt solid #000; padding-top: 4pt; font-size: 9.5pt; color: #111827; }
+figcaption { font-size: 10pt; }
+footer { margin-top: 12pt; border-top: 1pt solid #000; padding-top: 4pt; font-size: 10pt; color: #111827; }
 </style>
 </head>
 <body>
 <h1>${REPORT_DOCUMENT_TITLE}</h1>
 ${section("Enfant", identity)}
 ${section("Synthèse et qualité des données", summary + quality)}
-${section("Croissance", growth, "growth")}
+${section("Croissance", growth, "splittable")}
 ${section("Allergies signalées", allergies)}
 ${section("Températures", temps)}
 ${section("Symptômes", symptoms)}
 ${section("Médicaments", meds)}
 ${section("Vaccins et vitamines", immun)}
-${section("Alimentation", weekly + last7 + foods)}
-${section("Couches et selles", stools)}
-${section("Sommeil", cododo || `<p class="note">Durées dans le tableau « Moyennes par jour saisi ».</p>`)}
+${section("Alimentation, couches et sommeil", weeklyFeeding + weeklyCare + last7 + foods + stools + cododo, "splittable")}
 ${section("Notes du parent pour le médecin", notes)}
 <footer>
 <p>${REPORT_DISCLAIMER}</p>
-<p>Abréviations : P = percentile OMS (P3 à P97) ; ml = millilitres ; kg = kilogrammes ; cm = centimètres.</p>
+<p>Abréviations${NB}: OMS = Organisation mondiale de la santé${NB}; P = percentile OMS (P3 à P97)${NB}; SA = semaines d'aménorrhée${NB}; ml = millilitres${NB}; kg = kilogrammes${NB}; cm = centimètres. «${NB}Non saisi${NB}»${NB}: rien n'a été saisi ce jour-là.</p>
 </footer>
 </body>
 </html>`;

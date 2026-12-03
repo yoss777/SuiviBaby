@@ -1,6 +1,7 @@
 // Allergies connues d'un enfant : règles de validation partagées (UI, PDF).
 // Les mêmes bornes sont appliquées côté firestore.rules (children.allergies).
 import { ALLERGENES_OPTIONS } from "@/constants/dashboardConfig";
+import { escapeHtml } from "@/utils/htmlEscape";
 
 export const MAX_ALLERGIES = 15;
 export const MAX_ALLERGY_LENGTH = 40;
@@ -48,12 +49,6 @@ export function sanitizeAllergies(input: unknown): string[] {
   return out;
 }
 
-const escapeHtml = (s: string) =>
-  s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 
 /** Ligne « Allergies : … » du rapport PDF (HTML échappé), vide s'il n'y en a pas. */
 export function buildAllergiesReportLine(allergies: unknown): string {
