@@ -243,6 +243,34 @@ service cloud.firestore {
           validLiveNursing(request.resource.data);
         allow delete: if false;
       }
+
+      // Examens obligatoires notés (calendrier, docs/strategie/CALENDRIER_EXAMENS_CADRAGE.md).
+      // Exception documentée à la règle « événements écrits par le serveur » : un
+      // document par examen (clé de la table officielle), écrit par un Parent.
+      // Donnée de santé (RGPD art. 9), reprise par l'export et la suppression.
+      match /exams/{examKey} {
+        function validExamKey(k) {
+          return k in ['j8', 's2', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm12', 'm13', 'm16',
+            'm24', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a11', 'a15'];
+        }
+        // L'enfant (et non le document de l'examen) ne doit pas être supprimé.
+        function childActive() {
+          let child = get(/databases/$(database)/documents/children/$(childId)).data;
+          return !('deletedAt' in child) || child.deletedAt == null;
+        }
+        function validExam(d) {
+          return d.keys().hasOnly(['doneAt', 'hidden', 'markedBy', 'updatedAt']) &&
+            (d.doneAt == null || (d.doneAt is timestamp && d.doneAt <= request.time)) &&
+            d.hidden is bool &&
+            d.markedBy == request.auth.uid &&
+            d.updatedAt == request.time;
+        }
+
+        allow read: if hasAccess(childId) && childActive();
+        allow create, update: if (isOwner(childId) || isAdmin(childId)) && childActive() &&
+          validExamKey(examKey) && validExam(request.resource.data);
+        allow delete: if false;
+      }
     }
 
     // Events (incluant pumping, tétées, couches, etc.)

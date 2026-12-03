@@ -28,12 +28,15 @@ import { useBaby } from "@/contexts/BabyContext";
 import { useModal } from "@/contexts/ModalContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useChildPermissions } from "@/hooks/useChildPermissions";
+import { useExams } from "@/hooks/useExams";
 import { usePediatricReport } from "@/hooks/usePediatricReport";
+import { lastExamDoneAt } from "@/utils/examSchedule";
 import {
   clampReportPeriod,
   defaultReportPeriod,
   formatLongDate,
   MAX_PARENT_NOTES_CHARS,
+  periodSinceExam,
   type ReportPeriodChoice,
 } from "@/utils/pediatricReportAggregate";
 
@@ -56,7 +59,11 @@ export default function PediatricReportScreen() {
   const permissionsLoading = Boolean(childId) && permissions.loading;
   const isParent = permissions.role === "owner" || permissions.role === "admin";
 
-  const [choice, setChoice] = useState<ReportPeriodChoice>("lastMeasure");
+  // Dernier examen noté : période par défaut « depuis le dernier examen » (E3).
+  const { schedule: examSchedule } = useExams(childId, child?.birthDate);
+  const lastExam = useMemo(() => lastExamDoneAt(examSchedule, new Date()), [examSchedule]);
+  const [choiceState, setChoice] = useState<ReportPeriodChoice | null>(null);
+  const choice: ReportPeriodChoice = choiceState ?? (lastExam ? "lastExam" : "lastMeasure");
   const [customFrom, setCustomFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 29);
@@ -118,16 +125,20 @@ export default function PediatricReportScreen() {
     const now = new Date();
     const last30 = defaultReportPeriod([], now);
     const custom = clampReportPeriod(customFrom, customTo, now);
+    const sinceExam = lastExam ? periodSinceExam(lastExam, now) : null;
     return [
+      ...(sinceExam
+        ? [{ id: "lastExam" as const, label: "Depuis le dernier examen", hint: range(sinceExam.from, sinceExam.to) }]
+        : []),
       { id: "lastMeasure" as const, label: "Depuis la dernière mesure", hint: "30 jours au moins, 12 mois au plus" },
       { id: "last30" as const, label: "30 derniers jours", hint: range(last30.from, last30.to) },
       { id: "custom" as const, label: "Période personnalisée", hint: range(custom.from, custom.to) },
     ];
-  }, [customFrom, customTo]);
+  }, [customFrom, customTo, lastExam]);
 
   const onPreview = useCallback(async () => {
     Keyboard.dismiss();
-    const result = await buildPreview(choice, choice === "custom" ? { from: customFrom, to: customTo } : null, notes);
+    const result = await buildPreview(choice, choice === "custom" ? { from: customFrom, to: customTo } : null, notes, lastExam);
     if (result) {
       AccessibilityInfo.announceForAccessibility("Aperçu du rapport prêt.");
       requestAnimationFrame(() => {
@@ -135,7 +146,7 @@ export default function PediatricReportScreen() {
         if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
       });
     }
-  }, [buildPreview, choice, customFrom, customTo, notes]);
+  }, [buildPreview, choice, customFrom, customTo, notes, lastExam]);
 
   const onGenerate = useCallback(async () => {
     if (busy) return;

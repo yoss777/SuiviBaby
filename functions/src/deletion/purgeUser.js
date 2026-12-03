@@ -86,6 +86,10 @@ async function purgeUserData(db, uid) {
         // updatedBy): a transient state, removed rather than anonymised.
         const liveSnap = await db.collection(`children/${childId}/live`).where("updatedBy", "==", uid).get();
         await Promise.all(liveSnap.docs.map((d) => d.ref.delete()));
+        // Mandatory exams the user noted: the date stays for the other
+        // parents, the author is anonymised like events.
+        const examsSnap = await db.collection(`children/${childId}/exams`).where("markedBy", "==", uid).get();
+        await Promise.all(examsSnap.docs.map((d) => d.ref.update({ markedBy: DELETED_USER_ID })));
       }
       // Not a member any more (an earlier run removed the access): only the
       // index entry is left. Never delete a child other members still use.
