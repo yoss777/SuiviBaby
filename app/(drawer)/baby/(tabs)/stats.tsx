@@ -1,7 +1,5 @@
-import { useModal } from "@/contexts/ModalContext";
 import { radius, space } from "@/constants/tokens";
 import PompagesChart from "@/components/suivibaby/PompagesChart";
-import { APP_NAME } from "@/constants/app";
 import RepasChart from "@/components/suivibaby/RepasChart";
 import { SafeBoundary } from "@/components/SafeBoundary";
 import SommeilChart from "@/components/suivibaby/SommeilChart";
@@ -9,9 +7,7 @@ import { IconPulseDots } from "@/components/ui/IconPulseDtos";
 import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { getChartColors, getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
-import { PaywallPrompt } from "@/components/ui/PaywallPrompt";
 import { useBaby } from "@/contexts/BabyContext";
-import { usePremium } from "@/contexts/PremiumContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useForegroundServerRefresh } from "@/hooks/useForegroundServerRefresh";
 import {
@@ -19,20 +15,9 @@ import {
   useMergedOptimisticEvents,
 } from "@/hooks/useMergedOptimisticEvents";
 import { ecouterEvenements, obtenirEvenements } from "@/services/eventsService";
-import { decidePdfExportAccess } from "@/services/premiumGatingService";
-import { buildAllergiesReportLine } from "@/utils/childAllergies";
-import { escapeHtml } from "@/utils/htmlEscape";
-import {
-  consumeExportQuota,
-  getExportUsageStatus,
-  type UsageQuotaStatus,
-} from "@/services/premiumUsageService";
-import { captureServiceError } from "@/utils/errorReporting";
 import {
   addWeeks,
-  buildReportWeekRows,
   countInRange,
-  getReportWeekBoundaries,
   toMillis,
 } from "@/utils/statsAggregations";
 import {
@@ -49,9 +34,7 @@ import FontAwesome from "@expo/vector-icons/FontAwesome6";
 import { HeaderBackButton } from "expo-router/react-navigation";
 import { useFocusEffect } from "expo-router/react-navigation";
 import * as Haptics from "expo-haptics";
-import * as Print from "expo-print";
 import { router, useLocalSearchParams } from "expo-router";
-import { adoptTempFile, deleteTempFile, shareTempFile } from "@/services/tempShareService";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   Animated,
@@ -147,7 +130,6 @@ function countsReducer(state: SourceCounts, action: CountsAction): SourceCounts 
 
 
 export default function StatsScreen() {
-  const { showAlert } = useModal();
   countStatsRender("StatsScreen");
   const mountMarkedRef = useRef(false);
   if (!mountMarkedRef.current) {
@@ -218,9 +200,6 @@ export default function StatsScreen() {
   const [historyRetryKey, setHistoryRetryKey] = useState(0);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const historyFailedForRef = useRef<number | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [showPdfPaywall, setShowPdfPaywall] = useState(false);
-  const { checkFeatureAccess } = usePremium();
   const [pompagesDayMs, setPompagesDayMs] = useState<number | null>(null);
 
   // Récupérer les paramètres de l'URL
@@ -741,245 +720,12 @@ export default function StatsScreen() {
     [activeChild?.id, sommeils.length],
   );
 
-  // PDF Export — 3-month weekly trend report
-  const exportReport = useCallback(async (): Promise<boolean> => {
-    const name = activeChild?.name || "Bébé";
-    const now = new Date();
-    const dateStr = now.toLocaleDateString("fr-FR", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
-
-    const fmtH = (min: number) => {
-      const h = Math.floor(min / 60);
-      const m = Math.round(min % 60);
-      return h > 0
-        ? `${h}h${m > 0 ? m.toString().padStart(2, "0") : ""}`
-        : `${m}min`;
-    };
-
-    // The screen only holds a few weeks: read the 12 report weeks once, and
-    // keep the on-screen versions (optimistic edits) for ids present in both.
-    let report: StatsSplit<any> = { repas: tetees, pompages, sommeils };
-    let partialSince: Date | null = null;
-    if (activeChild?.id) {
-      try {
-        const fetched = splitStatsEventsByType(
-          await withTimeout(
-            obtenirEvenements(activeChild.id, {
-              type: [...ALL_STATS_TYPES],
-              depuis: new Date(getReportWeekBoundaries(now)[0]),
-              source: "server",
-            }),
-            READ_TIMEOUT_MS,
-          ),
-        );
-        report = {
-          repas: mergeFirestoreSnapshots(tetees, fetched.repas),
-          pompages: mergeFirestoreSnapshots(pompages, fetched.pompages),
-          sommeils: mergeFirestoreSnapshots(sommeils, fetched.sommeils),
-        };
-      } catch {
-        // Offline: this report goes to a doctor, never pass partial weeks
-        // off as complete. Ask, and say it in the document if accepted.
-        const loadedFrom = new Date(Math.min(historyFromRef.current, liveSinceRef.current));
-        const proceed = await new Promise<boolean>((resolve) =>
-          showAlert(
-            "Rapport incomplet",
-            `Hors connexion, le rapport ne couvrira que les données depuis le ${loadedFrom.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.`,
-            [
-              { text: "Annuler", style: "cancel", onPress: () => resolve(false) },
-              { text: "Continuer", onPress: () => resolve(true) },
-            ],
-          ),
-        );
-        if (!proceed) return false;
-        partialSince = loadedFrom;
-      }
-    }
-
-    // 12 weekly rows, one pass per event list
-    const weekRows = buildReportWeekRows(report.repas, report.pompages, report.sommeils, now);
-
-    const locLabel: Record<string, string> = {
-      lit: "Lit",
-      cododo: "Co-dodo",
-      poussette: "Poussette",
-      voiture: "Voiture",
-      autre: "Autre",
-    };
-    const fmtLieux = (lieux: Record<string, number>) => {
-      return (
-        Object.entries(lieux)
-          .filter(([_, v]) => v > 0)
-          .map(([k, v]) => `${escapeHtml(locLabel[k] || k)}: ${v}`)
-          .join(", ") || "—"
-      );
-    };
-
-    const repasRows = weekRows
-      .map(
-        (r) =>
-          `<tr><td>${r.label}</td><td>${r.tetees}</td><td>${r.biberons}</td><td>${r.solides}</td><td><b>${r.repasTotal}</b></td></tr>`,
-      )
-      .join("");
-
-    const pompagesRows = weekRows
-      .map(
-        (r) =>
-          `<tr><td>${r.label}</td><td>${r.pompages}</td><td>${r.pompagesMl > 0 ? r.pompagesMl + " ml" : "—"}</td></tr>`,
-      )
-      .join("");
-
-    const sommeilRows = weekRows
-      .map(
-        (r) =>
-          `<tr><td>${r.label}</td><td>${r.nuits}</td><td>${fmtLieux(r.nuitLieux)}</td><td>${r.siestes}</td><td>${fmtLieux(r.siesteLieux)}</td><td>${fmtH(r.sommeilMinutes)}</td></tr>`,
-      )
-      .join("");
-
-    // Current week summary
-    const cw = weekRows[weekRows.length - 1];
-
-    const html = `
-      <html>
-      <head><meta charset="utf-8"><style>
-        body { font-family: -apple-system, Helvetica, sans-serif; padding: 28px; color: #1e2a36; font-size: 12px; }
-        h1 { font-size: 20px; color: #6366f1; margin-bottom: 2px; }
-        h2 { font-size: 15px; color: #374151; margin-top: 22px; margin-bottom: 8px; border-bottom: 2px solid #e5e7eb; padding-bottom: 4px; }
-        .subtitle { font-size: 12px; color: #9ca3af; margin-bottom: 16px; }
-        .grid { display: flex; gap: 10px; margin: 10px 0 16px; }
-        .card { flex: 1; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; text-align: center; }
-        .card-value { font-size: 24px; font-weight: 700; }
-        .card-label { font-size: 10px; color: #6b7280; margin-top: 3px; }
-        .blue { color: #2f80ed; } .green { color: #2e7d32; } .purple { color: #7c3aed; }
-        table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
-        th { background: #f3f4f6; color: #374151; font-weight: 600; text-align: left; padding: 6px 8px; border: 1px solid #e5e7eb; }
-        td { padding: 5px 8px; border: 1px solid #e5e7eb; }
-        tr:nth-child(even) { background: #f9fafb; }
-        .footer { margin-top: 28px; font-size: 10px; color: #9ca3af; text-align: center; border-top: 1px solid #e5e7eb; padding-top: 10px; }
-        .section-icon { display: inline-block; width: 18px; height: 18px; border-radius: 4px; text-align: center; line-height: 18px; font-size: 11px; margin-right: 6px; vertical-align: middle; }
-      </style></head>
-      <body>
-        <h1>Rapport 3 mois — ${escapeHtml(name)}</h1>
-        <div class="subtitle">${dateStr} · Tendance sur 12 semaines</div>
-        ${buildAllergiesReportLine(activeChild?.allergies)}
-        ${
-          partialSince
-            ? `<div class="subtitle" style="color:#b45309">Données partielles : généré hors connexion, semaines antérieures au ${partialSince.toLocaleDateString("fr-FR")} non incluses.</div>`
-            : ""
-        }
-
-        <div class="grid">
-          <div class="card">
-            <div class="card-value blue">${cw.repasTotal}</div>
-            <div class="card-label">Repas cette semaine</div>
-          </div>
-          <div class="card">
-            <div class="card-value green">${cw.pompages}</div>
-            <div class="card-label">Pompages cette semaine</div>
-          </div>
-          <div class="card">
-            <div class="card-value purple">${cw.sommeilTotal}</div>
-            <div class="card-label">Sommeils cette semaine</div>
-          </div>
-        </div>
-
-        <h2>🍽 Repas — Évolution hebdomadaire</h2>
-        <table>
-          <tr><th>Semaine</th><th>Tétées</th><th>Biberons</th><th>Solides</th><th>Total</th></tr>
-          ${repasRows}
-        </table>
-
-        <h2>🍼 Pompages — Évolution hebdomadaire</h2>
-        <table>
-          <tr><th>Semaine</th><th>Sessions</th><th>Volume</th></tr>
-          ${pompagesRows}
-        </table>
-
-        <h2>😴 Sommeil — Évolution hebdomadaire</h2>
-        <table>
-          <tr><th>Semaine</th><th>Nuits</th><th>Lieux (nuit)</th><th>Siestes</th><th>Lieux (sieste)</th><th>Durée totale</th></tr>
-          ${sommeilRows}
-        </table>
-
-        <div class="footer">Généré par ${APP_NAME} · ${dateStr}</div>
-      </body>
-      </html>
-    `;
-
-    let uri: string;
-    try {
-      ({ uri } = await Print.printToFileAsync({ html, base64: false }));
-    } catch (e) {
-      captureServiceError(e, { service: "stats", operation: "exportPDF.print" });
-      showAlert("Export impossible", "Le PDF n'a pas pu être généré. Réessayez.");
-      return false;
-    }
-    try {
-      // Moved to the exports folder, purged after ~1h (not right after the
-      // share: the receiving app may read it later). It holds health data.
-      uri = await adoptTempFile(uri, `suivibaby_stats_${Date.now()}.pdf`);
-      const shared = await shareTempFile(uri, {
-        mimeType: "application/pdf",
-        UTI: "com.adobe.pdf",
-      });
-      if (!shared) {
-        await deleteTempFile(uri);
-        showAlert("Partage indisponible", "Le partage n'est pas disponible sur cet appareil.");
-        return false;
-      }
-    } catch (e) {
-      // Usually the user closing the share sheet; reported in case it is not.
-      captureServiceError(e, { service: "stats", operation: "exportPDF.share" });
-      return false;
-    }
-    return true;
-  }, [activeChild?.id, activeChild?.name, activeChild?.allergies, tetees, pompages, sommeils, showAlert]);
-
-  const handleExportPDF = useCallback(async () => {
-    if (isExporting) return;
+  // Rapport pour le pédiatre : écran dédié (aperçu gratuit, quota serveur,
+  // Parents seulement). L'ancien PDF « 3 mois » est remplacé (cadrage v2, D1).
+  const openPediatricReport = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setIsExporting(true);
-    try {
-      // Premium/Famille/grandfathered: illimité. Free: 1 essai (quota serveur).
-      const hasAccess = checkFeatureAccess("pdf_export");
-      let quota: UsageQuotaStatus | null = null;
-      if (!hasAccess) {
-        try {
-          quota = await getExportUsageStatus();
-        } catch (e) {
-          captureServiceError(e, { service: "stats", operation: "exportPDF.quotaStatus" });
-        }
-      }
-      const decision = decidePdfExportAccess(hasAccess, quota);
-      if (decision === "error") {
-        showAlert(
-          "Vérification impossible",
-          "Impossible de vérifier votre accès à l'export PDF. Vérifiez votre connexion et réessayez.",
-        );
-        return;
-      }
-      if (decision === "paywall") {
-        setShowPdfPaywall(true);
-        return;
-      }
-      const ok = await exportReport();
-      if (ok && decision === "allow_trial" && activeChild?.id) {
-        try {
-          await consumeExportQuota([activeChild.id]);
-        } catch (e) {
-          captureServiceError(e, { service: "stats", operation: "exportPDF.consumeQuota" });
-        }
-      }
-    } catch (e) {
-      captureServiceError(e, { service: "stats", operation: "exportPDF" });
-      showAlert("Export impossible", "Le rapport n'a pas pu être préparé. Réessayez.");
-    } finally {
-      setIsExporting(false);
-    }
-  }, [isExporting, exportReport, checkFeatureAccess, activeChild?.id, showAlert]);
+    router.push({ pathname: "/settings/pediatric-report", params: { childId: activeChild?.id } } as never);
+  }, [activeChild?.id]);
 
   // Refresh tint color: use chart accent per tab
   const refreshTintColor =
@@ -1016,13 +762,6 @@ export default function StatsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: nc.background }]}>
-      {showPdfPaywall && (
-        <PaywallPrompt
-          trigger="pdf_export_limit"
-          variant="banner"
-          onDismiss={() => setShowPdfPaywall(false)}
-        />
-      )}
       {/* BOUTONS DE SÉLECTION (icônes) */}
       <View
         style={styles.tabContainer}
@@ -1233,17 +972,13 @@ export default function StatsScreen() {
                   { borderColor: nc.border },
                   !isAllReady && { opacity: 0.4 },
                 ]}
-                onPress={handleExportPDF}
-                disabled={!isAllReady || isExporting}
+                onPress={openPediatricReport}
+                disabled={!activeChild}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
-                accessibilityLabel="Exporter le rapport en PDF"
+                accessibilityLabel="Préparer le rapport pour le pédiatre"
               >
-                {isExporting ? (
-                  <ActivityIndicator size="small" color={nc.textMuted} />
-                ) : (
-                  <FontAwesome name="file-pdf" size={16} color={nc.textMuted} />
-                )}
+                <FontAwesome name="file-pdf" size={16} color={nc.textMuted} />
               </TouchableOpacity>
             </View>
           </View>

@@ -326,6 +326,35 @@ describe("children collection", () => {
       );
     });
   });
+
+  describe("termWeeks (terme de naissance, rapport pour le pédiatre)", () => {
+    test("owner can set an integer between 22 and 44, or clear it", async () => {
+      const ref = doc(authedFirestore(ALICE_UID), "children", CHILD_ID);
+      await assertSucceeds(updateDoc(ref, { termWeeks: 34 }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: null }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: 22 }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: 44 }));
+    });
+
+    test("rejects out-of-range, decimal and non-number values", async () => {
+      const ref = doc(authedFirestore(ALICE_UID), "children", CHILD_ID);
+      await assertFails(updateDoc(ref, { termWeeks: 21 }));
+      await assertFails(updateDoc(ref, { termWeeks: 45 }));
+      await assertFails(updateDoc(ref, { termWeeks: 36.5 }));
+      await assertFails(updateDoc(ref, { termWeeks: "39" }));
+    });
+
+    test("contributor cannot set it", async () => {
+      await seedData(async (db: any) => {
+        await setDoc(doc(db, "children", CHILD_ID, "access", CHARLIE_UID), {
+          userId: CHARLIE_UID,
+          role: "contributor",
+          grantedBy: ALICE_UID,
+        });
+      });
+      await assertFails(updateDoc(doc(authedFirestore(CHARLIE_UID), "children", CHILD_ID), { termWeeks: 39 }));
+    });
+  });
 });
 
 // ===========================================================================

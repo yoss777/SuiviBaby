@@ -42,6 +42,7 @@ exports.parseVoiceCommand = voiceParse.parseVoiceCommand;
 const billingUsage = require("./src/billing/usage");
 exports.consumeUsageQuota = billingUsage.consumeUsageQuota;
 exports.getUsageQuotaStatus = billingUsage.getUsageQuotaStatus;
+exports.startPediatricReport = billingUsage.startPediatricReport;
 
 const billingRevenuecat = require("./src/billing/revenuecat");
 exports.cleanupExpiredSubscriptions = billingRevenuecat.cleanupExpiredSubscriptions;

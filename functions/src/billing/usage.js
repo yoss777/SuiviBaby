@@ -1,7 +1,15 @@
 const admin = require("firebase-admin");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { hasChildRole } = require("../../accessControl");
-const { FREE_TOTAL_PDF_EXPORTS, getExportQuotaStatus, getSharingQuotaStatus, getVoiceQuotaStatus, reserveVoiceQuota } = require("./quotas");
+const {
+  FREE_TOTAL_PDF_EXPORTS,
+  consumePediatricReport,
+  getExportQuotaStatus,
+  getPediatricReportStatus,
+  getSharingQuotaStatus,
+  getVoiceQuotaStatus,
+  reserveVoiceQuota,
+} = require("./quotas");
 const { getSubscriptionState, hasUnlimitedFeature } = require("./subscription");
 const { checkChildAccess } = require("../shared/access");
 const { monitorAppCheck, withAppCheck } = require("../shared/appCheck");
@@ -18,7 +26,7 @@ const getUsageQuotaStatus = onCall(
     const { feature, childId } = request.data || {};
     const db = admin.firestore();
 
-    if (!["voice", "export", "sharing"].includes(feature)) {
+    if (!["voice", "export", "sharing", "pediatricReport"].includes(feature)) {
       throw new HttpsError("invalid-argument", "Feature invalide.");
     }
 
@@ -32,6 +40,12 @@ const getUsageQuotaStatus = onCall(
 
     if (!childId || typeof childId !== "string") {
       throw new HttpsError("invalid-argument", "childId est requis.");
+    }
+
+    if (feature === "pediatricReport") {
+      // Rapport pour le pédiatre : Parents seulement (cadrage v2, D2).
+      await checkChildAccess(db, uid, childId, ["owner", "admin"]);
+      return await getPediatricReportStatus(db, uid, childId);
     }
 
     const accessDoc = await db.doc(`children/${childId}/access/${uid}`).get();
@@ -77,7 +91,8 @@ const consumeUsageQuota = onCall(
         if (typeof id !== "string" || id.trim().length === 0) {
           throw new HttpsError("invalid-argument", "childId invalide dans childIds.");
         }
-        await checkChildAccess(db, uid, id, ["owner", "admin", "contributor"]);
+        // Parents seulement : un Proche ne consomme pas l'essai (cadrage v2, D2).
+        await checkChildAccess(db, uid, id, ["owner", "admin"]);
       }
     }
 
@@ -133,7 +148,32 @@ const consumeUsageQuota = onCall(
   }
 );
 
+/**
+ * Rapport pour le pédiatre : vérifie le rôle (Parent), l'abonnement et le quota
+ * gratuit (1 par enfant, 2 par compte) et le consomme AVANT l'impression.
+ * Idempotent par requestId (cadrage v2, docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md §6).
+ */
+const startPediatricReport = onCall(
+  withAppCheck({ region: "europe-west1", concurrency: 50 }, "startPediatricReport"),
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Authentification requise.");
+    }
+    monitorAppCheck(request, "startPediatricReport");
+
+    const uid = request.auth.uid;
+    const { childId, requestId } = request.data || {};
+    if (typeof childId !== "string" || childId.trim().length === 0 || childId.length > 128) {
+      throw new HttpsError("invalid-argument", "childId invalide.");
+    }
+    const db = admin.firestore();
+    await checkChildAccess(db, uid, childId, ["owner", "admin"]);
+    return await consumePediatricReport(db, uid, childId, requestId);
+  }
+);
+
 module.exports = {
   consumeUsageQuota,
   getUsageQuotaStatus,
+  startPediatricReport,
 };

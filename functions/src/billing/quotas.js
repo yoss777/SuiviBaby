@@ -8,6 +8,14 @@ const FREE_DAILY_VOICE_LIMIT = 3;
 // (decision 2026-11-11, ~3x real usage, still profitable on the annual plan).
 const PREMIUM_DAILY_VOICE_LIMIT = 50;
 const FREE_TOTAL_PDF_EXPORTS = 1;
+// Rapport pour le pédiatre (cadrage v2, D3) : 1 gratuit par enfant, 2 au plus par
+// compte. Compteur distinct de l'ancien export PDF : l'essai consommé sur
+// l'ancien document partiel est ainsi rendu automatiquement.
+const FREE_PEDIATRIC_REPORTS_PER_ACCOUNT = 2;
+// Identifiants de requête gardés pour l'idempotence (un nouvel essai après un
+// échec d'impression ne consomme rien).
+const MAX_PEDIATRIC_REPORT_REQUESTS = 20;
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 // Daily counters reset at midnight in France, not at midnight UTC.
 const QUOTA_TIME_ZONE = "Europe/Paris";
@@ -156,6 +164,101 @@ async function getExportQuotaStatus(db, uid) {
   };
 }
 
+function pediatricReportUsage(usageData) {
+  const children = Array.isArray(usageData.pediatricReportChildren)
+    ? usageData.pediatricReportChildren.filter((c) => typeof c === "string")
+    : [];
+  const requests = Array.isArray(usageData.pediatricReportRequests)
+    ? usageData.pediatricReportRequests.filter((r) => r && typeof r.id === "string")
+    : [];
+  return { children, requests };
+}
+
+function pediatricReportStatus(children, childId) {
+  const usedForChild = children.includes(childId);
+  const remainingAccount = Math.max(0, FREE_PEDIATRIC_REPORTS_PER_ACCOUNT - children.length);
+  return {
+    feature: "pediatricReport",
+    allowed: !usedForChild && remainingAccount > 0,
+    isUnlimited: false,
+    used: children.length,
+    limit: FREE_PEDIATRIC_REPORTS_PER_ACCOUNT,
+    remaining: usedForChild ? 0 : remainingAccount,
+    usedForChild,
+    resetDate: null,
+  };
+}
+
+const UNLIMITED_REPORT = {
+  feature: "pediatricReport",
+  allowed: true,
+  isUnlimited: true,
+  used: 0,
+  limit: null,
+  remaining: null,
+  usedForChild: false,
+  resetDate: null,
+};
+
+/** Statut du rapport gratuit pour cet enfant (lecture seule). */
+async function getPediatricReportStatus(db, uid, childId) {
+  const subscriptionState = await getSubscriptionState(db, uid);
+  if (hasUnlimitedFeature(subscriptionState, "export")) return UNLIMITED_REPORT;
+  const usageDoc = await db.doc(`usage_limits/${uid}`).get();
+  const { children } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
+  return pediatricReportStatus(children, childId);
+}
+
+/**
+ * Consomme le rapport gratuit de cet enfant AVANT l'impression, dans une
+ * transaction. Idempotent par requestId : un nouvel essai avec le même
+ * identifiant (impression échouée, réseau coupé) ne consomme rien de plus.
+ */
+async function consumePediatricReport(db, uid, childId, requestId) {
+  if (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId)) {
+    throw new HttpsError("invalid-argument", "requestId invalide.");
+  }
+  const subscriptionState = await getSubscriptionState(db, uid);
+  if (hasUnlimitedFeature(subscriptionState, "export")) return UNLIMITED_REPORT;
+
+  const usageRef = db.doc(`usage_limits/${uid}`);
+  return await db.runTransaction(async (tx) => {
+    const usageDoc = await tx.get(usageRef);
+    const { children, requests } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
+
+    const replay = requests.find((r) => r.id === requestId);
+    if (replay) {
+      if (replay.childId !== childId) {
+        throw new HttpsError("invalid-argument", "requestId déjà utilisé pour un autre enfant.");
+      }
+      return { ...pediatricReportStatus(children, childId), allowed: true, replay: true };
+    }
+
+    const status = pediatricReportStatus(children, childId);
+    if (!status.allowed) {
+      throw new HttpsError(
+        "resource-exhausted",
+        status.usedForChild
+          ? "Le rapport offert pour cet enfant a déjà été utilisé."
+          : "Les rapports offerts de ce compte ont déjà été utilisés.",
+      );
+    }
+
+    const nextChildren = [...children, childId];
+    const nextRequests = [...requests, { id: requestId, childId, at: Date.now() }].slice(-MAX_PEDIATRIC_REPORT_REQUESTS);
+    tx.set(
+      usageRef,
+      {
+        pediatricReportChildren: nextChildren,
+        pediatricReportRequests: nextRequests,
+        lastPediatricReportAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return { ...pediatricReportStatus(nextChildren, childId), allowed: true, replay: false };
+  });
+}
+
 // Sharing is unlimited for every plan (decision 2026-11-11): each invited
 // caregiver is a new user, and limiting it penalised the core co-parent loop.
 // Kept as a function so older apps asking for the "sharing" quota still get
@@ -174,7 +277,10 @@ async function getSharingQuotaStatus() {
 
 module.exports = {
   FREE_DAILY_VOICE_LIMIT,
+  FREE_PEDIATRIC_REPORTS_PER_ACCOUNT,
   FREE_TOTAL_PDF_EXPORTS,
+  consumePediatricReport,
+  getPediatricReportStatus,
   PREMIUM_DAILY_VOICE_LIMIT,
   quotaDayKey,
   getExportQuotaStatus,
