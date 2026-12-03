@@ -95,6 +95,20 @@ function buildNotifId(childId: string, category: ReminderKey): string {
 }
 
 /**
+ * Contenu d'un rappel de suivi. Jamais de prénom : il est visible sur l'écran
+ * verrouillé (décision E6). L'enfant est dans `data` (toucher = bon enfant).
+ */
+export function reminderContent(childId: string, category: ReminderKey, hours: number) {
+  const label = CATEGORY_LABELS[category];
+  return {
+    title: `Rappel ${label}`,
+    body: `Plus de ${hours}h depuis le dernier ${label}`,
+    sound: "default" as const,
+    data: { type: "reminder", category, childId, route: "/baby/home" },
+  };
+}
+
+/**
  * Planifie une notification locale de rappel pour une catégorie donnée.
  *
  * Appeler après chaque création d'événement :
@@ -122,22 +136,9 @@ export async function scheduleReminder(
   if (thresholdHours <= 0) return;
 
   const triggerSeconds = secondsAfterQuietHours(thresholdHours * 3600, quietHours);
-  const label = CATEGORY_LABELS[category];
-
   await Notifications.scheduleNotificationAsync({
     identifier,
-    content: {
-      // Jamais de prénom : visible sur l'écran verrouillé (décision E6).
-      title: `Rappel ${label}`,
-      body: `Plus de ${thresholdHours}h depuis le dernier ${label}`,
-      sound: "default",
-      data: {
-        type: "reminder",
-        category,
-        childId,
-        route: "/baby/home",
-      },
-    },
+    content: reminderContent(childId, category, thresholdHours),
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: triggerSeconds,
@@ -234,17 +235,7 @@ export async function rescheduleAllReminders(
         // Déjà dépassé → notifier dans 1 minute (laisse le temps à l'app de s'ouvrir)
         await Notifications.scheduleNotificationAsync({
           identifier: buildNotifId(childId, cat),
-          content: {
-            title: `Rappel ${CATEGORY_LABELS[cat]}`,
-            body: `Plus de ${threshold}h depuis le dernier ${CATEGORY_LABELS[cat]}`,
-            sound: "default",
-            data: {
-              type: "reminder",
-              category: cat,
-              childId,
-              route: "/baby/home",
-            },
-          },
+          content: reminderContent(childId, cat, threshold),
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
             seconds: secondsAfterQuietHours(60, quietHours),
@@ -256,17 +247,7 @@ export async function rescheduleAllReminders(
         const remainingSeconds = Math.max(60, Math.ceil(remainingMs / 1000));
         await Notifications.scheduleNotificationAsync({
           identifier: buildNotifId(childId, cat),
-          content: {
-            title: `Rappel ${CATEGORY_LABELS[cat]}`,
-            body: `Plus de ${threshold}h depuis le dernier ${CATEGORY_LABELS[cat]}`,
-            sound: "default",
-            data: {
-              type: "reminder",
-              category: cat,
-              childId,
-              route: "/baby/home",
-            },
-          },
+          content: reminderContent(childId, cat, threshold),
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
             seconds: secondsAfterQuietHours(remainingSeconds, quietHours),

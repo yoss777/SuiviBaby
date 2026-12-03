@@ -5,7 +5,7 @@
 // device_tokens/<jeton> ne peut plus être supprimé par l'app (les règles
 // exigent l'authentification du propriétaire), et sur iOS la désinscription
 // locale ne rend pas le jeton invalide : l'ancien compte continuait de
-// recevoir ses rappels (prénom de l'enfant, type de soin) sur ce téléphone
+// recevoir ses rappels (type de soin, délai) sur ce téléphone
 // jusqu'à la prochaine connexion. L'app garde le jeton en attente et appelle
 // cette fonction au retour du réseau.
 //

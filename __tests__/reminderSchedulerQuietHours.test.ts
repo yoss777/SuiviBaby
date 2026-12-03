@@ -13,6 +13,7 @@ jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 const schedule = Notifications.scheduleNotificationAsync as jest.Mock;
 const secondsOf = (call = 0) => schedule.mock.calls[call][0].trigger.seconds;
+const contentOf = (call = 0) => schedule.mock.calls[call][0].content;
 const HOUR = 3600;
 const paris = (over = {}) => ({ enabled: true, start: "22:00", end: "07:00", timeZone: "Europe/Paris", ...over });
 const thresholds = { repas: 3, pompages: 0, changes: 0, vitamines: 0 };
@@ -59,6 +60,31 @@ describe("rappels locaux et heures calmes", () => {
   it("rescheduleAllReminders sans heures calmes fournies : défaut 22:00-07:00 (comme le serveur)", async () => {
     await rescheduleAllReminders("c", thresholds, { repas: null });
     expect(secondsOf()).toBe(11 * HOUR);
+  });
+});
+
+describe("rappels locaux : jamais de prénom sur l'écran verrouillé (E6)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: Date.parse("2026-06-15T18:00:00Z") });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("scheduleReminder", async () => {
+    await scheduleReminder("c", "repas", 1, paris());
+    expect(contentOf().title).toBe("Rappel repas");
+    expect(contentOf().body).toBe("Plus de 1h depuis le dernier repas");
+    expect(contentOf().data).toMatchObject({ childId: "c" });
+  });
+
+  it("rescheduleAllReminders, seuil dépassé", async () => {
+    await rescheduleAllReminders("c", thresholds, { repas: new Date(Date.now() - 5 * HOUR * 1000) }, paris());
+    expect(contentOf().title).toBe("Rappel repas");
+  });
+
+  it("rescheduleAllReminders, temps restant", async () => {
+    await rescheduleAllReminders("c", thresholds, { repas: new Date(Date.now() - 2 * HOUR * 1000) }, paris());
+    expect(contentOf().title).toBe("Rappel repas");
   });
 });
 
