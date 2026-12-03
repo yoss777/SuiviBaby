@@ -22,7 +22,7 @@ const H = 180;
 const PAD = { left: 60, right: 58, top: 14, bottom: 40 };
 const FONT = 13;
 const LABEL_FONT = 12.5;
-const MIN_LABEL_GAP = 13;
+const MIN_LABEL_GAP = 14;
 const DAYS_PER_MONTH = 30.4375;
 
 export const GROWTH_METRIC_LABELS: Record<OMSMetric, { title: string; unit: string }> = {
@@ -40,6 +40,14 @@ const LINES: { key: OMSPercentileKey; label: string; dash?: string; width: numbe
 ];
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Pas « rond » (1, 2, 2,5, 5 × 10^n) proche de `raw`. */
+function niceStep(raw: number): number {
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / pow;
+  const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+  return nice * pow;
+}
 
 /** Abscisse maximale : 6 mois au moins, arrondie au mois supérieur, 24 mois au plus. */
 function maxDayFor(points: GrowthPoint[]): number {
@@ -71,9 +79,10 @@ export function buildGrowthSvg(
     yMin = Math.min(yMin, p.value);
     yMax = Math.max(yMax, p.value);
   }
-  const margin = (yMax - yMin) * 0.05;
-  yMin -= margin;
-  yMax += margin;
+  // Graduations rondes (pas de 0,5 / 1 / 2 / 5...) au lieu de valeurs comme 2,7.
+  const step = niceStep((yMax - yMin) / 5);
+  yMin = Math.floor(yMin / step) * step;
+  yMax = Math.ceil(yMax / step) * step;
 
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
@@ -85,32 +94,36 @@ export function buildGrowthSvg(
 
   // Axes et graduations (mois en abscisse).
   const months = Math.round(maxDay / DAYS_PER_MONTH);
-  const step = months > 12 ? 2 : 1;
-  for (let m = 0; m <= months; m += step) {
+  const monthStep = months > 12 ? 2 : 1;
+  for (let m = 0; m <= months; m += monthStep) {
     const xm = x(Math.min(maxDay, m * DAYS_PER_MONTH));
     parts.push(`<line x1="${xm}" y1="${PAD.top}" x2="${xm}" y2="${PAD.top + plotH}" stroke="#d1d5db" stroke-width="0.5"/>`);
     parts.push(`<text x="${xm}" y="${H - PAD.bottom + 16}" font-size="${FONT}" text-anchor="middle" fill="#111827">${m}</text>`);
   }
-  const yTicks = 5;
-  for (let i = 0; i <= yTicks; i += 1) {
-    const v = yMin + ((yMax - yMin) * i) / yTicks;
+  for (let v = yMin; v <= yMax + step / 2; v += step) {
     const yv = y(v);
     parts.push(`<line x1="${PAD.left}" y1="${yv}" x2="${PAD.left + plotW}" y2="${yv}" stroke="#e5e7eb" stroke-width="0.5"/>`);
-    parts.push(`<text x="${PAD.left - 6}" y="${yv + 4}" font-size="${FONT}" text-anchor="end" fill="#111827">${formatNumber(v, metric === "poids" ? 1 : 0)}</text>`);
+    parts.push(`<text x="${PAD.left - 6}" y="${yv + 4}" font-size="${FONT}" text-anchor="end" fill="#111827">${formatNumber(v, step < 1 ? 1 : 0)}</text>`);
   }
   parts.push(`<rect x="${PAD.left}" y="${PAD.top}" width="${plotW}" height="${plotH}" fill="none" stroke="#111827" stroke-width="0.8"/>`);
   parts.push(`<text x="${PAD.left + plotW / 2}" y="${H - 4}" font-size="${FONT}" text-anchor="middle" fill="#111827">Âge (mois)</text>`);
   parts.push(`<text x="16" y="${PAD.top + plotH / 2}" font-size="${FONT}" text-anchor="middle" fill="#111827" transform="rotate(-90 16 ${PAD.top + plotH / 2})">${title} (${unit})</text>`);
 
-  // Étiquettes à droite : écart minimal entre elles (P85/P97 et P3/P15 proches).
-  const labelY: Partial<Record<OMSPercentileKey, number>> = {};
-  let previous = -Infinity;
-  for (const line of LINES) {
-    const target = y(table[line.key][maxDay]) + 4;
-    const placed = Math.max(target, previous + MIN_LABEL_GAP);
-    labelY[line.key] = placed;
-    previous = placed;
+  // Étiquettes à droite : écart minimal entre elles, bornées au cadre (passe
+  // descendante puis montante).
+  const top = PAD.top + 4;
+  const bottom = PAD.top + plotH;
+  const ys = LINES.map((line) => y(table[line.key][maxDay]) + 4);
+  for (let i = 0; i < ys.length; i += 1) {
+    ys[i] = Math.max(ys[i], top, i > 0 ? ys[i - 1] + MIN_LABEL_GAP : -Infinity);
   }
+  for (let i = ys.length - 1; i >= 0; i -= 1) {
+    ys[i] = Math.min(ys[i], i < ys.length - 1 ? ys[i + 1] - MIN_LABEL_GAP : bottom);
+  }
+  const labelY: Partial<Record<OMSPercentileKey, number>> = {};
+  LINES.forEach((line, i) => {
+    labelY[line.key] = ys[i];
+  });
 
   // Courbes de référence OMS (échantillonnées tous les 7 jours).
   for (const line of LINES) {
@@ -134,7 +147,9 @@ export function buildGrowthSvg(
   }
   for (const p of sorted) {
     // Carré noir : distinct de la médiane P50 en noir et blanc.
-    parts.push(`<rect x="${r1(x(p.ageDays) - 3.5)}" y="${r1(y(p.value) - 3.5)}" width="7" height="7" fill="#000"/>`);
+    const cx = Math.min(Math.max(x(p.ageDays), PAD.left + 3.5), PAD.left + plotW - 3.5);
+    const cy = Math.min(Math.max(y(p.value), PAD.top + 3.5), PAD.top + plotH - 3.5);
+    parts.push(`<rect x="${r1(cx - 3.5)}" y="${r1(cy - 3.5)}" width="7" height="7" fill="#000"/>`);
   }
 
   const desc =

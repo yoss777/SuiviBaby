@@ -73,13 +73,23 @@ function table(caption: string, headers: string[], rows: string[][]): string {
   return `<table><caption>${caption}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function dailyFeedingCells(d: DailyRow): string[] {
-  if (!d.feeding) return [NOT_ENTERED, NOT_ENTERED, NOT_ENTERED, NOT_ENTERED];
+interface OptionalColumns {
+  nonPrecise: boolean;
+  autres: boolean;
+  couchesNonPrecisees: boolean;
+  sommeilNonPrecise: boolean;
+}
+
+function dailyFeedingCells(d: DailyRow, opt: OptionalColumns): string[] {
+  const count = 4 + (opt.nonPrecise ? 1 : 0) + (opt.autres ? 1 : 0);
+  if (!d.feeding) return Array.from({ length: count }, () => NOT_ENTERED);
   const f = d.feeding;
   return [
     String(f.tetees),
     formatNumber(f.laitInfantileMl, 0),
     formatNumber(f.laitMaternelBiberonMl, 0),
+    ...(opt.nonPrecise ? [formatNumber(f.biberonNonPreciseMl, 0)] : []),
+    ...(opt.autres ? [formatNumber(f.autresBiberonsMl, 0)] : []),
     String(f.solides),
   ];
 }
@@ -87,6 +97,12 @@ function dailyFeedingCells(d: DailyRow): string[] {
 export function renderPediatricReportHtml(model: PediatricReportModel): string {
   const h = model.header;
   const q = model.quality;
+  const opt: OptionalColumns = {
+    nonPrecise: model.daily.some((d) => (d.feeding?.biberonNonPreciseMl ?? 0) > 0),
+    autres: model.daily.some((d) => (d.feeding?.autresBiberonsMl ?? 0) > 0),
+    couchesNonPrecisees: model.daily.some((d) => (d.diapers?.nonPrecisees ?? 0) > 0),
+    sommeilNonPrecise: model.daily.some((d) => (d.sleep?.unspecifiedMin ?? 0) > 0),
+  };
 
   let termText = "";
   if (h.termWeeks != null) {
@@ -119,16 +135,16 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
   // --- Croissance
   const growthTable = table(
     "Mesures depuis la naissance (âge réel, non corrigé)",
-    ["Date", "Âge", "Poids (kg)", "OMS", "Taille (cm)", "OMS", `P.${NB}crânien (cm)`, "OMS"],
+    ["Date", "Âge", "Poids (kg)", "Plage OMS (poids)", "Taille (cm)", "Plage OMS (taille)", `P.${NB}crânien (cm)`, "Plage OMS (P. crânien)"],
     model.growth.rows.map((r) => [
       `<span class="nowrap">${dateWithYear(r.date)}</span>`,
       r.isBirth ? "naissance" : e(r.ageLabel),
       r.poidsKg != null ? formatNumber(r.poidsKg, 3) : NA,
-      e(r.bands.poids ?? "hors repères"),
+      e(r.bands.poids ?? "sans repère OMS"),
       r.tailleCm != null ? formatNumber(r.tailleCm, 1) : NA,
-      e(r.bands.taille ?? "hors repères"),
+      e(r.bands.taille ?? "sans repère OMS"),
       r.teteCm != null ? formatNumber(r.teteCm, 1) : NA,
-      e(r.bands.tete ?? "hors repères"),
+      e(r.bands.tete ?? "sans repère OMS"),
     ]),
   );
   const charts = (["poids", "taille", "tete"] as OMSMetric[])
@@ -179,34 +195,66 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
   // --- Alimentation, couches, sommeil
   const weeklyFeeding = table(
     "Alimentation, moyenne par jour saisi",
-    ["Semaine", "Jours saisis", "Tétées par jour", "Lait infantile (ml/jour)", "Lait maternel au biberon (ml/jour)", "Solides par jour"],
+    [
+      "Semaine",
+      "Jours saisis",
+      "Tétées par jour",
+      "Lait infantile (ml/jour)",
+      "Lait maternel au biberon (ml/jour)",
+      ...(opt.nonPrecise ? ["Biberon, type non précisé (ml/jour)"] : []),
+      ...(opt.autres ? ["Autres biberons : eau, jus (ml/jour)"] : []),
+      "Solides par jour",
+    ],
     model.weekly.map((w) => [
       e(w.label),
       String(w.feedingDays),
       fmtOpt(w.teteesPerDay),
       fmtOpt(w.laitInfantileMlPerDay, 0),
       fmtOpt(w.laitMaternelBiberonMlPerDay, 0),
+      ...(opt.nonPrecise ? [fmtOpt(w.biberonNonPreciseMlPerDay, 0)] : []),
+      ...(opt.autres ? [fmtOpt(w.autresBiberonsMlPerDay, 0)] : []),
       fmtOpt(w.solidesPerDay),
     ]),
   );
   const weeklyCare = table(
     "Couches et sommeil, moyenne par jour saisi",
-    ["Semaine", "Couches mouillées par jour", "Selles par jour", "Sommeil total", "Nuit", "Siestes"],
+    [
+      "Semaine",
+      "Couches mouillées par jour",
+      "Selles par jour",
+      ...(opt.couchesNonPrecisees ? ["Couches sans détail par jour"] : []),
+      "Sommeil total (h/jour)",
+      "Nuit (h/jour)",
+      "Siestes (h/jour)",
+      ...(opt.sommeilNonPrecise ? ["Nuit ou sieste non précisé (h/jour)"] : []),
+    ],
     model.weekly.map((w) => [
       e(w.label),
       fmtOpt(w.mictionsPerDay),
       fmtOpt(w.sellesPerDay),
+      ...(opt.couchesNonPrecisees ? [fmtOpt(w.couchesNonPreciseesPerDay)] : []),
       fmtDur(w.sleepMinutesPerDay),
       fmtDur(w.nightMinutesPerDay),
       fmtDur(w.napMinutesPerDay),
+      ...(opt.sommeilNonPrecise ? [fmtDur(w.unspecifiedSleepMinutesPerDay)] : []),
     ]),
   );
   const last7 = table(
     "Détail des 7 derniers jours",
-    ["Jour", "Tétées", "Lait infantile (ml)", "Lait maternel au biberon (ml)", "Solides", "Couches mouillées", "Selles"],
+    [
+      "Jour",
+      "Tétées",
+      "Lait infantile (ml)",
+      "Lait maternel au biberon (ml)",
+      ...(opt.nonPrecise ? ["Biberon, type non précisé (ml)"] : []),
+      ...(opt.autres ? ["Autres biberons (ml)"] : []),
+      "Solides",
+      "Couches mouillées",
+      "Selles",
+    ],
     model.last7Days.map((d) => [
       `<span class="nowrap">${formatShortDate(d.date)}</span>`,
-      ...dailyFeedingCells(d),
+      ...dailyFeedingCells(d, opt),
       d.diapers ? String(d.diapers.mictions) : NOT_ENTERED,
       d.diapers ? String(d.diapers.selles) : NOT_ENTERED,
     ]),
@@ -271,15 +319,15 @@ ${section("Enfant", identity)}
 ${section("Synthèse et qualité des données", summary + quality)}
 ${section("Croissance", growth, "splittable")}
 ${section("Allergies signalées", allergies)}
-${section("Températures", temps)}
-${section("Symptômes", symptoms)}
-${section("Médicaments", meds)}
-${section("Vaccins et vitamines", immun)}
+${section("Températures", temps, "splittable")}
+${section("Symptômes", symptoms, "splittable")}
+${section("Médicaments", meds, "splittable")}
+${section("Vaccins et vitamines", immun, "splittable")}
 ${section("Alimentation, couches et sommeil", weeklyFeeding + weeklyCare + last7 + foods + stools + cododo, "splittable")}
 ${section("Notes du parent pour le médecin", notes)}
 <footer>
 <p>${REPORT_DISCLAIMER}</p>
-<p>Abréviations${NB}: OMS = Organisation mondiale de la santé${NB}; P = percentile OMS (P3 à P97)${NB}; SA = semaines d'aménorrhée${NB}; ml = millilitres${NB}; kg = kilogrammes${NB}; cm = centimètres. «${NB}Non saisi${NB}»${NB}: rien n'a été saisi ce jour-là.</p>
+<p>Abréviations${NB}: OMS = Organisation mondiale de la santé${NB}; P = percentile OMS (P3 à P97)${NB}; SA = semaines d'aménorrhée${NB}; ml = millilitres${NB}; kg = kilogrammes${NB}; cm = centimètres. «${NB}Non saisi${NB}»${NB}: rien n'a été saisi ce jour-là dans ce domaine. Un sommeil est compté le jour où il commence.</p>
 </footer>
 </body>
 </html>`;

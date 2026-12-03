@@ -94,7 +94,7 @@ export interface DailyRow {
     autresBiberonsMl: number;
     solides: number;
   } | null;
-  diapers: { mictions: number; selles: number } | null;
+  diapers: { mictions: number; selles: number; nonPrecisees: number } | null;
   sleep: { totalMin: number; nightMin: number; napMin: number; unspecifiedMin: number } | null;
 }
 
@@ -110,9 +110,12 @@ export interface WeeklyAverages {
   solidesPerDay: number | null;
   mictionsPerDay: number | null;
   sellesPerDay: number | null;
+  couchesNonPreciseesPerDay: number | null;
+  autresBiberonsMlPerDay: number | null;
   sleepMinutesPerDay: number | null;
   nightMinutesPerDay: number | null;
   napMinutesPerDay: number | null;
+  unspecifiedSleepMinutesPerDay: number | null;
 }
 
 export interface PediatricReportModel {
@@ -325,16 +328,26 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
         if (e.type === "tetee") f.tetees += 1;
         else if (e.type === "solide") f.solides += 1;
         else {
-          const ml = num(e.quantite) ?? 0;
+          const ml = num(e.quantite);
+          if (ml == null || ml <= 0) {
+            excludedEntries += 1; // biberon sans quantité : jamais compté 0 ml
+            continue;
+          }
           if (e.typeBiberon === "lait_infantile") f.laitInfantileMl += ml;
           else if (e.typeBiberon === "lait_maternel") f.laitMaternelBiberonMl += ml;
           else if (e.typeBiberon == null || e.typeBiberon === "") f.biberonNonPreciseMl += ml;
           else f.autresBiberonsMl += ml;
         }
       } else if (DIAPERS.has(e.type)) {
-        row.diapers ??= { mictions: 0, selles: 0 };
+        row.diapers ??= { mictions: 0, selles: 0, nonPrecisees: 0 };
         if (e.type === "selle") row.diapers.selles += 1;
-        else row.diapers.mictions += 1; // miction, ou ancien type « couche » sans détail
+        else if (e.type === "miction") row.diapers.mictions += 1;
+        else {
+          // Ancien type « couche » : indicateurs pipi / popo s'ils existent, sinon à part.
+          if (e.pipi === true) row.diapers.mictions += 1;
+          if (e.popo === true) row.diapers.selles += 1;
+          if (e.pipi !== true && e.popo !== true) row.diapers.nonPrecisees += 1;
+        }
       } else if (e.type === "sommeil") {
         const min = sleepMinutes(e);
         if (min == null) {
@@ -371,9 +384,12 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
       solidesPerDay: avg(sf("solides"), fd.length),
       mictionsPerDay: avg(sdia("mictions"), dd.length),
       sellesPerDay: avg(sdia("selles"), dd.length),
+      couchesNonPreciseesPerDay: avg(sdia("nonPrecisees"), dd.length),
+      autresBiberonsMlPerDay: avg(sf("autresBiberonsMl"), fd.length),
       sleepMinutesPerDay: avg(ss("totalMin"), sd.length),
       nightMinutesPerDay: avg(ss("nightMin"), sd.length),
       napMinutesPerDay: avg(ss("napMin"), sd.length),
+      unspecifiedSleepMinutesPerDay: avg(ss("unspecifiedMin"), sd.length),
     };
   };
   const multiYear = period.from.getFullYear() !== period.to.getFullYear();
@@ -409,7 +425,11 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
         poidsKg, tailleCm, teteCm, bands,
       };
     })
-    .filter((r) => r.poidsKg != null || r.tailleCm != null || r.teteCm != null);
+    .filter((r) => {
+      const usable = (r.poidsKg != null || r.tailleCm != null || r.teteCm != null) && r.ageDays >= 0;
+      if (!usable) excludedEntries += 1; // mesure vide ou datée avant la naissance
+      return usable;
+    });
 
   const pointsOf = (k: "poidsKg" | "tailleCm" | "teteCm") =>
     growthRows
@@ -433,13 +453,12 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
         else temperatures.push({ date: d, valeur, modePrise: str(e.modePrise) });
         break;
       }
-      case "symptome":
-        symptoms.push({
-          date: d,
-          symptomes: Array.isArray(e.symptomes) ? (e.symptomes as unknown[]).map(String).filter(Boolean) : [],
-          intensite: str(e.intensite),
-        });
+      case "symptome": {
+        const list = Array.isArray(e.symptomes) ? (e.symptomes as unknown[]).map(String).filter(Boolean) : [];
+        if (list.length === 0) excludedEntries += 1;
+        else symptoms.push({ date: d, symptomes: list, intensite: str(e.intensite) });
         break;
+      }
       case "medicament": {
         const nom = str(e.nomMedicament);
         if (!nom) excludedEntries += 1;
@@ -495,10 +514,18 @@ export function buildPediatricReport(input: PediatricReportInput): PediatricRepo
       value: whole.sleepMinutesPerDay == null ? "non renseigné" : `${formatDuration(whole.sleepMinutesPerDay)} par jour`,
     },
   ];
+  const extras: { label: string; value: string }[] = [];
   if ((whole.biberonNonPreciseMlPerDay ?? 0) > 0) {
-    summary.splice(4, 0, {
-      label: "Biberon, type non précisé",
-      value: perDay(whole.biberonNonPreciseMlPerDay, "ml", 0),
+    extras.push({ label: "Biberon, type non précisé", value: perDay(whole.biberonNonPreciseMlPerDay, "ml", 0) });
+  }
+  if ((whole.autresBiberonsMlPerDay ?? 0) > 0) {
+    extras.push({ label: "Autres biberons (eau, jus, autre)", value: perDay(whole.autresBiberonsMlPerDay, "ml", 0) });
+  }
+  summary.splice(4, 0, ...extras);
+  if ((whole.couchesNonPreciseesPerDay ?? 0) > 0) {
+    summary.splice(4 + extras.length + 2, 0, {
+      label: "Couches sans détail (pipi ou selle)",
+      value: perDay(whole.couchesNonPreciseesPerDay, ""),
     });
   }
 

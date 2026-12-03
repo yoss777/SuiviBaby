@@ -297,6 +297,54 @@ describe("buildPediatricReport", () => {
     expect(renderPediatricReportHtml(model)).toContain("non saisi");
   });
 
+  it("ancien type « couche » : pipi / popo respectés, sinon compté à part (jamais supposé mouillé)", () => {
+    const model = buildPediatricReport(
+      input({
+        events: [
+          ev("couche", at(2026, 11, 2, 8), { pipi: false, popo: true }),
+          ev("couche", at(2026, 11, 2, 9), { pipi: true, popo: true }),
+          ev("couche", at(2026, 11, 2, 10)),
+        ],
+      }),
+    );
+    expect(model.daily.find((d) => d.dayKey === "2026-11-02")?.diapers).toEqual({ mictions: 1, selles: 2, nonPrecisees: 1 });
+    expect(renderPediatricReportHtml(model)).toContain("Couches sans détail");
+  });
+
+  it("biberon sans quantité : jamais 0 ml, compté parmi les saisies incomplètes ; eau affichée", () => {
+    const model = buildPediatricReport(
+      input({
+        events: [
+          ev("biberon", at(2026, 11, 2, 8), { typeBiberon: "lait_infantile" }),
+          ev("biberon", at(2026, 11, 2, 9), { quantite: 30, typeBiberon: "eau" }),
+        ],
+      }),
+    );
+    expect(model.quality.excludedEntries).toBe(1);
+    const html = renderPediatricReportHtml(model);
+    expect(html).toContain("Autres biberons");
+  });
+
+  it("sommeil sans précision nuit / sieste : colonne dédiée, le total reste juste", () => {
+    const model = buildPediatricReport(input({ events: [ev("sommeil", at(2026, 11, 2, 13), { duree: 60 })] }));
+    expect(model.weekly[0].unspecifiedSleepMinutesPerDay).toBe(60);
+    expect(renderPediatricReportHtml(model)).toContain("Nuit ou sieste non précisé");
+  });
+
+  it("mesure datée avant la naissance : écartée et comptée", () => {
+    const model = buildPediatricReport(input({ growthEvents: [{ type: "croissance", date: at(2026, 8, 1), poidsKg: 3 }] }));
+    expect(model.growth.rows).toHaveLength(0);
+    expect(model.quality.excludedEntries).toBe(1);
+  });
+
+  it("sans repère OMS : libellé neutre, jamais « hors repères »", () => {
+    const html = renderPediatricReportHtml(
+      buildPediatricReport(input({ child: { name: "A", birthDate: at(2026, 9, 1), sex: null }, growthEvents: [{ type: "croissance", date: at(2026, 11, 1), poidsKg: 5 }] })),
+    );
+    expect(html).toContain("sans repère OMS");
+    expect(html).not.toContain("hors repères");
+  });
+
   it("borne les notes du parent à 2 000 caractères", () => {
     const model = buildPediatricReport(input({ parentNotes: "x".repeat(2500) }));
     expect(model.parentNotes).toHaveLength(2000);
@@ -327,6 +375,12 @@ describe("courbes SVG", () => {
     const ys = [...svg.matchAll(/<text x="[\d.]+" y="([\d.]+)"[^>]*font-weight="700"/g)].map((m) => Number(m[1]));
     expect(ys).toHaveLength(5);
     for (let i = 1; i < ys.length; i += 1) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(12.9);
+  });
+
+  it("graduations rondes sur l'axe des valeurs", () => {
+    const ticks = [...svg.matchAll(/text-anchor="end"[^>]*>([\d,]+)</g)].map((m) => Number(m[1].replace(",", ".")));
+    expect(ticks.length).toBeGreaterThanOrEqual(3);
+    for (const t of ticks) expect(Math.round(t * 2) / 2).toBeCloseTo(t, 5);
   });
 
   it("ne dessine rien sans sexe ou sans mesure", () => {
