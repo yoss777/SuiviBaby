@@ -3,7 +3,7 @@
 // jamais d'urgence ni de compte à rebours ; aucune proposition commerciale.
 import * as Notifications from "expo-notifications";
 import { router } from "expo-router";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { getNeutralColors } from "@/constants/dashboardColors";
@@ -13,7 +13,7 @@ import { ensureNotificationPermission } from "@/services/localNotificationServic
 import type { BirthDateInput } from "@/utils/ageUtils";
 import { examForHomeCard } from "@/utils/examSchedule";
 import { formatLongDate } from "@/utils/pediatricReportAggregate";
-import type { QuietHours } from "@/utils/quietHours";
+import { normalizeQuietHours, type QuietHours } from "@/utils/quietHours";
 
 interface Props {
   childId: string;
@@ -21,8 +21,8 @@ interface Props {
   /** Parent : peut préparer le rapport et noter l'examen. */
   isParent: boolean;
   colorScheme: "light" | "dark";
-  /** Réglage « Rappel des examens » (activé par défaut). */
-  remindersEnabled: boolean;
+  /** Réglage « Rappel des examens » (activé par défaut) ; null tant qu'il n'est pas lu. */
+  remindersEnabled: boolean | null;
   quietHours?: QuietHours;
 }
 
@@ -30,7 +30,7 @@ type Permission = "granted" | "denied" | "undetermined" | null;
 
 function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, remindersEnabled, quietHours }: Props) {
   const nc = getNeutralColors(colorScheme);
-  const { schedule, records } = useExams(childId, birthDate);
+  const { schedule, records, error } = useExams(childId, birthDate);
   const [permission, setPermission] = useState<Permission>(null);
 
   useEffect(() => {
@@ -43,12 +43,21 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
     };
   }, []);
 
-  // Rappel J-3 du prochain examen (Parents seulement). Attend les examens notés
-  // pour ne pas rappeler un examen déjà fait.
+  // Heures calmes : nouvel objet à chaque lecture des préférences ; on ne
+  // replanifie que si une valeur change.
+  const qhKey = quietHours
+    ? `${quietHours.enabled}|${quietHours.start}|${quietHours.end}|${quietHours.timeZone ?? ""}`
+    : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableQuietHours = useMemo(() => (quietHours ? normalizeQuietHours(quietHours) : undefined), [qhKey]);
+
+  // Rappel J-3 du prochain examen (Parents seulement). Attend le réglage et les
+  // examens notés, pour ne pas rappeler un examen déjà fait ni un rappel coupé.
   useEffect(() => {
-    if (!records && isParent) return;
-    syncExamReminder(childId, schedule, isParent && remindersEnabled, quietHours).catch(() => {});
-  }, [childId, schedule, records, isParent, remindersEnabled, quietHours, permission]);
+    if (remindersEnabled === null) return;
+    if (isParent && (!records || error)) return;
+    syncExamReminder(childId, schedule, isParent && remindersEnabled, stableQuietHours).catch(() => {});
+  }, [childId, schedule, records, error, isParent, remindersEnabled, stableQuietHours, permission]);
 
   const askPermission = useCallback(async () => {
     const granted = await ensureNotificationPermission().catch(() => false);
@@ -56,7 +65,8 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
   }, []);
 
   const exam = examForHomeCard(schedule, new Date());
-  if (!exam) return null;
+  // Examens notés illisibles : pas de carte (elle pourrait annoncer un examen déjà fait).
+  if (!exam || error) return null;
 
   const inPeriod = exam.status === "current";
   const title = inPeriod ? `${exam.label} : période en cours` : `${exam.label} : bientôt`;
@@ -64,7 +74,7 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
   const go = (pathname: string) => router.push({ pathname, params: { childId } } as never);
 
   return (
-    <View style={[styles.card, { backgroundColor: nc.backgroundCard }]} accessibilityRole="summary">
+    <View style={[styles.card, { backgroundColor: nc.backgroundCard }]}>
       <Text style={[styles.title, { color: nc.textStrong }]} accessibilityRole="header">
         {title}
       </Text>
@@ -81,7 +91,7 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
           </TouchableOpacity>
         )}
         <TouchableOpacity
-          style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+          style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
           onPress={() => go("/settings/exams")}
           accessibilityRole="button"
           accessibilityLabel={inPeriod && isParent ? "L’examen a eu lieu ? Noter la date" : "Voir le calendrier des examens"}
@@ -91,7 +101,7 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
           </Text>
         </TouchableOpacity>
       </View>
-      {isParent && remindersEnabled && permission === "undetermined" && exam.status === "upcoming" ? (
+      {isParent && remindersEnabled === true && permission === "undetermined" && exam.status === "upcoming" ? (
         <TouchableOpacity
           style={styles.link}
           onPress={askPermission}

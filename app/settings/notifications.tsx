@@ -22,6 +22,8 @@ import { getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
 import { useToast } from "@/contexts/ToastContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { cancelAllExamReminders } from "@/services/examReminderService";
+import { captureServiceError } from "@/utils/errorReporting";
 import {
   isDevicePushEnabled,
   setDevicePushEnabled,
@@ -260,6 +262,12 @@ export default function NotificationsScreen() {
         await setDevicePushEnabled(value);
       } else {
         await mettreAJourPreferencesNotifications({ [key]: value });
+        // Rappel des examens coupé : annule aussi ceux déjà planifiés pour les autres enfants.
+        if (key === "examReminders" && !value) {
+          await cancelAllExamReminders().catch((e) =>
+            captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" }),
+          );
+        }
       }
       // P6: Toast on save success
       showToast("Préférence enregistrée");

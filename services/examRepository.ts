@@ -3,8 +3,9 @@
 // Examens obligatoires notés : children/{childId}/exams/{clé}
 // (docs/strategie/CALENDRIER_EXAMENS_CADRAGE.md §5). Un document par examen,
 // identifiant déterministe : noter deux fois n'ajoute rien. Écriture directe
-// par un Parent (règles Firestore) ; hors ligne, Firestore garde l'écriture et
-// l'envoie au retour du réseau.
+// par un Parent (règles Firestore). Le cache Firestore est en mémoire : une
+// écriture hors ligne ne se confirme qu'au retour du réseau et se perd si
+// l'appli est fermée avant. L'écran vérifie donc la connexion avant d'écrire.
 
 import {
   collection,
@@ -48,9 +49,17 @@ export async function getExamsFromServer(childId: string): Promise<Record<string
   return toRecords(snap.docs);
 }
 
-/** Note l'examen comme fait à la date donnée (jamais dans le futur). */
+/** Marge sous l'heure du serveur : une horloge de téléphone en avance ne fait pas refuser l'écriture. */
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * Note l'examen comme fait le jour donné. Seule la date compte : elle est
+ * enregistrée à midi (heure locale), ramenée à maintenant si midi est à venir.
+ */
 export function markExamDone(childId: string, key: string, date: Date, uid: string): Promise<void> {
-  const safe = date.getTime() > Date.now() ? new Date() : date;
+  const noon = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
+  const latest = Date.now() - CLOCK_SKEW_MS;
+  const safe = noon.getTime() > latest ? new Date(latest) : noon;
   return setDoc(doc(examsCollection(childId), key), {
     doneAt: Timestamp.fromDate(safe),
     hidden: false,

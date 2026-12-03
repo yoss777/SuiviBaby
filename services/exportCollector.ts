@@ -171,12 +171,16 @@ export function collectChildExportData(
   });
 }
 
+const localDayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 /** Examens obligatoires notés (serveur) ; une erreur réseau fait échouer l'export. */
 async function readExams(childId: string): Promise<ExportDoc[]> {
   const records = await getExamsFromServer(childId);
   return Object.entries(records).map(([key, r]) => ({
     id: key,
-    doneAt: r.doneAt ? r.doneAt.toISOString() : null,
+    // Date seule, au jour local (l'heure n'a pas de sens pour un examen).
+    doneAt: r.doneAt ? localDayKey(r.doneAt) : null,
     hidden: r.hidden === true,
   }));
 }

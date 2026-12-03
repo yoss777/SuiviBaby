@@ -100,7 +100,11 @@ lecteur d'écran.
 Interprétation retenue des périodes (texte officiel, âges révolus comme ameli) : « au cours du
 Ne mois » = entre N−1 et N mois révolus (examen du 2e mois : entre 1 et 2 mois) ; « au cours de
 la Ne année » = entre N−1 et N ans ; « entre X et Y » = de X à Y. À confirmer par le
-professionnel de santé.
+professionnel de santé, avec deux points de détail relevés en revue :
+- le 8e jour est à la fois le dernier jour de l'examen des 8 premiers jours et le premier de la
+  2e semaine (l'appli met en avant le premier tant qu'il n'est pas noté) ;
+- toutes les périodes en mois finissent la veille de l'anniversaire, « entre 8 et 9 ans » compris
+  (fin la veille des 9 ans).
 
 | # | Question | Recommandation |
 |---|---|---|

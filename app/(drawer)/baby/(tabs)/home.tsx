@@ -265,7 +265,8 @@ export default function HomeDashboard() {
   softDeletedIdsRef.current = softDeletedIds;
   const prefsCached = getPreferencesCache();
   const [tipsEnabled, setTipsEnabled] = useState(prefsCached?.tips ?? true);
-  const [examRemindersEnabled, setExamRemindersEnabled] = useState(true);
+  // null tant que la préférence n'est pas lue : la carte ne planifie rien avant.
+  const [examRemindersEnabled, setExamRemindersEnabled] = useState<boolean | null>(null);
   const [insightsEnabled, setInsightsEnabled] = useState(prefsCached?.insights ?? true);
   const [correlationsEnabled, setCorrelationsEnabled] = useState(prefsCached?.correlations ?? true);
 
@@ -590,7 +591,10 @@ export default function HomeDashboard() {
           setInsightsEnabled((prev) => prev === (prefs.insights ?? true) ? prev : (prefs.insights ?? true));
           setCorrelationsEnabled((prev) => prev === (prefs.correlations ?? true) ? prev : (prefs.correlations ?? true));
         })
-        .catch(() => {});
+        .catch(() => {
+          // Préférence illisible : rien n'est planifié (elle a pu être coupée).
+          if (mounted) setExamRemindersEnabled((prev) => prev ?? false);
+        });
       return () => { mounted = false; };
     }, []),
   );

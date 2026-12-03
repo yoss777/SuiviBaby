@@ -35,6 +35,8 @@ interface DateTimePickerRowProps {
    */
   onCommit?: (date: Date) => void;
   minimumDate?: Date;
+  /** Affiche l'année (dates qui peuvent remonter à plusieurs années). */
+  showYear?: boolean;
   maximumDate?: Date;
   icon?: string; // FontAwesome6 icon name (optional, shown before label)
   valueStyle?: "normal" | "small"; // "small" for date display, "normal" for time
@@ -42,11 +44,12 @@ interface DateTimePickerRowProps {
   accessibilityHint?: string;
 }
 
-const formatDate = (date: Date) =>
+const formatDate = (date: Date, showYear = false) =>
   date.toLocaleDateString("fr-FR", {
     weekday: "long",
     day: "numeric",
     month: "long",
+    ...(showYear ? { year: "numeric" as const } : {}),
   });
 
 const formatTime = (date: Date) =>
@@ -66,6 +69,7 @@ export const DateTimePickerRow = memo(function DateTimePickerRow({
   onChange,
   onCommit,
   minimumDate,
+  showYear = false,
   maximumDate,
   icon,
   valueStyle = mode === "date" ? "small" : "normal",
@@ -177,7 +181,7 @@ export const DateTimePickerRow = memo(function DateTimePickerRow({
 
   const isIOS = Platform.OS === "ios";
   const displayValue =
-    mode === "date" ? formatDate(value) : formatTime(value);
+    mode === "date" ? formatDate(value, showYear) : formatTime(value);
 
   return (
     <>

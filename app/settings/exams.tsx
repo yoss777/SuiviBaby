@@ -16,9 +16,14 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useChildPermissions } from "@/hooks/useChildPermissions";
 import { useExams } from "@/hooks/useExams";
 import { clearExam, hideExam, markExamDone } from "@/services/examRepository";
+import { isOnline } from "@/services/offlineQueueService";
 import { captureServiceError } from "@/utils/errorReporting";
+import { parseBirthDateOrNull } from "@/utils/ageUtils";
 import { nextExam, type ScheduledExam } from "@/utils/examSchedule";
 import { formatLongDate } from "@/utils/pediatricReportAggregate";
+
+const WRITE_TIMEOUT_MS = 15000;
+const OFFLINE_MESSAGE = "Pas de connexion. Réessayez une fois connecté.";
 
 const period = (e: ScheduledExam) => `du ${formatLongDate(e.periodFrom)} au ${formatLongDate(e.periodTo)}`;
 
@@ -51,7 +56,10 @@ export default function ExamsScreen() {
   const isParent = permissions.role === "owner" || permissions.role === "admin";
 
   const { schedule, loading, error, hasBirthDate } = useExams(child?.id, child?.birthDate);
-  const [editing, setEditing] = useState<{ key: string; date: Date } | null>(null);
+  const birth = useMemo(() => parseBirthDateOrNull(child?.birthDate), [child?.birthDate]);
+  // Édition liée à l'enfant : changer d'enfant ferme l'édition en cours.
+  const [editingEntry, setEditing] = useState<{ childId: string; key: string; date: Date } | null>(null);
+  const editing = editingEntry && editingEntry.childId === child?.id ? editingEntry : null;
   const [saving, setSaving] = useState(false);
   const [showLater, setShowLater] = useState(false);
 
@@ -63,14 +71,27 @@ export default function ExamsScreen() {
     async (work: () => Promise<void>, done: string) => {
       if (saving) return;
       setSaving(true);
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await work();
+        // Hors ligne, l'écriture resterait en attente (cache en mémoire) : on le dit.
+        if (!(await isOnline())) {
+          showToast(OFFLINE_MESSAGE);
+          return;
+        }
+        const timedOut = new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), WRITE_TIMEOUT_MS);
+        });
+        if ((await Promise.race([work(), timedOut])) === "timeout") {
+          showToast(OFFLINE_MESSAGE);
+          return;
+        }
         showToast(done);
         setEditing(null);
       } catch (e) {
         captureServiceError(e, { service: "exams", operation: "write" });
         showToast("Enregistrement impossible. Réessayez.");
       } finally {
+        if (timer) clearTimeout(timer);
         setSaving(false);
       }
     },
@@ -110,11 +131,13 @@ export default function ExamsScreen() {
               mode="date"
               colorScheme={colorScheme}
               maximumDate={new Date()}
-              onChange={(date) => setEditing({ key: e.key, date })}
+              minimumDate={birth ?? undefined}
+              showYear
+              onChange={(date) => setEditing({ childId: child.id, key: e.key, date })}
             />
             <View style={styles.row}>
               <TouchableOpacity
-                style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+                style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
                 onPress={() => setEditing(null)}
                 disabled={saving}
                 accessibilityRole="button"
@@ -142,7 +165,7 @@ export default function ExamsScreen() {
           <View style={styles.row}>
             {e.status === "done" ? (
               <TouchableOpacity
-                style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+                style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
                 onPress={() => run(() => clearExam(child.id, e.key, uid), "Date retirée")}
                 disabled={saving}
                 accessibilityRole="button"
@@ -152,7 +175,7 @@ export default function ExamsScreen() {
               </TouchableOpacity>
             ) : e.status === "hidden" ? (
               <TouchableOpacity
-                style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+                style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
                 onPress={() => run(() => clearExam(child.id, e.key, uid), "Examen réaffiché")}
                 disabled={saving}
                 accessibilityRole="button"
@@ -164,17 +187,17 @@ export default function ExamsScreen() {
                 {e.status !== "upcoming" && (
                   <TouchableOpacity
                     style={[styles.button, { backgroundColor: nc.todayAccent }]}
-                    onPress={() => setEditing({ key: e.key, date: new Date() })}
+                    onPress={() => setEditing({ childId: child.id, key: e.key, date: new Date() })}
                     disabled={saving}
                     accessibilityRole="button"
-                    accessibilityLabel={`Noter la date de l’${e.label.toLowerCase()}`}
+                    accessibilityLabel={`Fait le…, noter la date de l’${e.label.toLowerCase()}`}
                   >
                     <Text style={[styles.buttonText, { color: nc.onTodayAccent }]}>Fait le…</Text>
                   </TouchableOpacity>
                 )}
                 {e.status === "notNoted" && (
                   <TouchableOpacity
-                    style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+                    style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
                     onPress={() => run(() => hideExam(child.id, e.key, uid), "Examen masqué")}
                     disabled={saving}
                     accessibilityRole="button"
@@ -234,7 +257,7 @@ export default function ExamsScreen() {
             {early.map(renderExam)}
 
             <TouchableOpacity
-              style={[styles.button, styles.secondary, { borderColor: nc.borderLight }]}
+              style={[styles.button, styles.secondary, { borderColor: nc.textLight }]}
               onPress={() => setShowLater((v) => !v)}
               accessibilityRole="button"
               accessibilityState={{ expanded: showLater }}

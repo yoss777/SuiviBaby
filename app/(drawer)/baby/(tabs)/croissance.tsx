@@ -2148,7 +2148,7 @@ export default function CroissanceScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="Voir le calendrier des examens de santé"
                       >
-                        <FontAwesome name="calendar-check-o" size={15} color={palette.ink} />
+                        <FontAwesome name="calendar-check" size={15} color={palette.ink} />
                         <Text style={[styles.reportLinkText, { color: palette.ink }]}>
                           Calendrier des examens
                         </Text>

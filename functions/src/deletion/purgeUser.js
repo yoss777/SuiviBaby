@@ -81,15 +81,16 @@ async function purgeUserData(db, uid) {
         if (role === "owner" && childSnap.exists && !childSnap.data()?.deletedAt && childSnap.data()?.ownerId === uid) {
           await transferOwnership(db, childId, uid, childAccessSnap);
         }
+        // Mandatory exams the user noted: the date stays for the other
+        // parents, the author is anonymised like events. Before the access
+        // entry goes: a retry only reaches this branch while it exists.
+        const examsSnap = await db.collection(`children/${childId}/exams`).where("markedBy", "==", uid).get();
+        await Promise.all(examsSnap.docs.map((d) => d.ref.update({ markedBy: DELETED_USER_ID })));
         await db.doc(`children/${childId}/access/${uid}`).delete();
         // Session in progress last written by the user (live/nursing carries
         // updatedBy): a transient state, removed rather than anonymised.
         const liveSnap = await db.collection(`children/${childId}/live`).where("updatedBy", "==", uid).get();
         await Promise.all(liveSnap.docs.map((d) => d.ref.delete()));
-        // Mandatory exams the user noted: the date stays for the other
-        // parents, the author is anonymised like events.
-        const examsSnap = await db.collection(`children/${childId}/exams`).where("markedBy", "==", uid).get();
-        await Promise.all(examsSnap.docs.map((d) => d.ref.update({ markedBy: DELETED_USER_ID })));
       }
       // Not a member any more (an earlier run removed the access): only the
       // index entry is left. Never delete a child other members still use.

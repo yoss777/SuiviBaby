@@ -62,7 +62,13 @@ export default function PediatricReportScreen() {
   // Dernier examen noté : période par défaut « depuis le dernier examen » (E3).
   const { schedule: examSchedule } = useExams(childId, child?.birthDate);
   const lastExam = useMemo(() => lastExamDoneAt(examSchedule, new Date()), [examSchedule]);
-  const [choiceState, setChoice] = useState<ReportPeriodChoice | null>(null);
+  // Choix lié à l'enfant : un autre enfant repart du choix par défaut.
+  const [choiceEntry, setChoiceEntry] = useState<{ childId: string; choice: ReportPeriodChoice } | null>(null);
+  const setChoice = useCallback((c: ReportPeriodChoice) => setChoiceEntry({ childId, choice: c }), [childId]);
+  const picked = choiceEntry && choiceEntry.childId === childId ? choiceEntry.choice : null;
+  // « Depuis le dernier examen » sans examen noté (date retirée ailleurs) : le
+  // choix affiché et la période calculée reviennent ensemble au défaut.
+  const choiceState = picked === "lastExam" && !lastExam ? null : picked;
   const choice: ReportPeriodChoice = choiceState ?? (lastExam ? "lastExam" : "lastMeasure");
   const [customFrom, setCustomFrom] = useState(() => {
     const d = new Date();

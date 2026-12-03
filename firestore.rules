@@ -260,8 +260,9 @@ service cloud.firestore {
         }
         function validExam(d) {
           return d.keys().hasOnly(['doneAt', 'hidden', 'markedBy', 'updatedAt']) &&
-            (d.doneAt == null || (d.doneAt is timestamp && d.doneAt <= request.time)) &&
+            (d.doneAt == null || (d.doneAt is timestamp && d.doneAt <= request.time && d.doneAt > timestamp.date(2000, 1, 1))) &&
             d.hidden is bool &&
+            !(d.hidden && d.doneAt != null) &&
             d.markedBy == request.auth.uid &&
             d.updatedAt == request.time;
         }

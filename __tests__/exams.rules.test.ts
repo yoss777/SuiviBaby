@@ -83,6 +83,8 @@ describe("children/{childId}/exams", () => {
     await assertFails(setDoc(exam(db), done(FATHER)));
     await assertFails(setDoc(exam(db), done(MOTHER, { updatedAt: Timestamp.now() })));
     await assertFails(setDoc(exam(db), done(MOTHER, { hidden: "oui" })));
+    await assertFails(setDoc(exam(db), done(MOTHER, { doneAt: Timestamp.fromDate(new Date(1990, 0, 1)) })));
+    await assertFails(setDoc(exam(db), done(MOTHER, { hidden: true })));
   });
 
   it("aucune suppression côté client", async () => {

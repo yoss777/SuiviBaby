@@ -153,11 +153,11 @@ describe("collectChildExportData : règle par enfant, rôle relu à l'export", (
   });
 
   it("examens obligatoires : exportés pour un Parent, jamais lus pour un Proche", async () => {
-    mockExams.mockResolvedValue({ j8: { doneAt: new Date("2026-09-20T10:00:00Z"), hidden: false }, s2: { doneAt: null, hidden: true } });
+    mockExams.mockResolvedValue({ j8: { doneAt: new Date(2026, 8, 20, 12), hidden: false }, s2: { doneAt: null, hidden: true } });
     mockAccess.mockResolvedValue(accessOf("owner"));
     const a = await collectChildExportData("A", "me", SELECT_ALL);
     expect(a.exams).toEqual([
-      { id: "j8", doneAt: "2026-09-20T10:00:00.000Z", hidden: false },
+      { id: "j8", doneAt: "2026-09-20", hidden: false },
       { id: "s2", doneAt: null, hidden: true },
     ]);
     mockExams.mockClear();

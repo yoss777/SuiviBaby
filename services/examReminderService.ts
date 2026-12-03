@@ -20,7 +20,8 @@ const examNotifId = (childId: string) => `${EXAM_NOTIF_PREFIX}${childId}`;
 export function examReminderContent(exam: Pick<ScheduledExam, "label">) {
   return {
     title: "Examen de santé",
-    body: `${exam.label} approche. Vous pouvez préparer la visite.`,
+    // Tous les libellés commencent par « Examen » : « L’examen du 2e mois approche. »
+    body: `L’${exam.label.charAt(0).toLowerCase()}${exam.label.slice(1)} approche. Vous pouvez préparer la visite.`,
   };
 }
 
@@ -48,19 +49,43 @@ export async function cancelAllExamReminders(): Promise<void> {
   );
 }
 
+// Une synchronisation à la fois par enfant : sans cela, une synchronisation
+// « activé » en attente de l'autorisation pourrait planifier après une
+// synchronisation « désactivé » plus récente.
+const pending = new Map<string, Promise<void>>();
+
 /**
  * Remplace le rappel de l'enfant par celui du prochain examen. Ne demande
  * jamais l'autorisation (elle se demande depuis la carte d'accueil) : sans
- * autorisation, rien n'est planifié.
+ * autorisation, rien n'est planifié. Les appels pour un même enfant sont
+ * exécutés dans l'ordre ; le dernier fait foi.
  */
-export async function syncExamReminder(
+export function syncExamReminder(
   childId: string,
   schedule: ScheduledExam[],
   enabled: boolean,
   quietHours?: QuietHours,
   now: Date = new Date(),
 ): Promise<void> {
-  if (Platform.OS === "web") return;
+  if (Platform.OS === "web") return Promise.resolve();
+  const previous = pending.get(childId) ?? Promise.resolve();
+  const run = previous
+    .catch(() => {})
+    .then(() => applyExamReminder(childId, schedule, enabled, quietHours, now));
+  pending.set(childId, run);
+  void run.finally(() => {
+    if (pending.get(childId) === run) pending.delete(childId);
+  }).catch(() => {});
+  return run;
+}
+
+async function applyExamReminder(
+  childId: string,
+  schedule: ScheduledExam[],
+  enabled: boolean,
+  quietHours: QuietHours | undefined,
+  now: Date,
+): Promise<void> {
   await cancelExamReminder(childId);
   if (!enabled) return;
   const target = examToRemind(schedule, now);
