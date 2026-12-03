@@ -21,6 +21,7 @@ import {
 import { ecouterEvenements, obtenirEvenements } from "@/services/eventsService";
 import { decidePdfExportAccess } from "@/services/premiumGatingService";
 import { buildAllergiesReportLine } from "@/utils/childAllergies";
+import { escapeHtml } from "@/utils/htmlEscape";
 import {
   consumeExportQuota,
   getExportUsageStatus,
@@ -812,7 +813,7 @@ export default function StatsScreen() {
       return (
         Object.entries(lieux)
           .filter(([_, v]) => v > 0)
-          .map(([k, v]) => `${locLabel[k] || k}: ${v}`)
+          .map(([k, v]) => `${escapeHtml(locLabel[k] || k)}: ${v}`)
           .join(", ") || "—"
       );
     };
@@ -861,7 +862,7 @@ export default function StatsScreen() {
         .section-icon { display: inline-block; width: 18px; height: 18px; border-radius: 4px; text-align: center; line-height: 18px; font-size: 11px; margin-right: 6px; vertical-align: middle; }
       </style></head>
       <body>
-        <h1>Rapport 3 mois — ${name}</h1>
+        <h1>Rapport 3 mois — ${escapeHtml(name)}</h1>
         <div class="subtitle">${dateStr} · Tendance sur 12 semaines</div>
         ${buildAllergiesReportLine(activeChild?.allergies)}
         ${
