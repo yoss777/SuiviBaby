@@ -56,20 +56,18 @@ function extractLastTimestamps(todayStats: any): LastTimestamps {
  * dès que les préférences ou les timestamps changent.
  *
  * @param childId     ID de l'enfant actif (null si aucun)
- * @param childName   Prénom de l'enfant actif
  * @param prefs       Préférences de rappel (enabled + thresholds)
  * @param todayStats  Données du dashboard (contient lastTimestamp par type)
  */
 export function useReminderScheduler(
   childId: string | null | undefined,
-  childName: string | undefined,
   prefs: ReminderPreferences,
   todayStats: any,
 ) {
   const prevChildIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!childId || !childName) return;
+    if (!childId) return;
 
     // Si l'enfant a changé, annuler les rappels de l'ancien
     if (prevChildIdRef.current && prevChildIdRef.current !== childId) {
@@ -92,14 +90,12 @@ export function useReminderScheduler(
 
     rescheduleAllReminders(
       childId,
-      childName,
       prefs.thresholds,
       lastDates,
       prefs.quietHours,
     ).catch(() => {});
   }, [
     childId,
-    childName,
     prefs.enabled,
     prefs.thresholds.repas,
     prefs.thresholds.pompages,

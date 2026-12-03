@@ -566,7 +566,6 @@ export default function HomeDashboard() {
   // Schedule/cancel local reminder notifications based on prefs + last event timestamps
   useReminderScheduler(
     activeChild?.id,
-    activeChild?.name,
     reminderPreferences,
     todayStats,
   );

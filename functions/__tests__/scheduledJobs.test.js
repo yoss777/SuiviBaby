@@ -63,13 +63,13 @@ describe("checkAndSendReminders", () => {
     jest.useRealTimers();
   });
 
-  it("notifies when the threshold is exceeded, with child and category in the message, and records history", async () => {
+  it("notifies when the threshold is exceeded, with the category (never the first name) in the message, and records history", async () => {
     const docs = memoryStore(seed({ hoursAgo: 5 }));
     await fns.checkAndSendReminders();
     expect(pushed()).toHaveLength(1);
     expect(pushed()[0]).toMatchObject({
       to: "ExponentPushToken[a]",
-      title: "Rappel repas — Léa",
+      title: "Rappel repas",
       body: "Plus de 5h depuis le dernier repas",
       data: { type: "reminder", category: "repas", childId: "c" },
     });

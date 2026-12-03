@@ -5,7 +5,7 @@ import { getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/contexts/AuthContext";
-import { BabyProvider } from "@/contexts/BabyContext";
+import { BabyProvider, useBaby } from "@/contexts/BabyContext";
 import { ModalHost, ModalProvider, showAppAlert } from "@/contexts/ModalContext";
 import { MomentsNotificationProvider } from "@/contexts/MomentsNotificationContext";
 import { ThemeProvider as AppThemeProvider } from "@/contexts/ThemeContext";
@@ -20,7 +20,7 @@ import { Stack, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -175,13 +175,27 @@ function AppNavigation() {
   const colorScheme = useColorScheme() ?? "light";
   const router = useRouter();
 
+  // Enfants connus (refs : l'écouteur n'est pas réabonné à chaque mise à jour).
+  const { children: babyChildren, activeChild, setActiveChild } = useBaby();
+  const babyRef = useRef({ babyChildren, activeChild, setActiveChild });
+  useEffect(() => {
+    babyRef.current = { babyChildren, activeChild, setActiveChild };
+  }, [babyChildren, activeChild, setActiveChild]);
+
   // Handle tap on a notification → navigate to the relevant screen
   useEffect(() => {
     const subscription = Notifications.addNotificationResponseReceivedListener(
       (response) => {
         const data = response.notification.request.content.data as
-          | { route?: string }
+          | { route?: string; childId?: string }
           | undefined;
+        // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
+        // l'enfant concerné, pas l'enfant actif du moment.
+        const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
+        if (data?.childId && data.childId !== current?.id) {
+          const target = list.find((c) => c.id === data.childId);
+          if (target) select(target);
+        }
         if (data?.route) {
           router.push(data.route as any);
         }
