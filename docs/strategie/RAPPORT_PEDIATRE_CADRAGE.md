@@ -97,8 +97,11 @@
 - **Gabarit** `utils/pediatricReportHtml.ts` ; **orchestration** `hooks/usePediatricReportExport.ts`.
 - **Quota** : un appel serveur `startPediatricReport({ childId, requestId })` qui vérifie le rôle
   (owner, admin), l'abonnement et le quota (1 par enfant, 2 par compte) et le consomme dans une
-  transaction **avant** l'impression ; idempotent par `requestId` ; remboursement si la génération
-  échoue (modèle `refundVoiceQuota`). `contributor` retiré de `consumeUsageQuota`.
+  transaction **avant** l'impression ; idempotent par `requestId` (gardé sur le téléphone par
+  enfant jusqu'au partage) : un nouvel essai après une impression échouée ou un partage
+  interrompu est accepté 7 jours et 5 fois au plus, sans recompter ; au-delà, raison explicite
+  et message clair (pas de remboursement nécessaire). `contributor` retiré de `consumeUsageQuota`.
+  Enfant supprimé refusé.
 - **Mesure** : événements `report_preview_opened`, `report_generated`, `paywall_seen` (rang du
   rapport), `trial_started`, avec le nombre de jours de données.
 - Les versions installées gardent l'ancien PDF jusqu'au relèvement de `minVersion`.
