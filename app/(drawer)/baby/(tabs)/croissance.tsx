@@ -2139,6 +2139,21 @@ export default function CroissanceScreen() {
                         </Text>
                       </TouchableOpacity>
                     ) : null}
+                    {activeChild?.id ? (
+                      <TouchableOpacity
+                        style={styles.reportLink}
+                        onPress={() =>
+                          router.push({ pathname: "/settings/exams", params: { childId: activeChild.id } } as never)
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Voir le calendrier des examens de santé"
+                      >
+                        <FontAwesome name="calendar-check-o" size={15} color={palette.ink} />
+                        <Text style={[styles.reportLinkText, { color: palette.ink }]}>
+                          Calendrier des examens
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 }
                 ListEmptyComponent={

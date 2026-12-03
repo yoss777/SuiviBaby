@@ -68,7 +68,7 @@ les données de santé de l'enfant ; seul un Parent la modifie.
 
 - `constants/mandatoryExams.ts` (table sourcée), `utils/examSchedule.ts` (calcul pur en jours locaux),
   `services/examRepository.ts`, `hooks/useExams.ts`, `services/examReminderService.ts`, écran
-  `app/(drawer)/baby/exams.tsx`, carte d'accueil.
+  `app/settings/exams.tsx` (accès : carte d'accueil et lien de l'onglet Croissance), carte d'accueil.
 - **Stockage** : sous-collection `children/{childId}/exams/{clé}` (`doneAt`, `markedBy`,
   `updatedAt`). Identifiant déterministe (écriture idempotente), aucun conflit entre co-parents,
   aucun impact sur les 18 types d'événements, les statistiques ni les widgets. Règle : lecture avec
