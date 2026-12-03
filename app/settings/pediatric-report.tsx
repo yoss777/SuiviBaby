@@ -95,7 +95,7 @@ export default function PediatricReportScreen() {
   );
 
   const report = usePediatricReport({ childId, uid, confirmShare });
-  const { refreshStatus, buildPreview, generate, invalidate, error, notice } = report;
+  const { refreshStatus, buildPreview, generate, invalidate, error, notice, busy } = report;
 
   useEffect(() => {
     if (childId && isParent) void refreshStatus();
@@ -138,11 +138,12 @@ export default function PediatricReportScreen() {
   }, [buildPreview, choice, customFrom, customTo, notes]);
 
   const onGenerate = useCallback(async () => {
+    if (busy) return;
     AccessibilityInfo.announceForAccessibility("Création du PDF en cours.");
     const outcome = await generate();
     if (outcome === "paywall") setShowPaywall(true);
     if (outcome === "shared") AccessibilityInfo.announceForAccessibility("Rapport partagé.");
-  }, [generate]);
+  }, [generate, busy]);
 
   const askParent = useCallback(() => {
     void Share.share({
@@ -241,8 +242,9 @@ export default function PediatricReportScreen() {
                     key={p.id}
                     style={[styles.radio, { backgroundColor: nc.backgroundCard, borderColor: selected ? nc.todayAccent : nc.borderLight }]}
                     onPress={() => setChoice(p.id)}
+                    disabled={busy}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: selected, selected }}
+                    accessibilityState={{ checked: selected, selected, disabled: busy }}
                     accessibilityLabel={`${p.label}, ${p.hint}`}
                   >
                     <View style={[styles.dot, { borderColor: nc.todayAccent }]}>
@@ -258,8 +260,8 @@ export default function PediatricReportScreen() {
             </View>
             {choice === "custom" && (
               <View style={[styles.card, { backgroundColor: nc.backgroundCard }]}>
-                <DateTimePickerRow label="Du" value={customFrom} mode="date" colorScheme={colorScheme} maximumDate={customTo} onChange={setCustomFrom} />
-                <DateTimePickerRow label="Au" value={customTo} mode="date" colorScheme={colorScheme} minimumDate={customFrom} maximumDate={new Date()} onChange={setCustomTo} />
+                <DateTimePickerRow label="Du" value={customFrom} mode="date" colorScheme={colorScheme} maximumDate={customTo} onChange={setCustomFrom} disabled={busy} />
+                <DateTimePickerRow label="Au" value={customTo} mode="date" colorScheme={colorScheme} minimumDate={customFrom} maximumDate={new Date()} onChange={setCustomTo} disabled={busy} />
               </View>
             )}
 
@@ -270,6 +272,7 @@ export default function PediatricReportScreen() {
               style={[styles.notes, { color: nc.textStrong, backgroundColor: nc.backgroundCard, borderColor: nc.borderLight }]}
               value={notes}
               onChangeText={setNotes}
+              editable={!busy}
               multiline
               maxLength={MAX_PARENT_NOTES_CHARS}
               placeholder="Vos questions ou observations"
@@ -283,10 +286,10 @@ export default function PediatricReportScreen() {
             <TouchableOpacity
               style={[styles.button, styles.secondary, { borderColor: nc.todayAccent }]}
               onPress={onPreview}
-              disabled={report.loading}
+              disabled={busy}
               accessibilityRole="button"
               accessibilityLabel={preview ? "Mettre à jour l’aperçu" : "Voir l’aperçu"}
-              accessibilityState={{ disabled: report.loading, busy: report.loading }}
+              accessibilityState={{ disabled: busy, busy: report.loading }}
               accessibilityHint="L’aperçu est gratuit et ne compte pas votre rapport offert"
             >
               {report.loading ? (
@@ -338,10 +341,10 @@ export default function PediatricReportScreen() {
                 <TouchableOpacity
                   style={[styles.button, { backgroundColor: nc.todayAccent }]}
                   onPress={onGenerate}
-                  disabled={report.generating}
+                  disabled={busy}
                   accessibilityRole="button"
                   accessibilityLabel="Créer le PDF et le partager"
-                  accessibilityState={{ disabled: report.generating, busy: report.generating }}
+                  accessibilityState={{ disabled: busy, busy: report.generating }}
                 >
                   {report.generating ? (
                     <ActivityIndicator color={nc.onTodayAccent} accessibilityLabel="Création du PDF" />

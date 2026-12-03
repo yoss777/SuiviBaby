@@ -41,7 +41,13 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
 // eslint-disable-next-line import/first
 import { act, renderHook } from "@testing-library/react-native";
 // eslint-disable-next-line import/first
-import { __resetPediatricReportMemoryForTests, SHARE_INTERRUPTED_NOTICE, usePediatricReport } from "@/hooks/usePediatricReport";
+import {
+  __resetPediatricReportMemoryForTests,
+  CHILD_UNAVAILABLE_MESSAGE,
+  REPLAY_EXPIRED_NOTICE,
+  SHARE_INTERRUPTED_NOTICE,
+  usePediatricReport,
+} from "@/hooks/usePediatricReport";
 // eslint-disable-next-line import/first
 import AsyncStorage from "@react-native-async-storage/async-storage";
 // eslint-disable-next-line import/first
@@ -267,5 +273,43 @@ describe("usePediatricReport", () => {
       await result.current.generate();
     });
     expect(mockStart.mock.calls[1][1]).toBe(mockStart.mock.calls[0][1]);
+  });
+
+  it("enfant supprimé côté serveur : message précis, pas « réessayez »", async () => {
+    mockStart.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "functions/failed-precondition" }));
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      expect(await result.current.generate()).toBe("error");
+    });
+    expect(result.current.error).toBe(CHILD_UNAVAILABLE_MESSAGE);
+  });
+
+  it("délai de nouvel essai dépassé : explication, requête oubliée, puis paywall", async () => {
+    mockStore.set("@suivibaby_pediatric_report_request_c1", "old-request-0001");
+    mockStart.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { code: "functions/resource-exhausted", details: { reason: "replay-expired" } }),
+    );
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      expect(await result.current.generate()).toBe("paywall");
+    });
+    expect(result.current.notice).toBe(REPLAY_EXPIRED_NOTICE);
+    expect(mockStore.has("@suivibaby_pediatric_report_request_c1")).toBe(false);
+  });
+
+  it("statut refusé (rôle changé) : message de refus, pas « vous pourrez quand même »", async () => {
+    mockStatus.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "functions/permission-denied" }));
+    const { result } = setup();
+    await act(async () => {
+      await result.current.refreshStatus();
+    });
+    expect(result.current.statusError).toBe(false);
+    expect(result.current.error).toMatch(/Seul un parent/);
   });
 });

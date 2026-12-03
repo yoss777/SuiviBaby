@@ -70,9 +70,28 @@ describe("startPediatricReport", () => {
     expect(writes[0].data.pediatricReportChildren).toEqual(["c1"]);
   });
 
-  it("un nouvel essai de plus de 24 h ne passe plus par la requête déjà comptée", async () => {
-    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 25 * 3600e3 }] } });
-    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).rejects.toMatchObject({ code: "resource-exhausted" });
+  it("un nouvel essai dans les 7 jours repasse sans recompter", async () => {
+    const { writes } = stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 3 * 86400e3 }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).resolves.toMatchObject({ allowed: true, replay: true });
+    expect(writes[0].data.pediatricReportRequests[0].replays).toBe(1);
+    expect(writes[0].data.pediatricReportChildren).toBeUndefined();
+  });
+
+  it("au-delà de 7 jours ou de 5 essais : refus avec une raison explicite", async () => {
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 8 * 86400e3 }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).rejects.toMatchObject({
+      code: "resource-exhausted",
+      details: { reason: "replay-expired" },
+    });
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now(), replays: 5 }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).rejects.toMatchObject({
+      details: { reason: "replay-expired" },
+    });
+  });
+
+  it("refuse un requestId déjà utilisé pour un autre enfant", async () => {
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c2", requestId: REQ }))).rejects.toMatchObject({ code: "invalid-argument" });
   });
 });
 

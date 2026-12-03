@@ -51,17 +51,29 @@ export class IncompleteChildError extends Error {
   }
 }
 
+const errorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
+
+export const CHILD_UNAVAILABLE_MESSAGE = "Cet enfant n'est plus disponible.";
+export const ROLE_CHANGED_MESSAGE = "Seul un parent peut préparer le rapport pour le pédiatre.";
+
 /** Message d'erreur à montrer au parent (jamais le détail technique). */
 export function reportErrorMessage(error: unknown): string {
   if (error instanceof ExportOfflineError) return EXPORT_OFFLINE_MESSAGE;
   if (error instanceof ReportRoleError || error instanceof IncompleteChildError) return error.message;
+  const code = errorCode(error);
+  if (code.endsWith("failed-precondition")) return CHILD_UNAVAILABLE_MESSAGE;
+  if (code.endsWith("permission-denied")) return ROLE_CHANGED_MESSAGE;
   return "Le rapport n'a pas pu être préparé. Réessayez dans quelques instants.";
 }
 
 export const SHARE_INTERRUPTED_NOTICE =
-  "Le partage a été interrompu. Le rapport est déjà compté : vous pouvez le recréer et le partager sans qu'il soit recompté, pendant 24 heures.";
+  "Le partage a été interrompu. Le rapport est déjà compté : vous pouvez le recréer et le partager sans qu'il soit recompté, pendant 7 jours.";
 
-const errorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
+export const REPLAY_EXPIRED_NOTICE =
+  "Le rapport offert de cet enfant a déjà été créé, et le délai pour le recréer gratuitement est dépassé.";
+
+const replayExpired = (error: unknown) =>
+  (error as { details?: { reason?: unknown } } | null)?.details?.reason === "replay-expired";
 
 // Identifiant de requête gardé par enfant jusqu'au partage effectif : un nouvel
 // aperçu, ou un redémarrage de l'app après une impression échouée, réutilise
@@ -110,8 +122,20 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   const [statusError, setStatusError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Messages liés à l'enfant pour lequel ils ont été produits.
+  const [messages, setMessages] = useState<{ childId: string; error: string | null; notice: string | null }>({
+    childId,
+    error: null,
+    notice: null,
+  });
+  const setError = useCallback(
+    (value: string | null) => setMessages((m) => ({ childId, error: value, notice: m.childId === childId ? m.notice : null })),
+    [childId],
+  );
+  const setNotice = useCallback(
+    (value: string | null) => setMessages((m) => ({ childId, notice: value, error: m.childId === childId ? m.error : null })),
+    [childId],
+  );
   // Verrous synchrones : deux appuis rapides ne lancent jamais deux opérations.
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -131,7 +155,7 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   const invalidate = useCallback(() => {
     setPreview(null);
     setNotice(null);
-  }, []);
+  }, [setNotice]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -141,10 +165,17 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
       setStatusChildId(childId);
       setStatusError(false);
     } catch (e) {
-      captureServiceError(e, { service: "pediatricReport", operation: "status" });
       if (!mountedRef.current) return;
       setStatus(null);
       setStatusChildId(childId);
+      const code = errorCode(e);
+      if (code.endsWith("failed-precondition") || code.endsWith("permission-denied")) {
+        // Refus définitif : le dire, plutôt que « vous pourrez quand même ».
+        setMessages({ childId, error: reportErrorMessage(e), notice: null });
+        setStatusError(false);
+        return;
+      }
+      captureServiceError(e, { service: "pediatricReport", operation: "status" });
       setStatusError(true);
     }
   }, [childId]);
@@ -207,7 +238,7 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
         if (mountedRef.current) setLoading(false);
       }
     },
-    [childId, uid],
+    [childId, uid, setError, setNotice],
   );
 
   const generate = useCallback(async (): Promise<GenerateOutcome> => {
@@ -228,6 +259,11 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
         }
       } catch (e) {
         if (errorCode(e).endsWith("resource-exhausted")) {
+          if (replayExpired(e)) {
+            // Requête périmée : l'oublier, et dire pourquoi le rapport n'est plus offert.
+            await clearRequestId(childId);
+            if (mountedRef.current) setNotice(REPLAY_EXPIRED_NOTICE);
+          }
           void trackOnboardingEvent("report_paywall_seen");
           return "paywall";
         }
@@ -271,7 +307,7 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
       busyRef.current = false;
       if (mountedRef.current) setGenerating(false);
     }
-  }, [preview, uid, childId, confirmShare]);
+  }, [preview, uid, childId, confirmShare, setError, setNotice]);
 
   const currentPreview = preview?.childId === childId ? preview : null;
   const sameChildStatus = statusChildId === childId;
@@ -281,8 +317,9 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
     statusError: sameChildStatus && statusError,
     loading,
     generating,
-    error,
-    notice,
+    error: messages.childId === childId ? messages.error : null,
+    notice: messages.childId === childId ? messages.notice : null,
+    busy: loading || generating,
     invalidate,
     refreshStatus,
     buildPreview,
