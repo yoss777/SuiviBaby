@@ -17,7 +17,11 @@ export type OnboardingEvent =
   | "first_track_guide_shown"
   | "first_track_completed"
   | "first_track_skipped"
-  | "co_parent_invited";
+  | "co_parent_invited"
+  // Rapport pour le pédiatre (mesure de la conversion, cadrage v2 §6)
+  | "report_preview_opened"
+  | "report_generated"
+  | "report_paywall_seen";
 
 interface AnalyticsEntry {
   event: OnboardingEvent;

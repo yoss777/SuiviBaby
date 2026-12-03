@@ -620,6 +620,20 @@
       "cors": "default"
     }
   },
+  "startPediatricReport": {
+    "concurrency": 50,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "labels": {},
+    "callableTrigger": {},
+    "callableOptions": {
+      "enforceAppCheck": false,
+      "consumeAppCheckToken": false,
+      "cors": "default"
+    }
+  },
   "submitContentReportCF": {
     "platform": "gcfv2",
     "region": [

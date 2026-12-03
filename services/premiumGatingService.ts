@@ -44,8 +44,8 @@ export const PAYWALL_MESSAGES: Record<PaywallTrigger, PaywallMessage> = {
     ctaText: "Passer à Premium",
   },
   pdf_export_limit: {
-    title: "Export PDF utilisé",
-    description: "Votre export PDF gratuit a été utilisé. Le rapport PDF est réservé à Premium. L'export JSON de vos données reste gratuit.",
+    title: "Rapport offert déjà utilisé",
+    description: "Votre rapport pour le pédiatre offert a été utilisé. Avec Premium, préparez un rapport à jour avant chaque rendez-vous. L'export de vos données (JSON) reste gratuit.",
     ctaText: "Passer à Premium",
   },
 };

@@ -116,6 +116,11 @@ service cloud.firestore {
           allergyAt(a, 12) && allergyAt(a, 13) && allergyAt(a, 14);
       }
 
+      // Terme de naissance (semaines d'aménorrhée), facultatif : entier 22–44 ou null.
+      function validTermWeeks(t) {
+        return t == null || (t is int && t >= 22 && t <= 44);
+      }
+
       // Helper: enfant non soft-deleted
       function isNotDeleted() {
         return !('deletedAt' in resource.data) || resource.data.deletedAt == null;
@@ -136,7 +141,8 @@ service cloud.firestore {
         request.resource.data.name is string &&
         request.resource.data.name.size() > 0 &&
         request.resource.data.birthDate is timestamp &&
-        (!('allergies' in request.resource.data) || validAllergies(request.resource.data.allergies));
+        (!('allergies' in request.resource.data) || validAllergies(request.resource.data.allergies)) &&
+        (!('termWeeks' in request.resource.data) || validTermWeeks(request.resource.data.termWeeks));
 
       // Modification : owner ou admin uniquement, bloqué si soft-deleted.
       // ownerId et deletedAt ne changent que côté serveur (transfert de
@@ -148,7 +154,10 @@ service cloud.firestore {
         isOwner(childId) || isAdmin(childId)
       ) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'ownerlessSince', 'deletedAt', 'lastEventAt']) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['allergies']) ||
-          validAllergies(request.resource.data.allergies));
+          validAllergies(request.resource.data.allergies)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['termWeeks']) ||
+          !('termWeeks' in request.resource.data) ||
+          validTermWeeks(request.resource.data.termWeeks));
 
       // Suppression : uniquement via CF (purge RGPD) — plus de delete direct client
       allow delete: if false;

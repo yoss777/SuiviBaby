@@ -623,3 +623,43 @@ export function formatDateTime(d: Date): string {
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${hh}:${mm}`;
 }
+
+// ---------------------------------------------------------------------------
+// Période par défaut (cadrage v2, D4)
+// ---------------------------------------------------------------------------
+
+export const MIN_REPORT_DAYS = 30;
+export const MAX_REPORT_DAYS = 365;
+
+export type ReportPeriodChoice = "lastMeasure" | "last30" | "custom";
+
+/**
+ * « Depuis la dernière mesure de croissance », 30 jours au minimum et 12 mois
+ * au plus ; sans mesure, les 30 derniers jours. Jours locaux entiers.
+ */
+export function defaultReportPeriod(
+  growthDates: Date[],
+  now: Date,
+): { from: Date; to: Date; lastMeasure: Date | null } {
+  const to = endOfLocalDay(now);
+  const today = startOfLocalDay(now);
+  const minFrom = new Date(today);
+  minFrom.setDate(minFrom.getDate() - (MIN_REPORT_DAYS - 1));
+  const maxFrom = new Date(today);
+  maxFrom.setDate(maxFrom.getDate() - (MAX_REPORT_DAYS - 1));
+  const past = growthDates.filter((d) => d.getTime() <= to.getTime()).sort((a, b) => b.getTime() - a.getTime());
+  const lastMeasure = past[0] ? startOfLocalDay(past[0]) : null;
+  let from = lastMeasure && lastMeasure < minFrom ? lastMeasure : minFrom;
+  if (from < maxFrom) from = maxFrom;
+  return { from, to, lastMeasure };
+}
+
+/** Période « personnalisée » bornée : début ≤ fin, 12 mois au plus, pas dans le futur. */
+export function clampReportPeriod(from: Date, to: Date, now: Date): { from: Date; to: Date } {
+  const end = endOfLocalDay(to > now ? now : to);
+  let start = startOfLocalDay(from > end ? end : from);
+  const maxFrom = startOfLocalDay(end);
+  maxFrom.setDate(maxFrom.getDate() - (MAX_REPORT_DAYS - 1));
+  if (start < maxFrom) start = maxFrom;
+  return { from: start, to: end };
+}

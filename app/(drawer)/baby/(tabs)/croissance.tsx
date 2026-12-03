@@ -174,6 +174,15 @@ function getAgeInDays(birthDate: Date, target: Date) {
 }
 
 const styles = StyleSheet.create({
+  reportLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+    marginTop: 12,
+    paddingVertical: 8,
+  },
+  reportLinkText: { fontSize: 15, fontWeight: "600", textDecorationLine: "underline" },
   screen: {
     flex: 1,
   },
@@ -2115,6 +2124,21 @@ export default function CroissanceScreen() {
                         </Text>
                       </View>
                     )}
+                    {activeChild?.id ? (
+                      <TouchableOpacity
+                        style={styles.reportLink}
+                        onPress={() =>
+                          router.push({ pathname: "/settings/pediatric-report", params: { childId: activeChild.id } } as never)
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Préparer le rapport pour le pédiatre"
+                      >
+                        <FontAwesome name="file-pdf" size={15} color={palette.ink} />
+                        <Text style={[styles.reportLinkText, { color: palette.ink }]}>
+                          Préparer le rapport pour le pédiatre
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 }
                 ListEmptyComponent={

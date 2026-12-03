@@ -42,6 +42,9 @@ import { sanitizeAllergies } from "@/utils/childAllergies";
 // TYPES
 // ============================================
 
+const TERM_MIN = 22;
+const TERM_MAX = 44;
+
 interface ChildWithOwnership extends Child {
   isOwner: boolean;
   /** Parent (owner ou admin) : peut modifier les allergies ; Proche : lecture seule. */
@@ -77,6 +80,8 @@ export default function EditChildScreen() {
   const [originalName, setOriginalName] = useState("");
   const [allergiesChildId, setAllergiesChildId] = useState<string | null>(null);
   const [allergiesDraft, setAllergiesDraft] = useState<string[]>([]);
+  const [termChildId, setTermChildId] = useState<string | null>(null);
+  const [termDraft, setTermDraft] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [modalConfig, setModalConfig] = useState({
@@ -138,6 +143,7 @@ export default function EditChildScreen() {
                 isOwner: role === "owner",
                 canEditAllergies: role === "owner" || role === "admin",
                 allergies: sanitizeAllergies(data.allergies),
+                termWeeks: typeof data.termWeeks === "number" ? data.termWeeks : null,
                 hasOtherParents: allAccessSnap.size > 1,
               });
             } catch {
@@ -255,6 +261,33 @@ export default function EditChildScreen() {
       if (isMountedRef.current) setIsSaving(false);
     }
   }, [allergiesChildId, allergiesDraft, showToast, cancelEditingAllergies]);
+
+  // Terme de naissance (semaines d'aménorrhée) : facultatif, entier 22 à 44.
+  const termError = useMemo(() => {
+    const t = termDraft.trim();
+    if (!t) return null;
+    const n = Number(t);
+    return Number.isInteger(n) && n >= TERM_MIN && n <= TERM_MAX ? null : `Entre ${TERM_MIN} et ${TERM_MAX} semaines`;
+  }, [termDraft]);
+
+  const handleSaveTerm = useCallback(async () => {
+    if (!termChildId || termError) return;
+    const t = termDraft.trim();
+    const next = t ? Number(t) : null;
+    try {
+      setIsSaving(true);
+      await updateChildDoc(termChildId, { termWeeks: next });
+      if (!isMountedRef.current) return;
+      setAllChildren((prev) => prev.map((c) => (c.id === termChildId ? { ...c, termWeeks: next } : c)));
+      showToast("Terme enregistré");
+      setTermChildId(null);
+    } catch {
+      if (!isMountedRef.current) return;
+      setModalConfig({ visible: true, title: "Erreur", message: "Impossible d'enregistrer le terme." });
+    } finally {
+      if (isMountedRef.current) setIsSaving(false);
+    }
+  }, [termChildId, termDraft, termError, showToast]);
 
   // ============================================
   // DELETE HANDLERS
@@ -518,6 +551,75 @@ export default function EditChildScreen() {
                       )}
                     </View>
 
+                    {/* Terme de naissance : Parents ; utilisé par le rapport pour le pédiatre */}
+                    <View style={[styles.allergiesSection, { backgroundColor: nc.backgroundCard }]}>
+                      {termChildId === child.id ? (
+                        <>
+                          <Text style={[styles.allergiesLabel, { color: nc.textStrong }]}>
+                            Terme de naissance (semaines d’aménorrhée)
+                          </Text>
+                          <TextInput
+                            style={[styles.termInput, { color: nc.textStrong, borderColor: termError ? nc.error : nc.border }]}
+                            value={termDraft}
+                            onChangeText={setTermDraft}
+                            keyboardType="number-pad"
+                            maxLength={2}
+                            placeholder="Par exemple 39"
+                            placeholderTextColor={nc.textLight}
+                            accessibilityLabel="Terme de naissance en semaines d'aménorrhée, facultatif"
+                          />
+                          <Text
+                            style={[styles.childAge, { color: termError ? nc.errorText : nc.textLight }]}
+                            accessibilityLiveRegion="polite"
+                          >
+                            {termError ?? "Facultatif. Laissez vide si vous ne le connaissez pas."}
+                          </Text>
+                          <View style={styles.allergiesActions}>
+                            <TouchableOpacity
+                              style={[styles.allergiesButton, { backgroundColor: nc.backgroundPressed }]}
+                              onPress={() => setTermChildId(null)}
+                              disabled={isSaving}
+                              accessibilityRole="button"
+                              accessibilityLabel="Annuler la modification du terme"
+                            >
+                              <Text style={[styles.dangerButtonText, { color: nc.textNormal }]}>Annuler</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.allergiesButton, { backgroundColor: nc.success }, (isSaving || !!termError) && { opacity: 0.5 }]}
+                              onPress={handleSaveTerm}
+                              disabled={isSaving || !!termError}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: isSaving || !!termError }}
+                              accessibilityLabel="Enregistrer le terme"
+                            >
+                              <Text style={[styles.dangerButtonText, { color: nc.white }]}>Enregistrer</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.allergiesSummary}
+                          onPress={() => {
+                            if (!child.canEditAllergies) return;
+                            setTermChildId(child.id);
+                            setTermDraft(child.termWeeks != null ? String(child.termWeeks) : "");
+                          }}
+                          disabled={!child.canEditAllergies || isSaving || isDeleting}
+                          accessibilityRole={child.canEditAllergies ? "button" : "text"}
+                          accessibilityLabel={`Terme de naissance de ${child.name}`}
+                        >
+                          <Text style={[styles.allergiesLabel, { color: nc.textStrong }]}>Terme de naissance</Text>
+                          <Text style={[styles.childAge, { color: nc.textLight }]}>
+                            {child.termWeeks != null
+                              ? `${child.termWeeks} semaines d'aménorrhée`
+                              : child.canEditAllergies
+                                ? "Non renseigné. Appuyez pour ajouter."
+                                : "Non renseigné."}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
                     {/* Danger zone below card when editing */}
                     {isEditing && (
                       <View style={[styles.dangerZone, { borderTopColor: nc.border }]}>
@@ -685,6 +787,7 @@ const styles = StyleSheet.create({
   allergiesSection: { padding: 16, borderRadius: 12, marginBottom: 4 },
   allergiesSummary: { minHeight: 44, justifyContent: "center", gap: 2 },
   allergiesLabel: { fontSize: 16, fontWeight: "600" },
+  termInput: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 16, marginTop: 8 },
   allergiesActions: { flexDirection: "row", gap: 12, marginTop: 12 },
   allergiesButton: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   // Inline edit: input takes flex space, checkmark button at end

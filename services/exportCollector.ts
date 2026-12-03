@@ -5,7 +5,7 @@
 // - lectures serveur uniquement : hors ligne ou erreur réseau, l'export échoue
 //   entièrement (ExportOfflineError), jamais de fichier partiel ;
 // - aucune donnée conservée entre deux exports (pas de cache de module).
-import { getAccessDocFromServer } from "@/services/accessRepository";
+import { getAccessDocFromServer, getAccessDocsFromServer } from "@/services/accessRepository";
 import { getChildDocFromServer } from "@/services/childRepository";
 import {
   countCommentsForExport,
@@ -14,6 +14,7 @@ import {
   EXPORT_MAX_DOCS,
   getCommentsForExport,
   getEventsForExport,
+  getEventsForPeriod,
   getLikesForExport,
 } from "@/services/eventsRepository";
 import type { ExportRead } from "@/services/eventsRepository";
@@ -21,6 +22,7 @@ import { getExportEventTypes } from "@/services/eventTypeSupport";
 import { buildChildExportProfile } from "@/services/exportDataHelpers";
 import { isOnline } from "@/services/offlineQueueService";
 import type { ChildRole } from "@/types/permissions";
+import { captureServiceError } from "@/utils/errorReporting";
 import { isNetworkError } from "@/utils/networkError";
 
 export const EXPORT_OFFLINE_MESSAGE = "Connexion requise pour exporter vos données";
@@ -192,4 +194,70 @@ export function buildPreExportWarnings(params: {
   });
   if (tooBig) warnings.push(EXPORT_TRUNCATION_WARNING);
   return warnings;
+}
+
+// ---------------------------------------------------------------------------
+// Rapport pour le pédiatre (cadrage v2, docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md §6)
+// Mêmes règles que l'export : lectures serveur, rôle relu, échec complet hors
+// ligne (jamais de rapport partiel destiné à un médecin).
+// ---------------------------------------------------------------------------
+
+export class ReportRoleError extends Error {
+  constructor() {
+    super("Seul un parent peut préparer le rapport pour le pédiatre.");
+    this.name = "ReportRoleError";
+  }
+}
+
+export interface CollectedReport {
+  role: ChildRole;
+  /** Document de l'enfant tel que lu (nom, date de naissance, sexe, allergies, terme). */
+  child: Record<string, unknown> | null;
+  events: ExportDoc[];
+  /** Mesures de croissance depuis la naissance (courbes). */
+  growthEvents: ExportDoc[];
+  /** uid → « parent » ou « proche » (jamais les noms). */
+  authorRoles: Record<string, "parent" | "proche">;
+  truncated: boolean;
+}
+
+/**
+ * `period` : bornes fixes, ou fonction des mesures de croissance (période par
+ * défaut « depuis la dernière mesure »), appelée une fois les mesures lues.
+ */
+export function collectPediatricReportData(
+  childId: string,
+  uid: string,
+  period: { from: Date; to: Date } | ((growth: ExportDoc[]) => { from: Date; to: Date }),
+): Promise<CollectedReport & { period: { from: Date; to: Date } }> {
+  return guarded(async () => {
+    const role = await fetchRole(childId, uid);
+    if (!seesWholeTracking(role)) throw new ReportRoleError();
+    const growthRead = await getEventsForExport(childId, { type: "croissance" });
+    const resolved = typeof period === "function" ? period(toExportDocs(growthRead)) : period;
+    const [periodRead, childSnap, accessSnaps] = await Promise.all([
+      getEventsForPeriod(childId, resolved.from, resolved.to),
+      getChildDocFromServer(childId),
+      getAccessDocsFromServer(childId).catch((error: unknown) => {
+        if (isNetworkError(error)) throw error;
+        // Droits : rôles des auteurs inconnus, le rapport reste possible ; signalé.
+        captureServiceError(error, { service: "pediatricReport", operation: "readAccessList" });
+        return null;
+      }),
+    ]);
+    const authorRoles: Record<string, "parent" | "proche"> = {};
+    accessSnaps?.docs.forEach((d) => {
+      const r = d.data()?.role as ChildRole | undefined;
+      authorRoles[d.id] = r === "owner" || r === "admin" ? "parent" : "proche";
+    });
+    return {
+      role: role as ChildRole,
+      child: childSnap.exists() ? (childSnap.data() as Record<string, unknown>) : null,
+      events: toExportDocs(periodRead),
+      growthEvents: toExportDocs(growthRead),
+      authorRoles,
+      truncated: periodRead.truncated || growthRead.truncated,
+      period: resolved,
+    };
+  });
 }
