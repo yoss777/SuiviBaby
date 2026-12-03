@@ -14,6 +14,14 @@ const { getSubscriptionState, hasUnlimitedFeature } = require("./subscription");
 const { checkChildAccess } = require("../shared/access");
 const { monitorAppCheck, withAppCheck } = require("../shared/appCheck");
 
+/** Enfant supprimé (ou en cours de suppression) : plus de rapport. */
+async function assertChildNotDeleted(db, childId) {
+  const snap = await db.doc(`children/${childId}`).get();
+  if (!snap.exists || snap.data().deletedAt) {
+    throw new HttpsError("failed-precondition", "Cet enfant n'est plus disponible.");
+  }
+}
+
 const getUsageQuotaStatus = onCall(
   withAppCheck({ region: "europe-west1", concurrency: 50 }, "getUsageQuotaStatus"),
   async (request) => {
@@ -45,6 +53,7 @@ const getUsageQuotaStatus = onCall(
     if (feature === "pediatricReport") {
       // Rapport pour le pédiatre : Parents seulement (cadrage v2, D2).
       await checkChildAccess(db, uid, childId, ["owner", "admin"]);
+      await assertChildNotDeleted(db, childId);
       return await getPediatricReportStatus(db, uid, childId);
     }
 
@@ -168,6 +177,7 @@ const startPediatricReport = onCall(
     }
     const db = admin.firestore();
     await checkChildAccess(db, uid, childId, ["owner", "admin"]);
+    await assertChildNotDeleted(db, childId);
     return await consumePediatricReport(db, uid, childId, requestId);
   }
 );

@@ -41,7 +41,9 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
 // eslint-disable-next-line import/first
 import { act, renderHook } from "@testing-library/react-native";
 // eslint-disable-next-line import/first
-import { usePediatricReport } from "@/hooks/usePediatricReport";
+import { __resetPediatricReportMemoryForTests, SHARE_INTERRUPTED_NOTICE, usePediatricReport } from "@/hooks/usePediatricReport";
+// eslint-disable-next-line import/first
+import AsyncStorage from "@react-native-async-storage/async-storage";
 // eslint-disable-next-line import/first
 import { clampReportPeriod, defaultReportPeriod, localDayKey } from "@/utils/pediatricReportAggregate";
 
@@ -85,6 +87,9 @@ describe("usePediatricReport", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockStore.clear();
+    __resetPediatricReportMemoryForTests();
+    (AsyncStorage.getItem as jest.Mock).mockImplementation(async (k: string) => mockStore.get(k) ?? null);
+    (AsyncStorage.setItem as jest.Mock).mockImplementation(async (k: string, v: string) => void mockStore.set(k, v));
     mockCollect.mockResolvedValue(collected);
     mockStart.mockResolvedValue({ allowed: true, isUnlimited: false, used: 1, limit: 2, remaining: 1 });
     mockPrint.mockResolvedValue({ uri: "file:///cache/print.pdf" });
@@ -93,8 +98,11 @@ describe("usePediatricReport", () => {
     mockDelete.mockResolvedValue(undefined);
   });
 
-  const setup = (confirm = true) =>
-    renderHook(() => usePediatricReport({ childId: "c1", uid: "u1", confirmShare: async () => confirm }));
+  const setup = (confirm = true, childId = "c1") =>
+    renderHook(
+      ({ id }: { id: string }) => usePediatricReport({ childId: id, uid: "u1", confirmShare: async () => confirm }),
+      { initialProps: { id: childId } },
+    );
 
   it("l'aperçu ne consomme rien et produit le HTML du rapport", async () => {
     const { result } = setup();
@@ -163,5 +171,101 @@ describe("usePediatricReport", () => {
     expect(mockShare).not.toHaveBeenCalled();
     expect(mockDelete).toHaveBeenCalledWith("file:///cache/exports/rapport.pdf");
     expect(mockStore.size).toBe(1);
+  });
+
+  it("fiche de l'enfant sans date de naissance : aucun aperçu, message clair", async () => {
+    mockCollect.mockResolvedValueOnce({ ...collected, child: { name: "Léo" } });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    expect(result.current.preview).toBeNull();
+    expect(result.current.error).toMatch(/fiche de l'enfant est incomplète/);
+  });
+
+  it("feuille de partage interrompue : information claire, requête gardée", async () => {
+    mockShare.mockRejectedValueOnce(new Error("dismissed"));
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      expect(await result.current.generate()).toBe("cancelled");
+    });
+    expect(result.current.notice).toBe(SHARE_INTERRUPTED_NOTICE);
+    expect(result.current.error).toBeNull();
+    expect(mockStore.size).toBe(1);
+  });
+
+  it("changement d'enfant : l'aperçu de l'autre enfant n'est plus exposé ni utilisable", async () => {
+    const { result, rerender } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    expect(result.current.preview).not.toBeNull();
+    rerender({ id: "c2" });
+    expect(result.current.preview).toBeNull();
+    await act(async () => {
+      expect(await result.current.generate()).toBe("error");
+    });
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("invalidate() retire l'aperçu : le PDF ne part jamais d'un aperçu périmé", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    act(() => result.current.invalidate());
+    expect(result.current.preview).toBeNull();
+  });
+
+  it("deux appuis rapides ne lancent qu'une génération", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      await Promise.all([result.current.generate(), result.current.generate()]);
+    });
+    expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("après un redémarrage (nouveau montage), le même enfant réutilise la requête déjà comptée", async () => {
+    mockPrint.mockRejectedValueOnce(new Error("print failed"));
+    const first = setup();
+    await act(async () => {
+      await first.result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      await first.result.current.generate();
+    });
+    first.unmount();
+    __resetPediatricReportMemoryForTests(); // seule la copie persistée survit au redémarrage
+    const second = setup();
+    await act(async () => {
+      await second.result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      await second.result.current.generate();
+    });
+    expect(mockStart.mock.calls[1][1]).toBe(mockStart.mock.calls[0][1]);
+  });
+
+  it("stockage indisponible : la copie en mémoire garde le même identifiant", async () => {
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValue(new Error("disk"));
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValue(new Error("disk"));
+    mockPrint.mockRejectedValueOnce(new Error("print failed"));
+    const { result } = setup();
+    await act(async () => {
+      await result.current.buildPreview("lastMeasure", null, "");
+    });
+    await act(async () => {
+      await result.current.generate();
+    });
+    await act(async () => {
+      await result.current.generate();
+    });
+    expect(mockStart.mock.calls[1][1]).toBe(mockStart.mock.calls[0][1]);
   });
 });

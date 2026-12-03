@@ -552,7 +552,6 @@ export default function StatsScreen() {
     pompages: isPompagesReady,
     sommeil: isSommeilReady,
   };
-  const isAllReady = isTeteesReady && isPompagesReady && isSommeilReady;
 
   // Once the first chart is on screen, mount the other tabs in the background
   // so a later swipe shows them at once.
@@ -967,11 +966,7 @@ export default function StatsScreen() {
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[
-                  styles.exportButton,
-                  { borderColor: nc.border },
-                  !isAllReady && { opacity: 0.4 },
-                ]}
+                style={[styles.exportButton, { borderColor: nc.border }]}
                 onPress={openPediatricReport}
                 disabled={!activeChild}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}

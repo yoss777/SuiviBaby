@@ -568,7 +568,10 @@ export default function EditChildScreen() {
                             placeholderTextColor={nc.textLight}
                             accessibilityLabel="Terme de naissance en semaines d'aménorrhée, facultatif"
                           />
-                          <Text style={[styles.childAge, { color: termError ? nc.errorText : nc.textLight }]}>
+                          <Text
+                            style={[styles.childAge, { color: termError ? nc.errorText : nc.textLight }]}
+                            accessibilityLiveRegion="polite"
+                          >
                             {termError ?? "Facultatif. Laissez vide si vous ne le connaissez pas."}
                           </Text>
                           <View style={styles.allergiesActions}>
@@ -586,6 +589,7 @@ export default function EditChildScreen() {
                               onPress={handleSaveTerm}
                               disabled={isSaving || !!termError}
                               accessibilityRole="button"
+                              accessibilityState={{ disabled: isSaving || !!termError }}
                               accessibilityLabel="Enregistrer le terme"
                             >
                               <Text style={[styles.dangerButtonText, { color: nc.white }]}>Enregistrer</Text>

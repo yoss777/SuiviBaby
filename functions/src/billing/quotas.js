@@ -16,6 +16,9 @@ const FREE_PEDIATRIC_REPORTS_PER_ACCOUNT = 2;
 // échec d'impression ne consomme rien).
 const MAX_PEDIATRIC_REPORT_REQUESTS = 20;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+// Un nouvel essai avec le même requestId n'est accepté que 24 h : au-delà, la
+// vérification normale s'applique (pas de rapport offert sans fin).
+const PEDIATRIC_REPORT_REPLAY_MS = 24 * 60 * 60 * 1000;
 
 // Daily counters reset at midnight in France, not at midnight UTC.
 const QUOTA_TIME_ZONE = "Europe/Paris";
@@ -226,7 +229,9 @@ async function consumePediatricReport(db, uid, childId, requestId) {
     const usageDoc = await tx.get(usageRef);
     const { children, requests } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
 
-    const replay = requests.find((r) => r.id === requestId);
+    const replay = requests.find(
+      (r) => r.id === requestId && typeof r.at === "number" && Date.now() - r.at < PEDIATRIC_REPORT_REPLAY_MS,
+    );
     if (replay) {
       if (replay.childId !== childId) {
         throw new HttpsError("invalid-argument", "requestId déjà utilisé pour un autre enfant.");

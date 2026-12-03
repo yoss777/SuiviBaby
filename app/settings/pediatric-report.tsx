@@ -3,10 +3,12 @@
 // Parent : choix de la période, notes, aperçu gratuit, puis PDF à partager.
 // Proche : pas de génération, un message à envoyer au parent.
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  findNodeHandle,
+  Keyboard,
   ScrollView,
   Share,
   StyleSheet,
@@ -28,19 +30,18 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useChildPermissions } from "@/hooks/useChildPermissions";
 import { usePediatricReport } from "@/hooks/usePediatricReport";
 import {
+  clampReportPeriod,
+  defaultReportPeriod,
   formatLongDate,
   MAX_PARENT_NOTES_CHARS,
   type ReportPeriodChoice,
 } from "@/utils/pediatricReportAggregate";
 
-const PERIODS: { id: ReportPeriodChoice; label: string; hint: string }[] = [
-  { id: "lastMeasure", label: "Depuis la dernière mesure", hint: "30 jours au moins, 12 mois au plus" },
-  { id: "last30", label: "30 derniers jours", hint: "" },
-  { id: "custom", label: "Période personnalisée", hint: "12 mois au plus" },
-];
+const range = (from: Date, to: Date) => `du ${formatLongDate(from)} au ${formatLongDate(to)}`;
 
 export default function PediatricReportScreen() {
-  const params = useLocalSearchParams<{ childId?: string }>();
+  const params = useLocalSearchParams<{ childId?: string | string[] }>();
+  const paramChildId = Array.isArray(params.childId) ? params.childId[0] : params.childId;
   const { activeChild, children } = useBaby();
   const { user } = useAuth();
   const uid = user?.uid ?? "";
@@ -48,12 +49,11 @@ export default function PediatricReportScreen() {
   const nc = getNeutralColors(colorScheme);
   const { showAlert } = useModal();
 
-  const child = useMemo(() => {
-    if (params.childId) return children.find((c) => c.id === params.childId) ?? activeChild;
-    return activeChild;
-  }, [params.childId, children, activeChild]);
+  // Enfant demandé par la route ; jamais de repli silencieux sur un autre enfant.
+  const child = paramChildId ? children.find((c) => c.id === paramChildId) ?? null : activeChild;
   const childId = child?.id ?? "";
   const permissions = useChildPermissions(childId, uid);
+  const permissionsLoading = Boolean(childId) && permissions.loading;
   const isParent = permissions.role === "owner" || permissions.role === "admin";
 
   const [choice, setChoice] = useState<ReportPeriodChoice>("lastMeasure");
@@ -65,6 +65,18 @@ export default function PediatricReportScreen() {
   const [customTo, setCustomTo] = useState(() => new Date());
   const [notes, setNotes] = useState("");
   const [showPaywall, setShowPaywall] = useState(false);
+  const [screenReader, setScreenReader] = useState(false);
+  const periodTextRef = useRef<ComponentRef<typeof Text>>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void AccessibilityInfo.isScreenReaderEnabled().then((on) => alive && setScreenReader(on));
+    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setScreenReader);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
 
   // Avertissement en langage clair avant la feuille de partage.
   const confirmShare = useCallback(
@@ -83,18 +95,50 @@ export default function PediatricReportScreen() {
   );
 
   const report = usePediatricReport({ childId, uid, confirmShare });
-  const { refreshStatus, buildPreview, generate } = report;
+  const { refreshStatus, buildPreview, generate, invalidate, error, notice } = report;
 
   useEffect(() => {
     if (childId && isParent) void refreshStatus();
   }, [childId, isParent, refreshStatus]);
 
+  // Tout réglage modifié après l'aperçu l'invalide : le PDF suit toujours l'aperçu affiché.
+  useEffect(() => {
+    invalidate();
+  }, [choice, customFrom, customTo, notes, invalidate]);
+
+  // Erreurs et informations annoncées aussi sur iOS (les live regions ne valent que sur Android).
+  useEffect(() => {
+    if (error) AccessibilityInfo.announceForAccessibility(error);
+  }, [error]);
+  useEffect(() => {
+    if (notice) AccessibilityInfo.announceForAccessibility(notice);
+  }, [notice]);
+
+  const periods = useMemo(() => {
+    const now = new Date();
+    const last30 = defaultReportPeriod([], now);
+    const custom = clampReportPeriod(customFrom, customTo, now);
+    return [
+      { id: "lastMeasure" as const, label: "Depuis la dernière mesure", hint: "30 jours au moins, 12 mois au plus" },
+      { id: "last30" as const, label: "30 derniers jours", hint: range(last30.from, last30.to) },
+      { id: "custom" as const, label: "Période personnalisée", hint: range(custom.from, custom.to) },
+    ];
+  }, [customFrom, customTo]);
+
   const onPreview = useCallback(async () => {
+    Keyboard.dismiss();
     const result = await buildPreview(choice, choice === "custom" ? { from: customFrom, to: customTo } : null, notes);
-    if (result) AccessibilityInfo.announceForAccessibility("Aperçu du rapport prêt.");
+    if (result) {
+      AccessibilityInfo.announceForAccessibility("Aperçu du rapport prêt.");
+      requestAnimationFrame(() => {
+        const tag = periodTextRef.current ? findNodeHandle(periodTextRef.current) : null;
+        if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+      });
+    }
   }, [buildPreview, choice, customFrom, customTo, notes]);
 
   const onGenerate = useCallback(async () => {
+    AccessibilityInfo.announceForAccessibility("Création du PDF en cours.");
     const outcome = await generate();
     if (outcome === "paywall") setShowPaywall(true);
     if (outcome === "shared") AccessibilityInfo.announceForAccessibility("Rapport partagé.");
@@ -102,11 +146,12 @@ export default function PediatricReportScreen() {
 
   const askParent = useCallback(() => {
     void Share.share({
-      message: `Peux-tu préparer le rapport pour le pédiatre de ${child?.name ?? "notre enfant"} dans SuiviBaby (Statistiques > Préparer la visite) ?`,
+      message: `Peux-tu préparer le rapport pour le pédiatre de ${child?.name ?? "notre enfant"} dans SuiviBaby (Statistiques, Préparer la visite) ?`,
     });
   }, [child?.name]);
 
   const statusText = useMemo(() => {
+    if (report.statusError) return "Impossible de vérifier votre rapport offert pour le moment. Vous pourrez quand même créer le PDF si votre accès le permet.";
     const s = report.status;
     if (!s) return null;
     if (s.isUnlimited) return "Premium : rapports illimités.";
@@ -114,24 +159,52 @@ export default function PediatricReportScreen() {
     return s.usedForChild
       ? "Le rapport offert pour cet enfant a déjà été utilisé."
       : "Les rapports offerts de ce compte ont déjà été utilisés.";
-  }, [report.status]);
+  }, [report.status, report.statusError]);
+
+  const header = <Stack.Screen options={{ title: "Préparer la visite" }} />;
 
   if (!child) {
     return (
       <SafeAreaView style={[styles.flex, { backgroundColor: nc.background }]}>
-        <Stack.Screen options={{ title: "Préparer la visite" }} />
-        <Text style={[styles.body, { color: nc.textStrong, padding: 20 }]}>Aucun enfant sélectionné.</Text>
+        {header}
+        <Text style={[styles.body, styles.pad, { color: nc.textStrong }]}>
+          {paramChildId ? "Cet enfant est introuvable." : "Aucun enfant sélectionné."}
+        </Text>
       </SafeAreaView>
     );
   }
 
+  if (permissionsLoading) {
+    return (
+      <SafeAreaView style={[styles.flex, styles.center, { backgroundColor: nc.background }]}>
+        {header}
+        <ActivityIndicator color={nc.todayAccent} accessibilityLabel="Chargement" />
+      </SafeAreaView>
+    );
+  }
+
+  if (!permissions.role) {
+    return (
+      <SafeAreaView style={[styles.flex, { backgroundColor: nc.background }]}>
+        {header}
+        <Text style={[styles.body, styles.pad, { color: nc.textStrong }]}>Vous n’avez pas accès à cet enfant.</Text>
+      </SafeAreaView>
+    );
+  }
+
+  const preview = report.preview;
+
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: nc.background }]} edges={["bottom"]}>
-      <Stack.Screen options={{ title: "Préparer la visite" }} />
+      {header}
       {showPaywall && (
         <PaywallPrompt trigger="pdf_export_limit" variant="banner" onDismiss={() => setShowPaywall(false)} />
       )}
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         <Text style={[styles.title, { color: nc.textStrong }]} accessibilityRole="header">
           Rapport pour le pédiatre
         </Text>
@@ -141,7 +214,7 @@ export default function PediatricReportScreen() {
         </Text>
         <Text style={[styles.childName, { color: nc.textStrong }]}>{child.name}</Text>
 
-        {!isParent && permissions.role ? (
+        {!isParent ? (
           <View style={[styles.card, { backgroundColor: nc.backgroundCard }]}>
             <Text style={[styles.body, { color: nc.textStrong }]}>
               Seul un parent peut préparer ce rapport, car il contient toutes les données de santé de l’enfant.
@@ -161,7 +234,7 @@ export default function PediatricReportScreen() {
               Période
             </Text>
             <View accessibilityRole="radiogroup">
-              {PERIODS.map((p) => {
+              {periods.map((p) => {
                 const selected = p.id === choice;
                 return (
                   <TouchableOpacity
@@ -169,15 +242,15 @@ export default function PediatricReportScreen() {
                     style={[styles.radio, { backgroundColor: nc.backgroundCard, borderColor: selected ? nc.todayAccent : nc.borderLight }]}
                     onPress={() => setChoice(p.id)}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={`${p.label}${p.hint ? `, ${p.hint}` : ""}`}
+                    accessibilityState={{ checked: selected, selected }}
+                    accessibilityLabel={`${p.label}, ${p.hint}`}
                   >
                     <View style={[styles.dot, { borderColor: nc.todayAccent }]}>
                       {selected && <View style={[styles.dotInner, { backgroundColor: nc.todayAccent }]} />}
                     </View>
                     <View style={styles.flex}>
                       <Text style={[styles.radioLabel, { color: nc.textStrong }]}>{p.label}</Text>
-                      {p.hint ? <Text style={[styles.hint, { color: nc.textLight }]}>{p.hint}</Text> : null}
+                      <Text style={[styles.hint, { color: nc.textLight }]}>{p.hint}</Text>
                     </View>
                   </TouchableOpacity>
                 );
@@ -212,48 +285,66 @@ export default function PediatricReportScreen() {
               onPress={onPreview}
               disabled={report.loading}
               accessibilityRole="button"
+              accessibilityLabel={preview ? "Mettre à jour l’aperçu" : "Voir l’aperçu"}
               accessibilityState={{ disabled: report.loading, busy: report.loading }}
-              accessibilityHint="L'aperçu est gratuit et ne compte pas votre rapport offert"
+              accessibilityHint="L’aperçu est gratuit et ne compte pas votre rapport offert"
             >
               {report.loading ? (
-                <ActivityIndicator color={nc.todayAccent} />
+                <ActivityIndicator color={nc.todayAccent} accessibilityLabel="Préparation de l’aperçu" />
               ) : (
-                <Text style={[styles.buttonText, { color: nc.todayAccent }]}>Voir l’aperçu</Text>
+                <Text style={[styles.buttonText, { color: nc.todayAccent }]}>
+                  {preview ? "Mettre à jour l’aperçu" : "Voir l’aperçu"}
+                </Text>
               )}
             </TouchableOpacity>
 
-            {report.error ? (
-              <Text style={[styles.body, { color: nc.errorText }]} accessibilityLiveRegion="polite">
-                {report.error}
-              </Text>
-            ) : null}
+            <View accessibilityLiveRegion="polite">
+              {error ? <Text style={[styles.body, { color: nc.errorText }]}>{error}</Text> : null}
+              {notice ? <Text style={[styles.body, { color: nc.textStrong }]}>{notice}</Text> : null}
+            </View>
 
-            {report.preview && (
+            {preview && (
               <>
-                <Text style={[styles.body, { color: nc.textLight }]} accessibilityLiveRegion="polite">
-                  Du {formatLongDate(report.preview.model.header.period.from)} au{" "}
-                  {formatLongDate(report.preview.model.header.period.to)}
-                  {report.preview.truncated ? " (volume très important : rapport incomplet)" : ""}
+                <Text ref={periodTextRef} style={[styles.body, { color: nc.textLight }]}>
+                  Rapport {range(preview.model.header.period.from, preview.model.header.period.to)}
+                  {preview.truncated ? " (volume très important : rapport incomplet)" : ""}
                 </Text>
-                <View style={[styles.previewBox, { borderColor: nc.borderLight }]}>
-                  <WebView
-                    originWhitelist={["about:blank"]}
-                    source={{ html: report.preview.html }}
-                    javaScriptEnabled={false}
-                    style={styles.preview}
-                    accessibilityLabel="Aperçu du rapport"
-                  />
-                </View>
+                {screenReader ? (
+                  // Lecteur d'écran : résumé natif lisible, l'aperçu PDF n'étant pas fiable pour TalkBack.
+                  <View style={[styles.card, { backgroundColor: nc.backgroundCard }]} accessible accessibilityLabel="Résumé du rapport">
+                    {preview.model.summary.map((s) => (
+                      <Text key={s.label} style={[styles.body, { color: nc.textStrong }]}>
+                        {s.label} : {s.value}
+                      </Text>
+                    ))}
+                    <Text style={[styles.body, { color: nc.textStrong }]}>
+                      Jours avec une saisie : {preview.model.quality.daysWithEntries} sur {preview.model.quality.daysInPeriod}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={[styles.previewBox, { borderColor: nc.borderLight }]}>
+                    <WebView
+                      originWhitelist={["about:blank"]}
+                      source={{ html: preview.html }}
+                      javaScriptEnabled={false}
+                      setSupportMultipleWindows={false}
+                      nestedScrollEnabled
+                      style={styles.preview}
+                      importantForAccessibility="no-hide-descendants"
+                    />
+                  </View>
+                )}
                 {statusText ? <Text style={[styles.body, { color: nc.textStrong }]}>{statusText}</Text> : null}
                 <TouchableOpacity
                   style={[styles.button, { backgroundColor: nc.todayAccent }]}
                   onPress={onGenerate}
                   disabled={report.generating}
                   accessibilityRole="button"
+                  accessibilityLabel="Créer le PDF et le partager"
                   accessibilityState={{ disabled: report.generating, busy: report.generating }}
                 >
                   {report.generating ? (
-                    <ActivityIndicator color={nc.onTodayAccent} />
+                    <ActivityIndicator color={nc.onTodayAccent} accessibilityLabel="Création du PDF" />
                   ) : (
                     <Text style={[styles.buttonText, { color: nc.onTodayAccent }]}>Créer le PDF et le partager</Text>
                   )}
@@ -269,12 +360,14 @@ export default function PediatricReportScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: "center", justifyContent: "center" },
+  pad: { padding: 20 },
   content: { padding: 20, gap: 12, paddingBottom: 40 },
   title: { fontSize: 22, fontWeight: "700" },
   childName: { fontSize: 18, fontWeight: "600" },
   section: { fontSize: 17, fontWeight: "600", marginTop: 8 },
   body: { fontSize: 15, lineHeight: 22 },
-  hint: { fontSize: 13, lineHeight: 18 },
+  hint: { fontSize: 14, lineHeight: 20 },
   card: { borderRadius: 12, padding: 14, gap: 10 },
   radio: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 2, marginBottom: 8 },
   radioLabel: { fontSize: 16, fontWeight: "500" },

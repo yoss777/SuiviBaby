@@ -3,12 +3,13 @@
 // Rapport pour le pédiatre (cadrage v2, docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md) :
 // collecte serveur → aperçu (gratuit) → consommation du rapport offert côté
 // serveur AVANT l'impression → impression → avertissement → partage.
-// Un nouvel essai après un échec réutilise le même requestId : rien n'est
-// compté deux fois. Aucune donnée de santé n'est envoyée à Sentry.
+// Un nouvel essai après un échec réutilise le même requestId (24 h côté
+// serveur) : rien n'est compté deux fois. Aucune donnée de santé n'est envoyée
+// à Sentry.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Print from "expo-print";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   collectPediatricReportData,
@@ -34,6 +35,8 @@ import {
 import { renderPediatricReportHtml } from "@/utils/pediatricReportHtml";
 
 export interface ReportPreview {
+  /** Enfant de l'aperçu : un PDF n'est jamais créé pour un autre enfant. */
+  childId: string;
   model: PediatricReportModel;
   html: string;
   truncated: boolean;
@@ -41,34 +44,57 @@ export interface ReportPreview {
 
 export type GenerateOutcome = "shared" | "cancelled" | "paywall" | "error";
 
+export class IncompleteChildError extends Error {
+  constructor() {
+    super("La fiche de l'enfant est incomplète (date de naissance). Complétez-la, puis réessayez.");
+    this.name = "IncompleteChildError";
+  }
+}
+
 /** Message d'erreur à montrer au parent (jamais le détail technique). */
 export function reportErrorMessage(error: unknown): string {
   if (error instanceof ExportOfflineError) return EXPORT_OFFLINE_MESSAGE;
-  if (error instanceof ReportRoleError) return error.message;
+  if (error instanceof ReportRoleError || error instanceof IncompleteChildError) return error.message;
   return "Le rapport n'a pas pu être préparé. Réessayez dans quelques instants.";
 }
+
+export const SHARE_INTERRUPTED_NOTICE =
+  "Le partage a été interrompu. Le rapport est déjà compté : vous pouvez le recréer et le partager sans qu'il soit recompté, pendant 24 heures.";
 
 const errorCode = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? "");
 
 // Identifiant de requête gardé par enfant jusqu'au partage effectif : un nouvel
 // aperçu, ou un redémarrage de l'app après une impression échouée, réutilise
-// la requête déjà comptée au lieu de consommer (ou refuser) un nouveau rapport.
+// la requête déjà comptée. Copie en mémoire si le stockage échoue.
 const requestKey = (childId: string) => `@suivibaby_pediatric_report_request_${childId}`;
+const memoryRequestIds = new Map<string, string>();
 
 async function getOrCreateRequestId(childId: string, uid: string): Promise<string> {
+  const inMemory = memoryRequestIds.get(childId);
+  if (inMemory) return inMemory;
   try {
     const saved = await AsyncStorage.getItem(requestKey(childId));
-    if (saved) return saved;
+    if (saved) {
+      memoryRequestIds.set(childId, saved);
+      return saved;
+    }
   } catch {
-    // stockage indisponible : identifiant de session
+    // stockage indisponible : la copie en mémoire suffit pour la session
   }
   const id = generateIdempotencyKey(uid);
+  memoryRequestIds.set(childId, id);
   await AsyncStorage.setItem(requestKey(childId), id).catch(() => {});
   return id;
 }
 
 async function clearRequestId(childId: string): Promise<void> {
+  memoryRequestIds.delete(childId);
   await AsyncStorage.removeItem(requestKey(childId)).catch(() => {});
+}
+
+/** Réservé aux tests : oublie les identifiants gardés en mémoire. */
+export function __resetPediatricReportMemoryForTests(): void {
+  memoryRequestIds.clear();
 }
 
 interface Options {
@@ -81,23 +107,55 @@ interface Options {
 export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   const [preview, setPreview] = useState<ReportPreview | null>(null);
   const [status, setStatus] = useState<UsageQuotaStatus | null>(null);
+  const [statusError, setStatusError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Verrous synchrones : deux appuis rapides ne lancent jamais deux opérations.
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Changement d'enfant : rien de l'enfant précédent n'est exposé ni utilisable
+  // (aperçu et statut dérivés de l'enfant courant, sans effet de remise à zéro).
+  const [statusChildId, setStatusChildId] = useState<string | null>(null);
+
+  /** Réglage modifié après l'aperçu : il faut le refaire avant de créer le PDF. */
+  const invalidate = useCallback(() => {
+    setPreview(null);
+    setNotice(null);
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
-      setStatus(await getPediatricReportStatus(childId));
+      const next = await getPediatricReportStatus(childId);
+      if (!mountedRef.current) return;
+      setStatus(next);
+      setStatusChildId(childId);
+      setStatusError(false);
     } catch (e) {
       captureServiceError(e, { service: "pediatricReport", operation: "status" });
+      if (!mountedRef.current) return;
       setStatus(null);
+      setStatusChildId(childId);
+      setStatusError(true);
     }
   }, [childId]);
 
   const buildPreview = useCallback(
     async (choice: ReportPeriodChoice, custom: { from: Date; to: Date } | null, parentNotes: string) => {
+      if (busyRef.current) return null;
+      busyRef.current = true;
       setLoading(true);
       setError(null);
+      setNotice(null);
       try {
         const now = new Date();
         const collected = await collectPediatricReportData(childId, uid, (growth) => {
@@ -106,12 +164,14 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
           const dates = growth.map((g) => toDate(g.date as Date)).filter((d): d is Date => !!d);
           return defaultReportPeriod(dates, now);
         });
-        const child = collected.child ?? {};
+        const child = collected.child;
+        const birthDate = child ? parseBirthDateOrNull(child.birthDate as never) : null;
+        if (!child || !birthDate) throw new IncompleteChildError();
         const pendingCount = await getQueueSize().catch(() => 0);
         const model = buildPediatricReport({
           child: {
-            name: typeof child.name === "string" ? child.name : "Enfant",
-            birthDate: parseBirthDateOrNull(child.birthDate as never) ?? collected.period.from,
+            name: typeof child.name === "string" && child.name.trim() ? child.name : "Enfant",
+            birthDate,
             sex: typeof child.gender === "string" ? child.gender : null,
             allergies: child.allergies,
             termWeeks: typeof child.termWeeks === "number" ? child.termWeeks : null,
@@ -124,38 +184,51 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
           pendingCount,
           parentNotes,
         });
-        const next = { model, html: renderPediatricReportHtml(model), truncated: collected.truncated };
-        setPreview(next);
+        const next: ReportPreview = {
+          childId,
+          model,
+          html: renderPediatricReportHtml(model),
+          truncated: collected.truncated,
+        };
+        if (mountedRef.current) setPreview(next);
         void trackOnboardingEvent("report_preview_opened", { days: model.quality.daysWithEntries });
         return next;
       } catch (e) {
-        if (!(e instanceof ExportOfflineError) && !(e instanceof ReportRoleError)) {
+        if (!(e instanceof ExportOfflineError) && !(e instanceof ReportRoleError) && !(e instanceof IncompleteChildError)) {
           captureServiceError(e, { service: "pediatricReport", operation: "collect" });
         }
-        setError(reportErrorMessage(e));
-        setPreview(null);
+        if (mountedRef.current) {
+          setError(reportErrorMessage(e));
+          setPreview(null);
+        }
         return null;
       } finally {
-        setLoading(false);
+        busyRef.current = false;
+        if (mountedRef.current) setLoading(false);
       }
     },
     [childId, uid],
   );
 
   const generate = useCallback(async (): Promise<GenerateOutcome> => {
-    if (!preview || generating) return "error";
+    if (!preview || preview.childId !== childId || busyRef.current) return "error";
+    busyRef.current = true;
     setGenerating(true);
     setError(null);
+    setNotice(null);
     let uri: string | null = null;
     try {
       // 1. Rapport offert consommé (ou Premium vérifié) AVANT l'impression.
       const requestId = await getOrCreateRequestId(childId, uid);
       try {
         const result = await startPediatricReport(childId, requestId);
-        setStatus(result);
+        if (mountedRef.current) {
+          setStatus(result);
+          setStatusChildId(childId);
+        }
       } catch (e) {
         if (errorCode(e).endsWith("resource-exhausted")) {
-          void trackOnboardingEvent("report_paywall_seen", { used: status?.used ?? 0 });
+          void trackOnboardingEvent("report_paywall_seen");
           return "paywall";
         }
         throw e;
@@ -164,15 +237,27 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
       ({ uri } = await Print.printToFileAsync({ html: preview.html, base64: false }));
       uri = await adoptTempFile(uri, `rapport_pediatre_${Date.now()}.pdf`);
       void trackOnboardingEvent("report_generated", { days: preview.model.quality.daysWithEntries });
+      // Écran quitté entre-temps : pas d'alerte ni de feuille de partage orpheline.
+      if (!mountedRef.current) {
+        await deleteTempFile(uri);
+        return "cancelled";
+      }
       // 3. Avertissement données de santé, puis partage.
       if (!(await confirmShare())) {
         await deleteTempFile(uri);
         return "cancelled";
       }
-      const shared = await shareTempFile(uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+      let shared: boolean;
+      try {
+        shared = await shareTempFile(uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+      } catch {
+        // Feuille fermée ou interrompue : le rapport est compté, il pourra être recréé.
+        if (mountedRef.current) setNotice(SHARE_INTERRUPTED_NOTICE);
+        return "cancelled";
+      }
       if (!shared) {
         await deleteTempFile(uri);
-        setError("Le partage n'est pas disponible sur cet appareil.");
+        if (mountedRef.current) setError("Le partage n'est pas disponible sur cet appareil.");
         return "error";
       }
       await clearRequestId(childId); // rapport livré : le prochain est une nouvelle requête
@@ -180,12 +265,27 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
     } catch (e) {
       captureServiceError(e, { service: "pediatricReport", operation: "generate" });
       if (uri) await deleteTempFile(uri).catch(() => {});
-      setError(reportErrorMessage(e));
+      if (mountedRef.current) setError(reportErrorMessage(e));
       return "error";
     } finally {
-      setGenerating(false);
+      busyRef.current = false;
+      if (mountedRef.current) setGenerating(false);
     }
-  }, [preview, generating, uid, childId, status?.used, confirmShare]);
+  }, [preview, uid, childId, confirmShare]);
 
-  return { preview, status, loading, generating, error, refreshStatus, buildPreview, generate };
+  const currentPreview = preview?.childId === childId ? preview : null;
+  const sameChildStatus = statusChildId === childId;
+  return {
+    preview: currentPreview,
+    status: sameChildStatus ? status : null,
+    statusError: sameChildStatus && statusError,
+    loading,
+    generating,
+    error,
+    notice,
+    invalidate,
+    refreshStatus,
+    buildPreview,
+    generate,
+  };
 }

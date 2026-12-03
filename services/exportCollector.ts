@@ -22,6 +22,7 @@ import { getExportEventTypes } from "@/services/eventTypeSupport";
 import { buildChildExportProfile } from "@/services/exportDataHelpers";
 import { isOnline } from "@/services/offlineQueueService";
 import type { ChildRole } from "@/types/permissions";
+import { captureServiceError } from "@/utils/errorReporting";
 import { isNetworkError } from "@/utils/networkError";
 
 export const EXPORT_OFFLINE_MESSAGE = "Connexion requise pour exporter vos données";
@@ -239,7 +240,9 @@ export function collectPediatricReportData(
       getChildDocFromServer(childId),
       getAccessDocsFromServer(childId).catch((error: unknown) => {
         if (isNetworkError(error)) throw error;
-        return null; // droits : rôles inconnus, le rapport reste possible
+        // Droits : rôles des auteurs inconnus, le rapport reste possible ; signalé.
+        captureServiceError(error, { service: "pediatricReport", operation: "readAccessList" });
+        return null;
       }),
     ]);
     const authorRoles: Record<string, "parent" | "proche"> = {};
