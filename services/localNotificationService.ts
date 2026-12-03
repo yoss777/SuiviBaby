@@ -102,7 +102,6 @@ function buildNotifId(childId: string, category: ReminderKey): string {
  *   → planifie une nouvelle à now + thresholdHours
  *
  * @param childId      ID de l'enfant
- * @param childName    Prénom de l'enfant (pour le message)
  * @param category     Clé de rappel (repas, pompages, changes, vitamines)
  * @param thresholdHours  Nombre d'heures avant rappel (0 = désactivé)
  * @param quietHours   Heures calmes : un rappel qui tomberait dedans est décalé
@@ -110,7 +109,6 @@ function buildNotifId(childId: string, category: ReminderKey): string {
  */
 export async function scheduleReminder(
   childId: string,
-  childName: string,
   category: ReminderKey,
   thresholdHours: number,
   quietHours?: QuietHours,
@@ -129,7 +127,8 @@ export async function scheduleReminder(
   await Notifications.scheduleNotificationAsync({
     identifier,
     content: {
-      title: `Rappel ${label} — ${childName}`,
+      // Jamais de prénom : visible sur l'écran verrouillé (décision E6).
+      title: `Rappel ${label}`,
       body: `Plus de ${thresholdHours}h depuis le dernier ${label}`,
       sound: "default",
       data: {
@@ -195,14 +194,12 @@ export async function cancelAllReminders(): Promise<void> {
  * les thresholds actuels et le dernier événement de chaque catégorie.
  *
  * @param childId       ID de l'enfant
- * @param childName     Prénom
  * @param thresholds    Record<ReminderKey, number> (heures)
  * @param lastEventDates  Map catégorie → date du dernier événement (ou null)
  * @param quietHours    Heures calmes (rappels décalés à leur fin)
  */
 export async function rescheduleAllReminders(
   childId: string,
-  childName: string,
   thresholds: Record<ReminderKey, number>,
   lastEventDates: Partial<Record<ReminderKey, Date | null>>,
   quietHours?: QuietHours,
@@ -225,7 +222,7 @@ export async function rescheduleAllReminders(
       const lastDate = lastEventDates[cat];
       if (!lastDate) {
         // Pas d'événement récent → planifier dans threshold heures à partir de maintenant
-        await scheduleReminder(childId, childName, cat, threshold, quietHours);
+        await scheduleReminder(childId, cat, threshold, quietHours);
         return;
       }
 
@@ -238,7 +235,7 @@ export async function rescheduleAllReminders(
         await Notifications.scheduleNotificationAsync({
           identifier: buildNotifId(childId, cat),
           content: {
-            title: `Rappel ${CATEGORY_LABELS[cat]} — ${childName}`,
+            title: `Rappel ${CATEGORY_LABELS[cat]}`,
             body: `Plus de ${threshold}h depuis le dernier ${CATEGORY_LABELS[cat]}`,
             sound: "default",
             data: {
@@ -260,7 +257,7 @@ export async function rescheduleAllReminders(
         await Notifications.scheduleNotificationAsync({
           identifier: buildNotifId(childId, cat),
           content: {
-            title: `Rappel ${CATEGORY_LABELS[cat]} — ${childName}`,
+            title: `Rappel ${CATEGORY_LABELS[cat]}`,
             body: `Plus de ${threshold}h depuis le dernier ${CATEGORY_LABELS[cat]}`,
             sound: "default",
             data: {
