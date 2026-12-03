@@ -22,6 +22,8 @@ import { getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
 import { useToast } from "@/contexts/ToastContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { cancelAllExamReminders } from "@/services/examReminderService";
+import { captureServiceError } from "@/utils/errorReporting";
 import {
   isDevicePushEnabled,
   setDevicePushEnabled,
@@ -57,6 +59,7 @@ export default function NotificationsScreen() {
   const [tips, setTips] = useState(false);
   const [insightsEnabled, setInsightsEnabled] = useState(true);
   const [correlationsEnabled, setCorrelationsEnabled] = useState(true);
+  const [examReminders, setExamReminders] = useState(true);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [reminderThresholds, setReminderThresholds] = useState({
     repas: 0,
@@ -97,6 +100,7 @@ export default function NotificationsScreen() {
       if (free("tips")) setTips(preferences.tips);
       if (free("insights")) setInsightsEnabled(preferences.insights ?? true);
       if (free("correlations")) setCorrelationsEnabled(preferences.correlations ?? true);
+      if (free("examReminders")) setExamReminders(preferences.examReminders ?? true);
       const loadedThresholds = {
         repas: preferences.reminders?.thresholds?.repas ?? 0,
         pompages: preferences.reminders?.thresholds?.pompages ?? 0,
@@ -216,7 +220,7 @@ export default function NotificationsScreen() {
   }, []);
 
   const handleToggle = async (
-    key: "push" | "email" | "marketing" | "updates" | "tips" | "insights" | "correlations",
+    key: "push" | "email" | "marketing" | "updates" | "tips" | "insights" | "correlations" | "examReminders",
     value: boolean,
   ) => {
     if (isLoading) return;
@@ -229,6 +233,7 @@ export default function NotificationsScreen() {
       tips,
       insights: insightsEnabled,
       correlations: correlationsEnabled,
+      examReminders,
     }[key];
 
     const setters = {
@@ -239,6 +244,7 @@ export default function NotificationsScreen() {
       tips: setTips,
       insights: setInsightsEnabled,
       correlations: setCorrelationsEnabled,
+      examReminders: setExamReminders,
     };
 
     if (key === "push" && value) {
@@ -256,6 +262,12 @@ export default function NotificationsScreen() {
         await setDevicePushEnabled(value);
       } else {
         await mettreAJourPreferencesNotifications({ [key]: value });
+        // Rappel des examens coupé : annule aussi ceux déjà planifiés pour les autres enfants.
+        if (key === "examReminders" && !value) {
+          await cancelAllExamReminders().catch((e) =>
+            captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" }),
+          );
+        }
       }
       // P6: Toast on save success
       showToast("Préférence enregistrée");
@@ -633,6 +645,12 @@ export default function NotificationsScreen() {
             >
               Contenu intelligent
             </ThemedText>
+            {renderSettingItem(
+              "Rappel des examens",
+              "Un rappel 3 jours avant la période de chaque examen de santé obligatoire, sans le prénom de l’enfant",
+              examReminders,
+              (value) => handleToggle("examReminders", value),
+            )}
             {renderSettingItem(
               "Analyses",
               "Afficher les analyses basées sur les données de votre bébé",

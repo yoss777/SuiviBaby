@@ -631,7 +631,27 @@ export function formatDateTime(d: Date): string {
 export const MIN_REPORT_DAYS = 30;
 export const MAX_REPORT_DAYS = 365;
 
-export type ReportPeriodChoice = "lastMeasure" | "last30" | "custom";
+export type ReportPeriodChoice = "lastExam" | "lastMeasure" | "last30" | "custom";
+
+/** Minimum de la période « depuis le dernier examen » (examens des 1re et 2e semaines). */
+export const MIN_SINCE_EXAM_DAYS = 7;
+
+/**
+ * « Depuis le dernier examen » (calendrier des examens, décision E3) : du jour de
+ * l'examen à aujourd'hui, 7 jours au moins, 12 mois au plus.
+ */
+export function periodSinceExam(examDate: Date, now: Date): { from: Date; to: Date } {
+  const to = endOfLocalDay(now);
+  const today = startOfLocalDay(now);
+  const minFrom = new Date(today);
+  minFrom.setDate(minFrom.getDate() - (MIN_SINCE_EXAM_DAYS - 1));
+  const maxFrom = new Date(today);
+  maxFrom.setDate(maxFrom.getDate() - (MAX_REPORT_DAYS - 1));
+  let from = startOfLocalDay(examDate);
+  if (from > minFrom) from = minFrom;
+  if (from < maxFrom) from = maxFrom;
+  return { from, to };
+}
 
 /**
  * « Depuis la dernière mesure de croissance », 30 jours au minimum et 12 mois

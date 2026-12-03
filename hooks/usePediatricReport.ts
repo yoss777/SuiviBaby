@@ -28,6 +28,7 @@ import {
   buildPediatricReport,
   clampReportPeriod,
   defaultReportPeriod,
+  periodSinceExam,
   toDate,
   type PediatricReportModel,
   type ReportPeriodChoice,
@@ -181,7 +182,12 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   }, [childId]);
 
   const buildPreview = useCallback(
-    async (choice: ReportPeriodChoice, custom: { from: Date; to: Date } | null, parentNotes: string) => {
+    async (
+      choice: ReportPeriodChoice,
+      custom: { from: Date; to: Date } | null,
+      parentNotes: string,
+      lastExam: Date | null = null,
+    ) => {
       if (busyRef.current) return null;
       busyRef.current = true;
       setLoading(true);
@@ -191,6 +197,7 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
         const now = new Date();
         const collected = await collectPediatricReportData(childId, uid, (growth) => {
           if (choice === "custom" && custom) return clampReportPeriod(custom.from, custom.to, now);
+          if (choice === "lastExam" && lastExam) return periodSinceExam(lastExam, now);
           if (choice === "last30") return defaultReportPeriod([], now);
           const dates = growth.map((g) => toDate(g.date as Date)).filter((d): d is Date => !!d);
           return defaultReportPeriod(dates, now);

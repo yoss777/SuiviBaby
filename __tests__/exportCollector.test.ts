@@ -19,6 +19,7 @@ const mockCountEvents = jest.fn();
 const mockCountLikes = jest.fn();
 const mockCountComments = jest.fn();
 const mockIsOnline = jest.fn();
+const mockExams = jest.fn();
 
 jest.mock("@/services/accessRepository", () => ({
   getAccessDocFromServer: (...a: unknown[]) => mockAccess(...a),
@@ -34,6 +35,9 @@ jest.mock("@/services/eventsRepository", () => ({
   countEventsForExport: (...a: unknown[]) => mockCountEvents(...a),
   countLikesForExport: (...a: unknown[]) => mockCountLikes(...a),
   countCommentsForExport: (...a: unknown[]) => mockCountComments(...a),
+}));
+jest.mock("@/services/examRepository", () => ({
+  getExamsFromServer: (...a: unknown[]) => mockExams(...a),
 }));
 jest.mock("@/services/offlineQueueService", () => ({
   isOnline: () => mockIsOnline(),
@@ -53,6 +57,7 @@ const SELECT_ALL = { eventTypes: ALL_TYPES as string[], includeLikes: true, incl
 beforeEach(() => {
   jest.clearAllMocks();
   mockIsOnline.mockResolvedValue(true);
+  mockExams.mockResolvedValue({});
   mockChildDoc.mockResolvedValue({ exists: () => true, data: () => ({ name: "Léo", deletedAt: "x" }) });
   mockEvents.mockResolvedValue(docs([]));
   mockLikes.mockResolvedValue(docs([]));
@@ -145,6 +150,21 @@ describe("collectChildExportData : règle par enfant, rôle relu à l'export", (
     await collectChildExportData("A", "me", SELECT_ALL);
     expect(mockEvents).toHaveBeenCalledTimes(1);
     expect(mockEvents.mock.calls[0][1]).not.toHaveProperty("type");
+  });
+
+  it("examens obligatoires : exportés pour un Parent, jamais lus pour un Proche", async () => {
+    mockExams.mockResolvedValue({ j8: { doneAt: new Date(2026, 8, 20, 12), hidden: false }, s2: { doneAt: null, hidden: true } });
+    mockAccess.mockResolvedValue(accessOf("owner"));
+    const a = await collectChildExportData("A", "me", SELECT_ALL);
+    expect(a.exams).toEqual([
+      { id: "j8", doneAt: "2026-09-20", hidden: false },
+      { id: "s2", doneAt: null, hidden: true },
+    ]);
+    mockExams.mockClear();
+    mockAccess.mockResolvedValue(accessOf("contributor"));
+    const b = await collectChildExportData("B", "me", SELECT_ALL);
+    expect(b.exams).toEqual([]);
+    expect(mockExams).not.toHaveBeenCalled();
   });
 
   it("retire les champs techniques du profil et signale la troncature", async () => {

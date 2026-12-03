@@ -39,6 +39,7 @@ import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
 import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightEvents";
 import { useReminderScheduler } from "@/hooks/useReminderScheduler";
+import { pruneExamReminders } from "@/services/examReminderService";
 import { useSmartContent } from "@/hooks/useSmartContent";
 import { getWeeklyEventsCache } from "@/services/weeklyEventsCache";
 import { getOptimisticEntries, subscribe as subscribeOptimistic } from "@/services/optimisticEventsStore";
@@ -90,6 +91,7 @@ import {
 } from "react-native";
 import { HomeSkeleton } from "@/components/suivibaby/home/HomeSkeleton";
 import { HomeSmartContent } from "@/components/suivibaby/home/HomeSmartContent";
+import { HomeExamCard } from "@/components/suivibaby/home/HomeExamCard";
 import { HomeMilestoneCelebration } from "@/components/suivibaby/home/HomeMilestoneCelebration";
 import { homeStyles as styles } from "@/components/suivibaby/home/styles";
 import { startLoop } from "@/utils/motion";
@@ -205,7 +207,7 @@ export default function HomeDashboard() {
   const ripple = usePressRipple();
   const rippleBorderless = { ...ripple, borderless: true };
   const { push: guardedPush } = useGuardedNavigation();
-  const { activeChild, reminderPreferences } = useBaby();
+  const { activeChild, reminderPreferences, children: babyChildren } = useBaby();
   const { firstTrack } = useLocalSearchParams<{ firstTrack?: string }>();
   const [showFirstTrackGuide, setShowFirstTrackGuide] = useState(firstTrack === "true");
   const colorScheme = useColorScheme() ?? "light";
@@ -263,6 +265,8 @@ export default function HomeDashboard() {
   softDeletedIdsRef.current = softDeletedIds;
   const prefsCached = getPreferencesCache();
   const [tipsEnabled, setTipsEnabled] = useState(prefsCached?.tips ?? true);
+  // null tant que la préférence n'est pas lue : la carte ne planifie rien avant.
+  const [examRemindersEnabled, setExamRemindersEnabled] = useState<boolean | null>(null);
   const [insightsEnabled, setInsightsEnabled] = useState(prefsCached?.insights ?? true);
   const [correlationsEnabled, setCorrelationsEnabled] = useState(prefsCached?.correlations ?? true);
 
@@ -567,6 +571,14 @@ export default function HomeDashboard() {
     todayStats,
   );
 
+  // Rappels d'examen des enfants qui ne sont plus accessibles : annulés.
+  // Liste vide ignorée (chargement en cours ; la déconnexion annule tout).
+  const childIdsKey = babyChildren.map((c) => c.id).sort().join(",");
+  useEffect(() => {
+    if (!childIdsKey) return;
+    pruneExamReminders(childIdsKey.split(",")).catch(() => {});
+  }, [childIdsKey]);
+
   // Load tips preference from notification settings (re-check on screen focus)
   useFocusEffect(
     useCallback(() => {
@@ -575,10 +587,14 @@ export default function HomeDashboard() {
         .then((prefs) => {
           if (!mounted) return;
           setTipsEnabled((prev) => prev === prefs.tips ? prev : prefs.tips);
+          setExamRemindersEnabled(prefs.examReminders ?? true);
           setInsightsEnabled((prev) => prev === (prefs.insights ?? true) ? prev : (prefs.insights ?? true));
           setCorrelationsEnabled((prev) => prev === (prefs.correlations ?? true) ? prev : (prefs.correlations ?? true));
         })
-        .catch(() => {});
+        .catch(() => {
+          // Préférence illisible : rien n'est planifié (elle a pu être coupée).
+          if (mounted) setExamRemindersEnabled((prev) => prev ?? false);
+        });
       return () => { mounted = false; };
     }, []),
   );
@@ -2454,6 +2470,18 @@ export default function HomeDashboard() {
               />
             </View>
           )}
+
+        {/* Calendrier des examens : de J-7 à la fin de la période (texte neutre) */}
+        {isDataLoaded && activeChild?.id ? (
+          <HomeExamCard
+            childId={activeChild.id}
+            birthDate={activeChild.birthDate}
+            isParent={canManageKnown && canManageContent}
+            colorScheme={colorScheme}
+            remindersEnabled={examRemindersEnabled}
+            quietHours={reminderPreferences.quietHours}
+          />
+        ) : null}
 
         {/* Smart Content: Insights + Correlations + Milestones */}
         {isDataLoaded && !smartContent.isLoading && (

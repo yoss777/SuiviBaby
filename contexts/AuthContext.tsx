@@ -1,6 +1,7 @@
 // contexts/AuthContext.tsx
 import { auth } from "@/config/firebase";
 import { useModal } from "@/contexts/ModalContext";
+import { cancelAllExamReminders } from "@/services/examReminderService";
 import { cancelAllReminders } from "@/services/localNotificationService";
 import {
   registerPushToken,
@@ -361,6 +362,10 @@ export function AuthProvider({
     try {
       clearSessionCaches();
       await onOfflineQueueSignOut();
+      // Rappels d'examen d'abord : ils ne dépendent pas des rappels de suivi.
+      await cancelAllExamReminders().catch((e) =>
+        captureServiceError(e, { service: "examReminders", operation: "cancelAllOnSignOut" }),
+      );
       await cancelAllReminders();
       // Exports (health data) must not outlive the session on a shared device.
       // Best effort: cleanupStaleExports never throws, the catch is defensive.

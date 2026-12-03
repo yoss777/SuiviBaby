@@ -87,6 +87,8 @@ interface NotificationPreferences {
   correlations: boolean;
   marketing: boolean;
   reminders?: ReminderPreferences;
+  /** Rappel local 3 jours avant chaque examen obligatoire (absent = activé). */
+  examReminders?: boolean;
 }
 
 const defaultNotificationPreferences: NotificationPreferences = {
@@ -97,6 +99,7 @@ const defaultNotificationPreferences: NotificationPreferences = {
   insights: true,
   correlations: true,
   marketing: false,
+  examReminders: true,
   reminders: {
     enabled: false,
     thresholds: {

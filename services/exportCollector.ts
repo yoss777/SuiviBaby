@@ -7,6 +7,7 @@
 // - aucune donnée conservée entre deux exports (pas de cache de module).
 import { getAccessDocFromServer, getAccessDocsFromServer } from "@/services/accessRepository";
 import { getChildDocFromServer } from "@/services/childRepository";
+import { getExamsFromServer } from "@/services/examRepository";
 import {
   countCommentsForExport,
   countEventsForExport,
@@ -66,6 +67,8 @@ export interface CollectedChild {
   events: ExportDoc[];
   likes: ExportDoc[];
   comments: ExportDoc[];
+  /** Examens obligatoires notés (Parent seulement), clé → date ou masqué. */
+  exams: ExportDoc[];
   /** Plafond dur atteint sur au moins une collection. */
   truncated: boolean;
 }
@@ -142,11 +145,13 @@ export function collectChildExportData(
       return reads;
     };
 
-    const [eventReads, likesRead, commentsRead, profile] = await Promise.all([
+    const [eventReads, likesRead, commentsRead, profile, exams] = await Promise.all([
       readEvents(),
       selection.includeLikes ? getLikesForExport(childId, uid) : Promise.resolve(null),
       selection.includeComments ? getCommentsForExport(childId, uid) : Promise.resolve(null),
       readProfile(childId),
+      // Examens notés : données de l'enfant tenues par les Parents (portabilité RGPD art. 20).
+      seesWholeTracking(role) ? readExams(childId) : Promise.resolve([] as ExportDoc[]),
     ]);
 
     // Défense en profondeur : un Proche n'exporte jamais l'événement d'un autre.
@@ -160,9 +165,24 @@ export function collectChildExportData(
       events,
       likes: likesRead ? toExportDocs(likesRead) : [],
       comments: commentsRead ? toExportDocs(commentsRead) : [],
+      exams,
       truncated: [...eventReads, likesRead, commentsRead].some((read) => read?.truncated),
     };
   });
+}
+
+const localDayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Examens obligatoires notés (serveur) ; une erreur réseau fait échouer l'export. */
+async function readExams(childId: string): Promise<ExportDoc[]> {
+  const records = await getExamsFromServer(childId);
+  return Object.entries(records).map(([key, r]) => ({
+    id: key,
+    // Date seule, au jour local (l'heure n'a pas de sens pour un examen).
+    doneAt: r.doneAt ? localDayKey(r.doneAt) : null,
+    hidden: r.hidden === true,
+  }));
 }
 
 /** Profil enfant (serveur). Une erreur réseau fait échouer l'export ; les autres (droits) laissent un profil vide. */

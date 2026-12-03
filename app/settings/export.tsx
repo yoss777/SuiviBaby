@@ -753,6 +753,8 @@ export default function ExportScreen() {
             }),
             likes: data.likes.map(serializeValue),
             comments: data.comments.map(serializeValue),
+            // Examens obligatoires notés (date ou masqué), Parent seulement.
+            mandatoryExams: data.exams,
           })),
         },
       };
