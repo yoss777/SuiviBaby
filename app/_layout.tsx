@@ -6,6 +6,12 @@ import { Colors } from "@/constants/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { BabyProvider, useBaby } from "@/contexts/BabyContext";
+import { captureServiceError } from "@/utils/errorReporting";
+import {
+  queueNotificationTap,
+  subscribeNotificationTaps,
+  takeNotificationTap,
+} from "@/services/notificationTapStore";
 import { ModalHost, ModalProvider, showAppAlert } from "@/contexts/ModalContext";
 import { MomentsNotificationProvider } from "@/contexts/MomentsNotificationContext";
 import { ThemeProvider as AppThemeProvider } from "@/contexts/ThemeContext";
@@ -182,26 +188,45 @@ function AppNavigation() {
     babyRef.current = { babyChildren, activeChild, setActiveChild };
   }, [babyChildren, activeChild, setActiveChild]);
 
-  // Handle tap on a notification → navigate to the relevant screen
+  // Toucher de notification : mis en attente, puis appliqué quand le démarrage
+  // est arrivé sur l'accueil (après biométrie et consentement, sans être écrasé).
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data as
-          | { route?: string; childId?: string }
-          | undefined;
-        // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
-        // l'enfant concerné, pas l'enfant actif du moment.
-        const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
-        if (data?.childId && data.childId !== current?.id) {
-          const target = list.find((c) => c.id === data.childId);
-          if (target) select(target);
-        }
-        if (data?.route) {
-          router.push(data.route as any);
-        }
-      },
-    );
-    return () => subscription.remove();
+    const apply = () => {
+      const tap = takeNotificationTap();
+      if (!tap) return;
+      // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
+      // l'enfant concerné, pas l'enfant actif du moment.
+      const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
+      if (tap.childId && tap.childId !== current?.id) {
+        const target = list.find((c) => c.id === tap.childId);
+        // Enfant inconnu (supprimé, autre compte) : on reste sur l'accueil
+        // plutôt que d'ouvrir l'écran d'un autre enfant.
+        if (!target) return;
+        select(target);
+      }
+      if (tap.route) router.push(tap.route as any);
+    };
+    const handle = (response: Notifications.NotificationResponse) => {
+      const data = (response.notification.request.content.data ?? {}) as { route?: string; childId?: string };
+      if (!data.route && !data.childId) return;
+      queueNotificationTap({
+        key: `${response.notification.request.identifier}:${response.notification.date}`,
+        childId: data.childId,
+        route: data.route,
+      });
+    };
+    const unsubscribeStore = subscribeNotificationTaps(apply);
+    // App lancée par le toucher : la réponse est arrivée avant l'écouteur.
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) handle(response);
+      })
+      .catch((e) => captureServiceError(e, { service: "notifications", operation: "lastResponse" }));
+    const subscription = Notifications.addNotificationResponseReceivedListener(handle);
+    return () => {
+      subscription.remove();
+      unsubscribeStore();
+    };
   }, [router]);
 
   // Intercepter les deep links Firebase (reset password)

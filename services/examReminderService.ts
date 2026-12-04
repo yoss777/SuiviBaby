@@ -39,14 +39,20 @@ export async function cancelExamReminder(childId: string): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(examNotifId(childId)).catch(() => {});
 }
 
-/** Annule tous les rappels d'examen (déconnexion). */
+/**
+ * Annule tous les rappels d'examen (déconnexion, consentement retiré, réglage
+ * coupé). Tente chaque annulation, puis lève une erreur si l'une a échoué :
+ * l'appelant la signale (un rappel resté planifié ne doit pas passer inaperçu).
+ */
 export async function cancelAllExamReminders(): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  await Promise.all(
+  const results = await Promise.allSettled(
     scheduled
       .filter((n) => n.identifier.startsWith(EXAM_NOTIF_PREFIX))
-      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
   );
+  const failed = results.filter((r) => r.status === "rejected").length;
+  if (failed > 0) throw new Error(`${failed} rappel(s) d'examen non annulé(s)`);
 }
 
 // Une synchronisation à la fois par enfant : sans cela, une synchronisation

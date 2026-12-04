@@ -1,0 +1,83 @@
+# Revue ECC notée (S4) : du 18/11 au 04/12/2026
+
+Date : 04/12/2026. Faite sur `main` à jour (`337cb41`). Elle couvre les 30 PR fusionnées depuis la dernière revue notée (#117 à #149) : App Check, révocation des jetons d'appareil, plafonds du direct, rapport pour le pédiatre, calendrier des examens, rappels sans prénom. Il y a 11 volets, chacun confié à un agent ECC en lecture seule. J'ai vérifié dans le code chaque constat retenu ci-dessous.
+
+## Notes
+
+| Volet | Agent ECC | Note |
+|---|---|---|
+| Sécurité côté téléphone et App Check | `security-reviewer` | 16 |
+| Sécurité serveur, règles et quotas | `security-reviewer` | 16 |
+| Natif, configuration et release | `code-reviewer` | 16 |
+| Rapport pour le pédiatre et export | `typescript-reviewer` | 15,5 |
+| Calendrier des examens et rappels | `typescript-reviewer` | 15 |
+| Écrans et hooks | `react-reviewer` | 15 |
+| Services de l'app | `typescript-reviewer` | 15 |
+| Performance | `performance-optimizer` | 15 |
+| Accessibilité | `a11y-architect` | 14 |
+| Erreurs silencieuses | `silent-failure-hunter` | 14 |
+| Données de santé et RGPD | `healthcare-reviewer` | 14 |
+| **Moyenne** | | **15,0** |
+
+La moyenne était de 16,6 le 18/11, mais elle portait sur le widget seul, après deux passes de correction. Le périmètre est ici plus large (serveur, App Check, deux nouvelles fonctions). Les notes sont celles d'avant correction. **Un P0**, en accessibilité.
+
+## P0
+
+| # | Volet | Constat (vérifié) | Correction |
+|---|---|---|---|
+| 1 | Accessibilité | `app/settings/pediatric-report.tsx:334` : le résumé prévu pour le lecteur d'écran porte `accessibilityLabel="Résumé du rapport"`, qui remplace la lecture des lignes. Avec VoiceOver ou TalkBack, on n'entend jamais les chiffres du rapport, alors que ce bloc remplace l'aperçu PDF. | Retirer le libellé et garder `accessible`, pour que les lignes soient lues ensemble. |
+
+## P1 (vérifiés)
+
+| # | Volet | Constat | Correction |
+|---|---|---|---|
+| 2 | Rapport | `usePediatricReport.ts` et `tempShareService.ts` : `shareAsync` se résout aussi quand on ferme la feuille sans partager. Le hook efface alors l'identifiant de la demande, et un parent gratuit qui relance tombe sur le paywall alors que son rapport offert n'a jamais été livré. | Garder l'identifiant après un partage, puisque le serveur borne déjà les relances à 7 jours et 5 fois. |
+| 3 | Écrans, calendrier | `app/_layout.tsx` : un toucher de notification qui lance l'app à froid n'est pas lu (pas de `getLastNotificationResponseAsync`). Il arrive aussi avant le chargement des enfants, donc la bascule vers le bon enfant n'a pas lieu. Depuis E6, le prénom n'est plus là pour le signaler. | Lire la dernière réponse au montage, garder le `childId` en attente et l'appliquer une fois les enfants chargés. |
+| 4 | Santé et RGPD | `app/(drawer)/settings.tsx:271` : retirer le consentement vide le widget, mais laisse les rappels locaux et le rappel d'examen planifiés. | Appeler `cancelAllReminders()` et `cancelAllExamReminders()` au retrait. |
+| 5 | Santé et RGPD | Textes de transparence (politique en ligne, page Confidentialité, écran de consentement, registre). Ils annoncent encore le prénom dans les notifications. Ils ne décrivent ni les dates d'examens, ni le rapport PDF, ni la révocation des jetons. | Mise à jour par Yoss. Le traitement diminue, donc pas de nouveau consentement pour le prénom. |
+| 6 | Sécurité serveur | `deviceToken.js:68` : le plafond global (120/min) est décompté avant toute preuve. Un script anonyme peut le saturer et bloquer les révocations légitimes (R22). | Ne décompter le plafond global qu'après vérification du document, ou le relever avec `maxInstances` inchangé. |
+| 7 | Écrans | `usePediatricReport.ts:161` : `refreshStatus` n'a pas de garde sur l'enfant courant. Une réponse lente pour A, arrivée après celle de B, efface le statut de B. | Comparer avec un ref de l'enfant courant avant d'écrire. |
+| 8 | Écrans, erreurs | `useExams.ts` : l'erreur d'abonnement n'est jamais remise à zéro. Une coupure passagère masque la carte d'accueil et coupe le rappel jusqu'au remontage. | `setError(null)` à la réception de données. |
+| 9 | Erreurs silencieuses | `syncExamReminder(...).catch(() => {})` et `pruneExamReminders` : un échec de planification n'est pas tracé. | `captureServiceError`, en ignorant les refus d'autorisation. |
+| 10 | Services | `pushTokenService.ts` (`flushTokenRevocation`) : une seule clé d'attente. Une révocation B mise en file pendant le vidage de A est effacée par la réussite de A. | Ne supprimer la clé que si son contenu n'a pas changé. Sinon, relancer. |
+| 11 | Services | `eventsService.ts:262, 535, 553` : mise en file hors ligne sans `expectedUid`, contrairement aux autres appels. | Capturer l'uid au début et le passer. |
+| 12 | Natif | `build-android.sh` : aucune vérification du `.aab` après le build (drapeau App Check Android, `uses-feature` facultatifs), contrairement à iOS. | Lire le manifeste et la configuration du bundle, et échouer s'ils manquent. Nécessaire avant d'imposer App Check. |
+| ~~13~~ | Calendrier | **Écarté après vérification** : `target.at` est calculé à 10 h, heure locale, du jour du rappel. Le délai en secondes tombe donc au bon instant, même avec un changement d'heure entre-temps. | — |
+| 14 | Performance | `reminders.js:111` : la fiche enfant et l'accès sont relus par utilisateur et par enfant (N+1). `exportCollector.ts:256` relit toutes les mesures de croissance à chaque rapport. | Lire chaque fiche une fois par passage. Borner la lecture de croissance. |
+| 15 | Accessibilité | `exams.tsx` : « Annuler », « Enregistrer », « Masquer » et « Réafficher » ne nomment pas l'examen. Le focus n'est pas déplacé à l'ouverture du sélecteur de date. | Ajouter le nom de l'examen au libellé, et `setAccessibilityFocus`. |
+| 16 | Erreurs silencieuses | Refus App Check tracés seulement en `console.warn`. Aucune métrique ni alerte versionnée. | Créer la métrique `app_check_unverified` avec alerte avant d'imposer App Check. |
+
+## P2 retenus (à faire au fil de l'eau)
+
+- Hacher l'IP utilisée comme identifiant dans `rate_limits` (révocation).
+- Supprimer le PDF resté à la racine du cache quand son déplacement échoue (`tempShareService.ts:96`).
+- Ajouter un plafond de débit sur `startPediatricReport`.
+- Recalculer le calendrier des examens à minuit quand l'app reste ouverte (`useExams`).
+- Permettre de noter un examen fait en avance (statut « à venir »).
+- Lecture des examens ouverte aux proches alors que l'export la réserve aux parents : choisir et l'écrire dans l'AIPD.
+- Corriger le commentaire « 24 h » de `usePediatricReport.ts` (le délai réel est de 7 jours).
+- Donner une échéance à la suspension de Maestro.
+
+## Points forts relevés
+
+- Quota du rapport transactionnel et idempotent, plafonné par compte, rôle Parent vérifié, relances bornées.
+- App Check :
+  - liste d'exceptions codée en dur et auditée ;
+  - fournisseurs de production corrects ;
+  - jeton de débogage limité au développement ;
+  - garde-fou iOS en deux temps (préflight, puis vérification de l'IPA signée).
+- Règles `exams` strictes. Suppression et anonymisation complètes.
+- Aucun prénom sur l'écran verrouillé. Aucun vocabulaire alarmant.
+- File hors ligne :
+  - erreurs transitoires et définitives distinguées ;
+  - reports App Check bornés ;
+  - garde de compte (`expectedUid`) sur la plupart des chemins.
+
+## Suite proposée
+
+1. **Une PR de correction avant la 1.0.30** : P0 1 et P1 2, 3, 4, 7, 8, 9, 10, 11, 15 (branche `fix/revue-s4`). Ces points sont tous côté app et peu risqués.
+2. **Avant d'imposer App Check** (PR #140) : P1 12 et 16.
+3. **Serveur** : P1 6 et 14, dans une PR fonctions séparée.
+4. **Yoss** : P1 5 (textes de transparence et registre).
+
+Objectif : 16/20 et plus aucun P0 après la PR 1.

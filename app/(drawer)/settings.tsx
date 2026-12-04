@@ -57,6 +57,8 @@ import {
 } from "@/services/biometricAuthService";
 import { withdrawHealthConsent } from "@/services/healthConsentService";
 import { clearNowWidget } from "@/services/widgetSync";
+import { cancelAllExamReminders } from "@/services/examReminderService";
+import { cancelAllReminders } from "@/services/localNotificationService";
 import { useAccountDeletionFlow } from "@/hooks/useAccountDeletionFlow";
 import { useHiddenPhotos } from "@/hooks/useHiddenPhotos";
 import { captureServiceError } from "@/utils/errorReporting";
@@ -277,6 +279,15 @@ export default function SettingsScreen() {
       // Plus de données de santé hors de l'app : widget vidé tout de suite sur
       // ce téléphone (le serveur l'efface aussi sur les autres appareils).
       clearNowWidget({ suspend: true });
+      // Rappels déjà planifiés sur ce téléphone (suivi et examens) : annulés aussi.
+      await Promise.all([
+        cancelAllReminders().catch((e) =>
+          captureServiceError(e, { service: "healthConsent", operation: "cancelReminders" }),
+        ),
+        cancelAllExamReminders().catch((e) =>
+          captureServiceError(e, { service: "healthConsent", operation: "cancelExamReminders" }),
+        ),
+      ]);
       setShowWithdrawConsentModal(false);
       router.replace("/boot");
     } catch (error) {

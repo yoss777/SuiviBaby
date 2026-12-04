@@ -110,6 +110,28 @@ describe("usePediatricReport", () => {
       { initialProps: { id: childId } },
     );
 
+  it("changement d'enfant : une réponse lente pour l'ancien enfant n'efface pas le statut du nouveau", async () => {
+    let resolveA: (v: unknown) => void = () => {};
+    mockStatus.mockImplementationOnce(() => new Promise((r) => { resolveA = r; }));
+    mockStatus.mockResolvedValueOnce({ allowed: false, isUnlimited: true });
+    const { result, rerender } = setup(true, "A");
+    let pendingA: Promise<void> = Promise.resolve();
+    act(() => {
+      pendingA = result.current.refreshStatus();
+    });
+    rerender({ id: "B" });
+    await act(async () => {
+      await result.current.refreshStatus();
+    });
+    expect(result.current.status).toMatchObject({ isUnlimited: true });
+    await act(async () => {
+      resolveA({ allowed: true, isUnlimited: false, remaining: 1 });
+      await pendingA;
+    });
+    // La réponse de A, arrivée après, est ignorée.
+    expect(result.current.status).toMatchObject({ isUnlimited: true });
+  });
+
   it("l'aperçu ne consomme rien et produit le HTML du rapport", async () => {
     const { result } = setup();
     await act(async () => {
@@ -120,7 +142,7 @@ describe("usePediatricReport", () => {
     expect(result.current.preview?.html).toContain("Question");
   });
 
-  it("consomme le rapport AVANT l'impression, puis partage, puis oublie la requête", async () => {
+  it("consomme le rapport AVANT l'impression, puis partage, et garde la requête (feuille fermée sans partager)", async () => {
     const { result } = setup();
     await act(async () => {
       await result.current.buildPreview("lastMeasure", null, "");
@@ -132,7 +154,12 @@ describe("usePediatricReport", () => {
     expect(outcome).toBe("shared");
     expect(mockStart.mock.invocationCallOrder[0]).toBeLessThan(mockPrint.mock.invocationCallOrder[0]);
     expect(mockAdopt.mock.calls[0][1]).toMatch(/^rapport_pediatre_\d+\.pdf$/); // jamais le prénom
-    expect(mockStore.size).toBe(0);
+    // Identifiant gardé : relancer après une feuille fermée réutilise le rapport compté.
+    expect(mockStore.size).toBe(1);
+    await act(async () => {
+      expect(await result.current.generate()).toBe("shared");
+    });
+    expect(mockStart.mock.calls[1][1]).toBe(mockStart.mock.calls[0][1]);
   });
 
   it("garde le même identifiant de requête après un échec d'impression (rien n'est recompté)", async () => {

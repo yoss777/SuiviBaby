@@ -575,7 +575,9 @@ export default function HomeDashboard() {
   const childIdsKey = babyChildren.map((c) => c.id).sort().join(",");
   useEffect(() => {
     if (!childIdsKey) return;
-    pruneExamReminders(childIdsKey.split(",")).catch(() => {});
+    pruneExamReminders(childIdsKey.split(",")).catch((e) =>
+      captureServiceError(e, { service: "examReminders", operation: "prune" }),
+    );
   }, [childIdsKey]);
 
   // Load tips preference from notification settings (re-check on screen focus)
