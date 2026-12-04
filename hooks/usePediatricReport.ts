@@ -78,9 +78,9 @@ export const REPLAY_EXPIRED_NOTICE =
 const replayExpired = (error: unknown) =>
   (error as { details?: { reason?: unknown } } | null)?.details?.reason === "replay-expired";
 
-// Identifiant de requête gardé par enfant jusqu'au partage effectif : un nouvel
-// aperçu, ou un redémarrage de l'app après une impression échouée, réutilise
-// la requête déjà comptée. Copie en mémoire si le stockage échoue.
+// Identifiant de requête gardé par enfant, même après le partage (la feuille ne
+// dit pas si le parent a partagé) : un nouvel aperçu, un redémarrage ou un
+// partage fermé réutilise la requête déjà comptée, jusqu'à « replay-expired ». Copie en mémoire si le stockage échoue.
 const requestKey = (childId: string) => `@suivibaby_pediatric_report_request_${childId}`;
 const memoryRequestIds = new Map<string, string>();
 
@@ -300,9 +300,10 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
       let shared: boolean;
       try {
         shared = await shareTempFile(uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
-      } catch {
+      } catch (shareError) {
         // Feuille interrompue : le rapport est compté, il pourra être recréé.
-        await deleteTempFile(uri).catch(() => {});
+        captureServiceError(shareError, { service: "pediatricReport", operation: "share" });
+        await deleteTempFile(uri);
         if (mountedRef.current) setNotice(SHARE_INTERRUPTED_NOTICE);
         return "cancelled";
       }

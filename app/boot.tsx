@@ -19,6 +19,7 @@ import {
   unlockWithBiometric,
 } from "@/services/biometricAuthService";
 import { fetchHealthConsentStatus } from "@/services/healthConsentService";
+import { markAppNotReady, markAppReady } from "@/services/notificationTapStore";
 import { obtenirEvenementsDuJour } from "@/services/eventsService";
 import {
   obtenirPreferencesNotifications,
@@ -238,8 +239,11 @@ function BootScreenContent() {
 
   useEffect(() => {
     let cancelled = false;
+    // Démarrage (re)lancé : un toucher de notification attend la fin.
+    markAppNotReady();
 
     const run = async () => {
+      let reachedHome = false;
       logBoot(
         "state",
         {
@@ -437,6 +441,7 @@ function BootScreenContent() {
           if (cancelled) return;
 
           navigate = () => router.replace("/(drawer)/baby" as any);
+          reachedHome = true;
         }
       }
 
@@ -445,6 +450,9 @@ function BootScreenContent() {
       logBoot("Navigation");
       startupSpanRef.current?.end();
       navigate!();
+      // Arrivé sur l'accueil (après biométrie et consentement) : un toucher de
+      // notification en attente s'applique par-dessus.
+      if (reachedHome) markAppReady();
     };
 
     run();

@@ -452,10 +452,11 @@ async function forgetRevocation(sent: PendingRevocation): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(PUSH_REVOKE_PENDING_KEY);
     const current = raw ? ((JSON.parse(raw) ?? {}) as Partial<PendingRevocation>) : null;
-    if (current && (current.token !== sent.token || current.queuedAt !== sent.queuedAt)) return;
+    if (current && (current.token !== sent.token || current.userId !== sent.userId || current.queuedAt !== sent.queuedAt)) return;
     await AsyncStorage.removeItem(PUSH_REVOKE_PENDING_KEY);
-  } catch {
+  } catch (error) {
     // Stockage illisible : la demande sera relue et validée au prochain essai.
+    captureServiceError(error, { service: "pushToken", operation: "forgetRevocation" });
   }
 }
 
