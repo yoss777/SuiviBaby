@@ -110,6 +110,28 @@ describe("usePediatricReport", () => {
       { initialProps: { id: childId } },
     );
 
+  it("changement d'enfant : une réponse lente pour l'ancien enfant n'efface pas le statut du nouveau", async () => {
+    let resolveA: (v: unknown) => void = () => {};
+    mockStatus.mockImplementationOnce(() => new Promise((r) => { resolveA = r; }));
+    mockStatus.mockResolvedValueOnce({ allowed: false, isUnlimited: true });
+    const { result, rerender } = setup(true, "A");
+    let pendingA: Promise<void> = Promise.resolve();
+    act(() => {
+      pendingA = result.current.refreshStatus();
+    });
+    rerender({ id: "B" });
+    await act(async () => {
+      await result.current.refreshStatus();
+    });
+    expect(result.current.status).toMatchObject({ isUnlimited: true });
+    await act(async () => {
+      resolveA({ allowed: true, isUnlimited: false, remaining: 1 });
+      await pendingA;
+    });
+    // La réponse de A, arrivée après, est ignorée.
+    expect(result.current.status).toMatchObject({ isUnlimited: true });
+  });
+
   it("l'aperçu ne consomme rien et produit le HTML du rapport", async () => {
     const { result } = setup();
     await act(async () => {
