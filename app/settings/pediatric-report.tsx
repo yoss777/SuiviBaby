@@ -331,7 +331,8 @@ export default function PediatricReportScreen() {
                 </Text>
                 {screenReader ? (
                   // Lecteur d'écran : résumé natif lisible, l'aperçu PDF n'étant pas fiable pour TalkBack.
-                  <View style={[styles.card, { backgroundColor: nc.backgroundCard }]} accessible accessibilityLabel="Résumé du rapport">
+                  // Pas de libellé : il remplacerait la lecture des lignes (les chiffres).
+                  <View style={[styles.card, { backgroundColor: nc.backgroundCard }]} accessible>
                     {preview.model.summary.map((s) => (
                       <Text key={s.label} style={[styles.body, { color: nc.textStrong }]}>
                         {s.label} : {s.value}

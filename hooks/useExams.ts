@@ -15,7 +15,11 @@ export function useExams(childId: string | null | undefined, birthDate: BirthDat
     if (!childId) return undefined;
     return subscribeExams(
       childId,
-      (data) => setRecords({ childId, data }),
+      (data) => {
+        setRecords({ childId, data });
+        // Données revenues après une coupure : l'erreur passée ne masque plus rien.
+        setError(null);
+      },
       (e) => {
         captureServiceError(e, { service: "exams", operation: "subscribe" });
         setError({ childId });

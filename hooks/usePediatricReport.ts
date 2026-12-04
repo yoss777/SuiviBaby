@@ -3,8 +3,10 @@
 // Rapport pour le pédiatre (cadrage v2, docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md) :
 // collecte serveur → aperçu (gratuit) → consommation du rapport offert côté
 // serveur AVANT l'impression → impression → avertissement → partage.
-// Un nouvel essai après un échec réutilise le même requestId (24 h côté
-// serveur) : rien n'est compté deux fois. Aucune donnée de santé n'est envoyée
+// Un nouvel essai réutilise le même requestId (7 jours et 5 fois côté
+// serveur) : rien n'est compté deux fois. Il est gardé même après le partage :
+// la feuille de partage ne dit pas si le parent a vraiment partagé ou l'a
+// fermée, et un rapport offert ne doit pas se perdre sur une feuille fermée. Aucune donnée de santé n'est envoyée
 // à Sentry.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -140,6 +142,11 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   // Verrous synchrones : deux appuis rapides ne lancent jamais deux opérations.
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  // Enfant courant : une réponse arrivée pour un autre enfant est ignorée.
+  const childIdRef = useRef(childId);
+  useEffect(() => {
+    childIdRef.current = childId;
+  }, [childId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -161,12 +168,12 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
   const refreshStatus = useCallback(async () => {
     try {
       const next = await getPediatricReportStatus(childId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || childIdRef.current !== childId) return;
       setStatus(next);
       setStatusChildId(childId);
       setStatusError(false);
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || childIdRef.current !== childId) return;
       setStatus(null);
       setStatusChildId(childId);
       const code = errorCode(e);
@@ -294,7 +301,8 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
       try {
         shared = await shareTempFile(uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
       } catch {
-        // Feuille fermée ou interrompue : le rapport est compté, il pourra être recréé.
+        // Feuille interrompue : le rapport est compté, il pourra être recréé.
+        await deleteTempFile(uri).catch(() => {});
         if (mountedRef.current) setNotice(SHARE_INTERRUPTED_NOTICE);
         return "cancelled";
       }
@@ -303,7 +311,8 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
         if (mountedRef.current) setError("Le partage n'est pas disponible sur cet appareil.");
         return "error";
       }
-      await clearRequestId(childId); // rapport livré : le prochain est une nouvelle requête
+      // requestId gardé : la feuille se résout aussi quand on la ferme sans
+      // partager. Le serveur borne les relances (7 jours, 5 fois).
       return "shared";
     } catch (e) {
       captureServiceError(e, { service: "pediatricReport", operation: "generate" });

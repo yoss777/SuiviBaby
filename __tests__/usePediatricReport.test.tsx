@@ -120,7 +120,7 @@ describe("usePediatricReport", () => {
     expect(result.current.preview?.html).toContain("Question");
   });
 
-  it("consomme le rapport AVANT l'impression, puis partage, puis oublie la requête", async () => {
+  it("consomme le rapport AVANT l'impression, puis partage, et garde la requête (feuille fermée sans partager)", async () => {
     const { result } = setup();
     await act(async () => {
       await result.current.buildPreview("lastMeasure", null, "");
@@ -132,7 +132,12 @@ describe("usePediatricReport", () => {
     expect(outcome).toBe("shared");
     expect(mockStart.mock.invocationCallOrder[0]).toBeLessThan(mockPrint.mock.invocationCallOrder[0]);
     expect(mockAdopt.mock.calls[0][1]).toMatch(/^rapport_pediatre_\d+\.pdf$/); // jamais le prénom
-    expect(mockStore.size).toBe(0);
+    // Identifiant gardé : relancer après une feuille fermée réutilise le rapport compté.
+    expect(mockStore.size).toBe(1);
+    await act(async () => {
+      expect(await result.current.generate()).toBe("shared");
+    });
+    expect(mockStart.mock.calls[1][1]).toBe(mockStart.mock.calls[0][1]);
   });
 
   it("garde le même identifiant de requête après un échec d'impression (rien n'est recompté)", async () => {

@@ -76,6 +76,7 @@ describe("ajouterEvenement (6.1)", () => {
     expect(enqueue).toHaveBeenCalledWith(
       "create",
       expect.objectContaining({ idempotencyKey: expect.stringMatching(KEY_FORMAT) }),
+      "user123",
     );
     expect(callable).not.toHaveBeenCalled();
   });
@@ -362,7 +363,7 @@ describe("supprimerEvenement (6.5)", () => {
   it("reports 'queued' when offline: the deletion is not done yet", async () => {
     online.mockResolvedValue(false);
     await expect(supprimerEvenement("c1", "e1")).resolves.toBe("queued");
-    expect(enqueue).toHaveBeenCalledWith("delete", { childId: "c1", eventId: "e1" });
+    expect(enqueue).toHaveBeenCalledWith("delete", { childId: "c1", eventId: "e1" }, "user123");
     expect(callable).not.toHaveBeenCalled();
   });
 

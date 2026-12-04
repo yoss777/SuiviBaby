@@ -247,6 +247,8 @@ export async function ajouterEvenement(
   childId: string,
   data: Omit<Event, "id" | "childId" | "userId" | "createdAt">,
 ): Promise<string> {
+  // Compte de la saisie, lu avant toute attente : jamais rangée sous un autre compte.
+  const senderUid = auth.currentUser?.uid;
   // La clé est fixée AVANT la mise en file : le rejeu hors ligne et un éventuel
   // nouvel essai envoient la même, le serveur ne crée l'événement qu'une fois.
   const payload = buildCreatePayload(childId, {
@@ -259,7 +261,7 @@ export async function ajouterEvenement(
   // Si offline, mettre en queue
   const online = await isOnline();
   if (!online) {
-    const offlineId = await enqueueEvent("create", payload);
+    const offlineId = await enqueueEvent("create", payload, senderUid);
     return offlineId;
   }
 
@@ -528,11 +530,12 @@ export async function modifierEvenement(
   expectedUpdatedAt?: number,
 ): Promise<void> {
   const payload = buildUpdatePayload(childId, id, data, expectedUpdatedAt);
+  const senderUid = auth.currentUser?.uid;
 
   // Si offline, mettre en queue
   const online = await isOnline();
   if (!online) {
-    await enqueueEvent("update", payload as Record<string, unknown>);
+    await enqueueEvent("update", payload as Record<string, unknown>, senderUid);
     return;
   }
 
@@ -548,9 +551,10 @@ export async function supprimerEvenement(
 ): Promise<DeleteOutcome> {
   // Si offline, mettre en queue : la suppression n'est PAS faite, l'appelant
   // doit le dire (« synchronisation en attente »).
+  const queuedBy = auth.currentUser?.uid;
   const online = await isOnline();
   if (!online) {
-    await enqueueEvent("delete", { childId, eventId: id });
+    await enqueueEvent("delete", { childId, eventId: id }, queuedBy);
     return "queued";
   }
 

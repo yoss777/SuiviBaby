@@ -158,6 +158,7 @@ describe.each(cases)("$name", ({ type, call, fields }) => {
         ...fields,
         idempotencyKey: expect.stringMatching(KEY_FORMAT),
       }),
+      "user123", // compte de la saisie : jamais rangée sous un autre compte
     );
   });
 

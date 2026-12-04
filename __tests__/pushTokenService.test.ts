@@ -585,6 +585,19 @@ describe("R22 : révocation serveur du jeton après une déconnexion qui n'a pas
     expect(store[PUSH_REVOKE_PENDING_KEY]).toBeUndefined();
   });
 
+  it("demande remplacée pendant l'envoi : la nouvelle n'est pas effacée par la réussite de l'ancienne", async () => {
+    store[PUSH_REVOKE_PENDING_KEY] = JSON.stringify({ token: "ExponentPushToken[abc]", userId: "dad", queuedAt: 1 });
+    let release: (v: { data: { ok: boolean } }) => void = () => {};
+    mockRevoke.mockImplementationOnce(() => new Promise<{ data: { ok: boolean } }>((r) => { release = r; }));
+    const first = flushTokenRevocation();
+    await flush();
+    const newer = JSON.stringify({ token: "ExponentPushToken[abc]", userId: "mom", queuedAt: Date.now() });
+    store[PUSH_REVOKE_PENDING_KEY] = newer; // mise en file pendant l'envoi
+    release({ data: { ok: true } });
+    await first;
+    expect(store[PUSH_REVOKE_PENDING_KEY]).toBe(newer);
+  });
+
   it("échec réseau : la révocation reste en attente", async () => {
     store[PUSH_REVOKE_PENDING_KEY] = JSON.stringify({ token: "ExponentPushToken[abc]", userId: "dad", queuedAt: Date.now() });
     mockRevoke.mockRejectedValueOnce(Object.assign(new Error("offline"), { code: "functions/unavailable" }));

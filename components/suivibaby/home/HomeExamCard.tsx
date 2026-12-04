@@ -9,6 +9,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { getNeutralColors } from "@/constants/dashboardColors";
 import { useExams } from "@/hooks/useExams";
 import { syncExamReminder } from "@/services/examReminderService";
+import { captureServiceError } from "@/utils/errorReporting";
 import { ensureNotificationPermission } from "@/services/localNotificationService";
 import type { BirthDateInput } from "@/utils/ageUtils";
 import { examForHomeCard } from "@/utils/examSchedule";
@@ -56,7 +57,9 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
   useEffect(() => {
     if (remindersEnabled === null) return;
     if (isParent && (!records || error)) return;
-    syncExamReminder(childId, schedule, isParent && remindersEnabled, stableQuietHours).catch(() => {});
+    syncExamReminder(childId, schedule, isParent && remindersEnabled, stableQuietHours).catch((e) =>
+      captureServiceError(e, { service: "examReminders", operation: "sync" }),
+    );
   }, [childId, schedule, records, error, isParent, remindersEnabled, stableQuietHours, permission]);
 
   const askPermission = useCallback(async () => {

@@ -3,7 +3,7 @@
 // la date d'un examen, l'annule ou masque un examen non noté ; les autres lisent.
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DateTimePickerRow } from "@/components/ui/DateTimePickerRow";
@@ -141,6 +141,7 @@ export default function ExamsScreen() {
                 onPress={() => setEditing(null)}
                 disabled={saving}
                 accessibilityRole="button"
+                accessibilityLabel={`Annuler, ${e.label.toLowerCase()}`}
               >
                 <Text style={[styles.buttonText, { color: nc.textStrong }]}>Annuler</Text>
               </TouchableOpacity>
@@ -149,6 +150,7 @@ export default function ExamsScreen() {
                 onPress={() => run(() => markExamDone(child.id, e.key, editing.date, uid), "Examen noté")}
                 disabled={saving}
                 accessibilityRole="button"
+                accessibilityLabel={`Enregistrer la date de l’${e.label.toLowerCase()}`}
                 accessibilityState={{ disabled: saving, busy: saving }}
               >
                 {saving ? (
@@ -179,6 +181,7 @@ export default function ExamsScreen() {
                 onPress={() => run(() => clearExam(child.id, e.key, uid), "Examen réaffiché")}
                 disabled={saving}
                 accessibilityRole="button"
+                accessibilityLabel={`Réafficher l’${e.label.toLowerCase()}`}
               >
                 <Text style={[styles.buttonText, { color: nc.textStrong }]}>Réafficher</Text>
               </TouchableOpacity>
@@ -187,7 +190,12 @@ export default function ExamsScreen() {
                 {e.status !== "upcoming" && (
                   <TouchableOpacity
                     style={[styles.button, { backgroundColor: nc.todayAccent }]}
-                    onPress={() => setEditing({ childId: child.id, key: e.key, date: new Date() })}
+                    onPress={() => {
+                      setEditing({ childId: child.id, key: e.key, date: new Date() });
+                      AccessibilityInfo.announceForAccessibility(
+                        `Choisissez la date de l’${e.label.toLowerCase()}, puis Enregistrer.`,
+                      );
+                    }}
                     disabled={saving}
                     accessibilityRole="button"
                     accessibilityLabel={`Fait le…, noter la date de l’${e.label.toLowerCase()}`}
@@ -201,6 +209,7 @@ export default function ExamsScreen() {
                     onPress={() => run(() => hideExam(child.id, e.key, uid), "Examen masqué")}
                     disabled={saving}
                     accessibilityRole="button"
+                    accessibilityLabel={`Masquer l’${e.label.toLowerCase()}`}
                   >
                     <Text style={[styles.buttonText, { color: nc.textStrong }]}>Masquer</Text>
                   </TouchableOpacity>

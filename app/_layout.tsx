@@ -20,7 +20,7 @@ import { Stack, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -176,33 +176,58 @@ function AppNavigation() {
   const router = useRouter();
 
   // Enfants connus (refs : l'écouteur n'est pas réabonné à chaque mise à jour).
-  const { children: babyChildren, activeChild, setActiveChild } = useBaby();
+  const { children: babyChildren, activeChild, setActiveChild, childrenLoaded } = useBaby();
   const babyRef = useRef({ babyChildren, activeChild, setActiveChild });
   useEffect(() => {
     babyRef.current = { babyChildren, activeChild, setActiveChild };
   }, [babyChildren, activeChild, setActiveChild]);
 
+  // Toucher de notification en attente des enfants (app lancée à froid).
+  const [pendingTap, setPendingTap] = useState<{ childId?: string; route?: string } | null>(null);
+  const handledTapRef = useRef<string | null>(null);
+
+  const openFromNotification = useCallback(
+    (data: { childId?: string; route?: string }) => {
+      // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
+      // l'enfant concerné, pas l'enfant actif du moment.
+      const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
+      if (data.childId && data.childId !== current?.id) {
+        const target = list.find((c) => c.id === data.childId);
+        if (target) select(target);
+      }
+      if (data.route) router.push(data.route as any);
+    },
+    [router],
+  );
+
   // Handle tap on a notification → navigate to the relevant screen
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data as
-          | { route?: string; childId?: string }
-          | undefined;
-        // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
-        // l'enfant concerné, pas l'enfant actif du moment.
-        const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
-        if (data?.childId && data.childId !== current?.id) {
-          const target = list.find((c) => c.id === data.childId);
-          if (target) select(target);
-        }
-        if (data?.route) {
-          router.push(data.route as any);
-        }
-      },
-    );
+    const handle = (response: Notifications.NotificationResponse) => {
+      // Même toucher vu deux fois (lancement à froid + écouteur) : une seule ouverture.
+      const key = `${response.notification.request.identifier}:${response.notification.date}`;
+      if (handledTapRef.current === key) return;
+      handledTapRef.current = key;
+      const data = (response.notification.request.content.data ?? {}) as { route?: string; childId?: string };
+      if (!data.route && !data.childId) return;
+      setPendingTap({ childId: data.childId, route: data.route });
+    };
+    // App lancée par le toucher : la réponse est arrivée avant l'écouteur.
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) handle(response);
+      })
+      .catch(() => {});
+    const subscription = Notifications.addNotificationResponseReceivedListener(handle);
     return () => subscription.remove();
-  }, [router]);
+  }, []);
+
+  // Ouverture dès que la liste des enfants est connue (sinon, mauvais enfant).
+  useEffect(() => {
+    if (!pendingTap) return;
+    if (pendingTap.childId && !childrenLoaded) return;
+    setPendingTap(null);
+    openFromNotification(pendingTap);
+  }, [pendingTap, childrenLoaded, openFromNotification]);
 
   // Intercepter les deep links Firebase (reset password)
   useEffect(() => {

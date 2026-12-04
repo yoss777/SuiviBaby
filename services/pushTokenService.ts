@@ -410,7 +410,7 @@ async function readPendingRevocation(): Promise<PendingRevocation | null> {
   try {
     const raw = await AsyncStorage.getItem(PUSH_REVOKE_PENDING_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingRevocation>;
+    const parsed = (JSON.parse(raw) ?? {}) as Partial<PendingRevocation>;
     const valid =
       typeof parsed.token === "string" &&
       typeof parsed.userId === "string" &&
@@ -439,7 +439,24 @@ export async function queueTokenRevocation(token: string | null, userId: string 
   } catch (error) {
     captureServiceError(error, { service: "pushToken", operation: "queueTokenRevocation" });
   }
-  void flushTokenRevocation();
+  // Un envoi déjà en cours porte l'ancienne demande : celle-ci part juste après.
+  if (revokeInFlight) void revokeInFlight.then(() => flushTokenRevocation());
+  else void flushTokenRevocation();
+}
+
+/**
+ * Oublie la demande envoyée, mais seulement si elle n'a pas été remplacée
+ * entre-temps (une nouvelle demande mise en file pendant l'envoi doit partir).
+ */
+async function forgetRevocation(sent: PendingRevocation): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(PUSH_REVOKE_PENDING_KEY);
+    const current = raw ? ((JSON.parse(raw) ?? {}) as Partial<PendingRevocation>) : null;
+    if (current && (current.token !== sent.token || current.queuedAt !== sent.queuedAt)) return;
+    await AsyncStorage.removeItem(PUSH_REVOKE_PENDING_KEY);
+  } catch {
+    // Stockage illisible : la demande sera relue et validée au prochain essai.
+  }
 }
 
 /** Retour du réseau : envoie une révocation restée en attente. Renvoie l'arrêt de l'écoute. */
@@ -470,11 +487,11 @@ export function flushTokenRevocation(): Promise<void> {
         false,
         "revokeDeviceToken",
       );
-      if (done) await AsyncStorage.removeItem(PUSH_REVOKE_PENDING_KEY).catch(() => {});
+      if (done) await forgetRevocation(pending);
     } catch (error) {
       const code = (error as { code?: string })?.code ?? "";
       if (code.endsWith("invalid-argument")) {
-        await AsyncStorage.removeItem(PUSH_REVOKE_PENDING_KEY).catch(() => {});
+        await forgetRevocation(pending);
       }
       if (!isConnectivityError(error)) {
         captureServiceError(error, { service: "pushToken", operation: "revokeDeviceToken" });
