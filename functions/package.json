@@ -10,12 +10,12 @@
     "test": "jest --forceExit --detectOpenHandles"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.5.0",
+    "@anthropic-ai/sdk": "^1.16.0",
     "expo-server-sdk": "^6.1.0",
     "firebase-admin": "^12.7.0",
     "firebase-functions": "^5.1.1",
-    "resend": "^6.9.3",
-    "sharp": "^0.35.5"
+    "resend": "^6.41.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "firebase-functions-test": "^3.4.1",
