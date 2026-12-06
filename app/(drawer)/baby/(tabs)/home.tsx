@@ -41,7 +41,6 @@ import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightE
 import { useReminderScheduler } from "@/hooks/useReminderScheduler";
 import { pruneExamReminders } from "@/services/examReminderService";
 import {
-  getExamRemindersSetting,
   setExamRemindersSetting,
   useExamRemindersSetting,
 } from "@/services/examReminderSettingStore";
@@ -599,9 +598,10 @@ export default function HomeDashboard() {
           setInsightsEnabled((prev) => prev === (prefs.insights ?? true) ? prev : (prefs.insights ?? true));
           setCorrelationsEnabled((prev) => prev === (prefs.correlations ?? true) ? prev : (prefs.correlations ?? true));
         })
-        .catch(() => {
-          // Préférence illisible : rien n'est planifié (elle a pu être coupée).
-          if (mounted && getExamRemindersSetting() === null) setExamRemindersSetting(false);
+        .catch((e) => {
+          // Préférence illisible : on ne planifie rien et on n'annule rien (le
+          // réglage reste « non lu ») ; nouvel essai au prochain affichage.
+          captureServiceError(e, { service: "examReminders", operation: "readPreference" });
         });
       return () => { mounted = false; };
     }, []),

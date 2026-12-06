@@ -267,9 +267,25 @@ export default function NotificationsScreen() {
         if (key === "examReminders") setExamRemindersSetting(value);
         // Rappel des examens coupé : annule aussi ceux déjà planifiés pour les autres enfants.
         if (key === "examReminders" && !value) {
-          await cancelAllExamReminders().catch((e) =>
-            captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" }),
+          const cancelled = await cancelAllExamReminders().then(
+            () => true,
+            (e) => {
+              captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" });
+              return false;
+            },
           );
+          if (!cancelled) {
+            showToast("Préférence enregistrée, mais un rappel déjà prévu n’a pas pu être annulé. Réessayez plus tard.");
+            return;
+          }
+        }
+        // Réactivé sans autorisation de notifications : le dire, sinon rien n'arrivera.
+        if (key === "examReminders" && value) {
+          const { status } = await Notifications.getPermissionsAsync().catch(() => ({ status: "undetermined" as const }));
+          if (status === "denied") {
+            showToast("Préférence enregistrée. Autorisez les notifications de SuiviBaby dans les réglages du téléphone pour recevoir ce rappel.");
+            return;
+          }
         }
       }
       // P6: Toast on save success

@@ -204,4 +204,23 @@ describe("réglage « Rappel des examens »", () => {
     });
     expect(require("@/services/examReminderSettingStore").getExamRemindersSetting()).toBe(true);
   });
+
+  it("réactivé alors que les notifications sont refusées : l'appli le dit", async () => {
+    const Notifications = require("expo-notifications");
+    Notifications.getPermissionsAsync.mockResolvedValueOnce({ status: "denied" });
+    await renderScreen({ ...stored(defaultQh), examReminders: false } as never);
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", true);
+    });
+    expect(mockShowToast).toHaveBeenLastCalledWith(expect.stringMatching(/Autorisez les notifications/));
+  });
+
+  it("coupé mais un rappel n'a pas pu être annulé : l'appli le dit", async () => {
+    mockCancelAllExam.mockRejectedValueOnce(new Error("cancel failed"));
+    await renderScreen();
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", false);
+    });
+    expect(mockShowToast).toHaveBeenLastCalledWith(expect.stringMatching(/n’a pas pu être annulé/));
+  });
 });
