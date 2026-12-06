@@ -113,6 +113,8 @@ Les corrections S4 tiennent toutes : P0 1, P1 2, 3, 4, 7, 8, 9, 10, 11 et 15 (le
 | 21 | Rapport | Le rapport offert peut être recréé jusqu'à 5 fois en 7 jours avec la même demande, même après un partage réussi (compromis de #150). Ce n'est écrit ni dans le cadrage ni dans l'AIPD. | L'écrire (décision de Yoss). |
 | 6, 12, 14, 16 | — | Toujours ouverts par décision : plafond de révocation, vérification du `.aab`, lectures en double et croissance non bornée, métrique des refus App Check. | 12 et 16 avant d'imposer App Check. 6 avant le 07/01. 14 après la mesure du coût. |
 
+**Corrigés dans la PR #153** : P1 17, 18 et 20.
+
 **Écarté après vérification** : « ajout et modification non optimistes sans repli en file » (volet services). Ces fonctions ne sont plus appelées nulle part.
 
 ### P2 notables
