@@ -303,6 +303,7 @@ export default function NotificationsScreen() {
     value: boolean,
     onValueChange: (value: boolean) => void,
     label?: string,
+    description?: string,
   ) => (
     <Switch
       value={value}
@@ -316,9 +317,9 @@ export default function NotificationsScreen() {
       ios_backgroundColor={nc.textMuted + "30"}
       accessibilityRole="switch"
       accessibilityLabel={label}
-      accessibilityHint={
-        value ? "Appuyez pour désactiver" : "Appuyez pour activer"
-      }
+      // La description du réglage est lue au focus (le rôle « interrupteur »
+      // dit déjà qu'on l'active ou le désactive).
+      accessibilityHint={description ?? (value ? "Appuyez pour désactiver" : "Appuyez pour activer")}
       accessibilityState={{ checked: value, disabled: isLoading }}
     />
   );
@@ -336,7 +337,7 @@ export default function NotificationsScreen() {
           {description}
         </Text>
       </View>
-      {renderSwitch(value, onValueChange, title)}
+      {renderSwitch(value, onValueChange, title, description)}
     </View>
   );
 

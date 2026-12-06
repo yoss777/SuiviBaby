@@ -11,7 +11,12 @@ export interface NotificationTap {
   key: string;
   childId?: string;
   route?: string;
+  /** Mis par la file : sert à abandonner un enfant qui n'arrive jamais. */
+  queuedAt?: number;
 }
+
+/** Enfant toujours inconnu après ce délai : on reste sur l'accueil. */
+export const TAP_CHILD_WAIT_MS = 30_000;
 
 let pending: NotificationTap | null = null;
 let ready = false;
@@ -23,16 +28,29 @@ const notify = () => listeners.forEach((l) => l());
 /** Nouveau toucher. Ignoré s'il a déjà été appliqué. */
 export function queueNotificationTap(tap: NotificationTap): void {
   if (appliedKeys.has(tap.key)) return;
-  pending = tap;
+  pending = { ...tap, queuedAt: tap.queuedAt ?? Date.now() };
   notify();
 }
 
-/** Toucher à appliquer maintenant (l'app est prête), ou null. */
+/**
+ * Toucher en attente si l'app est prête, sans le retirer : il ne l'est qu'à
+ * `completeNotificationTap`, une fois l'enfant trouvé (ou abandonné). Sinon,
+ * un enfant pas encore chargé faisait perdre la notification.
+ */
+export function peekNotificationTap(): NotificationTap | null {
+  return ready ? pending : null;
+}
+
+/** Toucher traité (appliqué ou abandonné) : retiré, et jamais rejoué. */
+export function completeNotificationTap(key: string): void {
+  appliedKeys.add(key);
+  if (pending?.key === key) pending = null;
+}
+
+/** Ancienne API : prend et termine d'un coup (sans attente de l'enfant). */
 export function takeNotificationTap(): NotificationTap | null {
-  if (!ready || !pending) return null;
-  const tap = pending;
-  pending = null;
-  appliedKeys.add(tap.key);
+  const tap = peekNotificationTap();
+  if (tap) completeNotificationTap(tap.key);
   return tap;
 }
 

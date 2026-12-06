@@ -8,9 +8,11 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { BabyProvider, useBaby } from "@/contexts/BabyContext";
 import { captureServiceError } from "@/utils/errorReporting";
 import {
+  completeNotificationTap,
+  peekNotificationTap,
   queueNotificationTap,
   subscribeNotificationTaps,
-  takeNotificationTap,
+  TAP_CHILD_WAIT_MS,
 } from "@/services/notificationTapStore";
 import { ModalHost, ModalProvider, showAppAlert } from "@/contexts/ModalContext";
 import { MomentsNotificationProvider } from "@/contexts/MomentsNotificationContext";
@@ -188,24 +190,36 @@ function AppNavigation() {
     babyRef.current = { babyChildren, activeChild, setActiveChild };
   }, [babyChildren, activeChild, setActiveChild]);
 
+  // Nouvelle tentative quand la liste des enfants change (enfant arrivé après le toucher).
+  const applyTapRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    applyTapRef.current();
+  }, [babyChildren]);
+
   // Toucher de notification : mis en attente, puis appliqué quand le démarrage
   // est arrivé sur l'accueil (après biométrie et consentement, sans être écrasé).
   useEffect(() => {
     const apply = () => {
-      const tap = takeNotificationTap();
+      const tap = peekNotificationTap();
       if (!tap) return;
       // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
       // l'enfant concerné, pas l'enfant actif du moment.
       const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
       if (tap.childId && tap.childId !== current?.id) {
         const target = list.find((c) => c.id === tap.childId);
-        // Enfant inconnu (supprimé, autre compte) : on reste sur l'accueil
-        // plutôt que d'ouvrir l'écran d'un autre enfant.
-        if (!target) return;
+        if (!target) {
+          // Enfant pas encore chargé : on attend la prochaine mise à jour de la
+          // liste. Toujours inconnu après le délai (supprimé, autre compte) : on
+          // reste sur l'accueil plutôt que d'ouvrir l'écran d'un autre enfant.
+          if (Date.now() - (tap.queuedAt ?? 0) > TAP_CHILD_WAIT_MS) completeNotificationTap(tap.key);
+          return;
+        }
         select(target);
       }
+      completeNotificationTap(tap.key);
       if (tap.route) router.push(tap.route as any);
     };
+    applyTapRef.current = apply;
     const handle = (response: Notifications.NotificationResponse) => {
       const data = (response.notification.request.content.data ?? {}) as { route?: string; childId?: string };
       if (!data.route && !data.childId) return;
