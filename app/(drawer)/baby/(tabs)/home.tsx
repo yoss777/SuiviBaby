@@ -40,6 +40,11 @@ import { useCalendarDay } from "@/hooks/useMinuteTick";
 import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightEvents";
 import { useReminderScheduler } from "@/hooks/useReminderScheduler";
 import { pruneExamReminders } from "@/services/examReminderService";
+import {
+  getExamRemindersSetting,
+  setExamRemindersSetting,
+  useExamRemindersSetting,
+} from "@/services/examReminderSettingStore";
 import { useSmartContent } from "@/hooks/useSmartContent";
 import { getWeeklyEventsCache } from "@/services/weeklyEventsCache";
 import { getOptimisticEntries, subscribe as subscribeOptimistic } from "@/services/optimisticEventsStore";
@@ -266,7 +271,9 @@ export default function HomeDashboard() {
   const prefsCached = getPreferencesCache();
   const [tipsEnabled, setTipsEnabled] = useState(prefsCached?.tips ?? true);
   // null tant que la préférence n'est pas lue : la carte ne planifie rien avant.
-  const [examRemindersEnabled, setExamRemindersEnabled] = useState<boolean | null>(null);
+  // Réglage partagé avec l'écran des notifications : le réactiver là-bas
+  // replanifie le rappel sans relancer l'app.
+  const examRemindersEnabled = useExamRemindersSetting();
   const [insightsEnabled, setInsightsEnabled] = useState(prefsCached?.insights ?? true);
   const [correlationsEnabled, setCorrelationsEnabled] = useState(prefsCached?.correlations ?? true);
 
@@ -588,13 +595,13 @@ export default function HomeDashboard() {
         .then((prefs) => {
           if (!mounted) return;
           setTipsEnabled((prev) => prev === prefs.tips ? prev : prefs.tips);
-          setExamRemindersEnabled(prefs.examReminders ?? true);
+          setExamRemindersSetting(prefs.examReminders ?? true);
           setInsightsEnabled((prev) => prev === (prefs.insights ?? true) ? prev : (prefs.insights ?? true));
           setCorrelationsEnabled((prev) => prev === (prefs.correlations ?? true) ? prev : (prefs.correlations ?? true));
         })
         .catch(() => {
           // Préférence illisible : rien n'est planifié (elle a pu être coupée).
-          if (mounted) setExamRemindersEnabled((prev) => prev ?? false);
+          if (mounted && getExamRemindersSetting() === null) setExamRemindersSetting(false);
         });
       return () => { mounted = false; };
     }, []),

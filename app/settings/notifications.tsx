@@ -23,6 +23,7 @@ import { Colors } from "@/constants/theme";
 import { useToast } from "@/contexts/ToastContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { cancelAllExamReminders } from "@/services/examReminderService";
+import { setExamRemindersSetting } from "@/services/examReminderSettingStore";
 import { captureServiceError } from "@/utils/errorReporting";
 import {
   isDevicePushEnabled,
@@ -262,6 +263,8 @@ export default function NotificationsScreen() {
         await setDevicePushEnabled(value);
       } else {
         await mettreAJourPreferencesNotifications({ [key]: value });
+        // Accueil prévenu tout de suite : réactivé, le rappel est replanifié sans relance.
+        if (key === "examReminders") setExamRemindersSetting(value);
         // Rappel des examens coupé : annule aussi ceux déjà planifiés pour les autres enfants.
         if (key === "examReminders" && !value) {
           await cancelAllExamReminders().catch((e) =>

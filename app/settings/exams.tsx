@@ -19,6 +19,7 @@ import { clearExam, hideExam, markExamDone } from "@/services/examRepository";
 import { isOnline } from "@/services/offlineQueueService";
 import { captureServiceError } from "@/utils/errorReporting";
 import { parseBirthDateOrNull } from "@/utils/ageUtils";
+import { deName } from "@/utils/frenchElision";
 import { nextExam, type ScheduledExam } from "@/utils/examSchedule";
 import { formatLongDate } from "@/utils/pediatricReportAggregate";
 
@@ -227,7 +228,7 @@ export default function ExamsScreen() {
       <Stack.Screen options={{ title: "Examens" }} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={[styles.title, { color: nc.textStrong }]} accessibilityRole="header">
-          Examens de santé de {child.name}
+          Examens de santé {deName(child.name)}
         </Text>
         <View style={[styles.card, { backgroundColor: nc.backgroundCard }]}>
           <Text style={[styles.body, { color: nc.textStrong }]}>{EXAMS_DISCLAIMER}</Text>

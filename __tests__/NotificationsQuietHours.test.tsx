@@ -197,5 +197,11 @@ describe("réglage « Rappel des examens »", () => {
     });
     expect(mockMettreAJour).toHaveBeenLastCalledWith({ examReminders: false });
     expect(mockCancelAllExam).toHaveBeenCalled();
+    // L'accueil est prévenu (il replanifiera dès la réactivation).
+    expect(require("@/services/examReminderSettingStore").getExamRemindersSetting()).toBe(false);
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", true);
+    });
+    expect(require("@/services/examReminderSettingStore").getExamRemindersSetting()).toBe(true);
   });
 });

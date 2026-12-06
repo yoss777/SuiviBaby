@@ -2,6 +2,7 @@
 import { auth } from "@/config/firebase";
 import { useModal } from "@/contexts/ModalContext";
 import { cancelAllExamReminders } from "@/services/examReminderService";
+import { setExamRemindersSetting } from "@/services/examReminderSettingStore";
 import { clearNotificationTaps } from "@/services/notificationTapStore";
 import { cancelAllReminders } from "@/services/localNotificationService";
 import {
@@ -365,6 +366,8 @@ export function AuthProvider({
       await onOfflineQueueSignOut();
       // Toucher de notification en attente : jamais appliqué au compte suivant.
       clearNotificationTaps();
+      // Réglage de l'ancien compte : relu pour le suivant avant toute planification.
+      setExamRemindersSetting(null);
       // Rappels d'examen d'abord : ils ne dépendent pas des rappels de suivi.
       await cancelAllExamReminders().catch((e) =>
         captureServiceError(e, { service: "examReminders", operation: "cancelAllOnSignOut" }),
