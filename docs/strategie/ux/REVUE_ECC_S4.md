@@ -81,3 +81,42 @@ La moyenne était de 16,6 le 18/11, mais elle portait sur le widget seul, après
 4. **Yoss** : P1 5 (textes de transparence et registre).
 
 Objectif : 16/20 et plus aucun P0 après la PR 1.
+
+## Revue en profondeur (06/12, après #150 et #153)
+
+Mêmes 11 volets, sur la branche de la PR #153 (= `main` + corrections de la recette). Chaque agent a d'abord vérifié que les corrections S4 tenaient, puis cherché plus loin. J'ai vérifié dans le code chaque constat retenu. **Moyenne : 15,6/20** (15,0 avant), **aucun P0**.
+
+| Volet | 04/12 | 06/12 |
+|---|---|---|
+| Rapport et export | 15,5 | 16 |
+| Calendrier des examens | 15 | 16 |
+| Écrans et hooks | 15 | 16 |
+| Services | 15 | 16 |
+| Sécurité téléphone | 16 | 16 |
+| Erreurs silencieuses | 14 | 16 |
+| Accessibilité | 14 | 16 |
+| Santé et RGPD | 14 | 15,5 |
+| Natif et configuration | 16 | 15 |
+| Performance | 15 | 15 |
+| Sécurité serveur | 16 | 14 |
+
+Les corrections S4 tiennent toutes : P0 1, P1 2, 3, 4, 7, 8, 9, 10, 11 et 15 (le focus n'est qu'annoncé, il n'est pas déplacé). Les trois baisses (sécurité serveur, natif, performance) viennent de points **reportés par décision** et toujours ouverts : P1 6, 12, 14 et 16. Ce ne sont pas des régressions.
+
+### P1 retenus (vérifiés)
+
+| # | Volet | Constat | Correction |
+|---|---|---|---|
+| 17 | Sécurité téléphone | `_layout.tsx` et `notificationTapStore.ts` : le toucher est consommé avant de résoudre l'enfant. Si l'enfant n'est pas encore dans la liste (resynchronisation, partage reçu après coup), la notification est perdue. | Ne marquer le toucher appliqué qu'une fois l'enfant trouvé. Sinon, le remettre en attente jusqu'au prochain changement de la liste, avec un délai maximal. |
+| 18 | Santé et RGPD | Consentement retiré **sur un autre téléphone** : au démarrage suivant, `boot.tsx:313` renvoie vers l'écran de consentement sans annuler les rappels locaux de suivi et d'examen de ce téléphone. Ils sonnent toujours. | Annuler les deux types de rappels avant la redirection. Plus tard : écouter `healthDataConsent` pour réagir sans attendre un redémarrage. |
+| 19 | Calendrier | Le rappel d'examen n'est synchronisé que pour l'enfant affiché. Celui d'un autre enfant peut sonner pour un examen déjà noté ailleurs. | Resynchroniser tous les enfants dont on est Parent au lancement et au changement de réglage. |
+| 20 | Accessibilité | `notifications.tsx` : l'interrupteur « Rappel des examens » n'est annoncé que par son titre. La description (« 3 jours avant… sans le prénom ») n'est pas lue, et l'indice générique répète le rôle. Le même défaut existe sur les autres réglages. | Passer la description en `accessibilityHint`. |
+| 21 | Rapport | Le rapport offert peut être recréé jusqu'à 5 fois en 7 jours avec la même demande, même après un partage réussi (compromis de #150). Ce n'est écrit ni dans le cadrage ni dans l'AIPD. | L'écrire (décision de Yoss). |
+| 6, 12, 14, 16 | — | Toujours ouverts par décision : plafond de révocation, vérification du `.aab`, lectures en double et croissance non bornée, métrique des refus App Check. | 12 et 16 avant d'imposer App Check. 6 avant le 07/01. 14 après la mesure du coût. |
+
+**Corrigés dans la PR #153** : P1 17, 18 et 20.
+
+**Écarté après vérification** : « ajout et modification non optimistes sans repli en file » (volet services). Ces fonctions ne sont plus appelées nulle part.
+
+### P2 notables
+
+Le PDF reste à la racine du cache si son déplacement échoue (toujours ouvert). `cancelExamReminder` et `pruneExamReminders` ignorent encore les erreurs en silence. Le libellé de « Voir les examens » (carte d'accueil) et celui de « Calendrier des examens » (Croissance) ne contiennent pas le texte visible (WCAG 2.5.3). Le retrait du consentement ne purge pas les exports du cache. Le consentement serveur accepte toute version (choix documenté, à revoir avec la règle de transition 1.0). Plus les P2 S4 encore ouverts (recalcul à minuit, examen fait en avance, Maestro).

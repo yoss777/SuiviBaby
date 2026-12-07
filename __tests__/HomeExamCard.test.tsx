@@ -101,3 +101,36 @@ describe("HomeExamCard", () => {
     expect(r.queryByText("Recevoir un rappel 3 jours avant")).toBeNull();
   });
 });
+
+// Recette Samsung 1.0.30 : réactiver le réglage ne replanifiait rien sans relance.
+import { setExamRemindersSetting, useExamRemindersSetting } from "@/services/examReminderSettingStore";
+
+const Connected = () => {
+  const enabled = useExamRemindersSetting();
+  return <HomeExamCard childId="c1" birthDate={birth} isParent colorScheme="light" remindersEnabled={enabled} />;
+};
+
+describe("HomeExamCard branchée sur le réglage partagé", () => {
+  afterEach(() => act(() => setExamRemindersSetting(null)));
+
+  it("réglage coupé puis réactivé sans relance : le rappel est replanifié", async () => {
+    setup(at(2026, 10, 20));
+    render(<Connected />);
+    await act(async () => {});
+    expect(mockSync).not.toHaveBeenCalled(); // pas encore lu : rien planifié
+    await act(async () => setExamRemindersSetting(false));
+    expect(mockSync).toHaveBeenLastCalledWith("c1", expect.any(Array), false, undefined);
+    await act(async () => setExamRemindersSetting(true));
+    expect(mockSync).toHaveBeenLastCalledWith("c1", expect.any(Array), true, undefined);
+    expect(mockSync).toHaveBeenCalledTimes(2);
+  });
+
+  it("déconnexion (réglage remis à « non lu ») : plus aucune planification", async () => {
+    setup(at(2026, 10, 20));
+    render(<Connected />);
+    await act(async () => setExamRemindersSetting(true));
+    mockSync.mockClear();
+    await act(async () => setExamRemindersSetting(null));
+    expect(mockSync).not.toHaveBeenCalled();
+  });
+});

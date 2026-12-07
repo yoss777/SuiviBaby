@@ -31,6 +31,7 @@ import { useChildPermissions } from "@/hooks/useChildPermissions";
 import { useExams } from "@/hooks/useExams";
 import { usePediatricReport } from "@/hooks/usePediatricReport";
 import { lastExamDoneAt } from "@/utils/examSchedule";
+import { deName } from "@/utils/frenchElision";
 import {
   clampReportPeriod,
   defaultReportPeriod,
@@ -164,7 +165,7 @@ export default function PediatricReportScreen() {
 
   const askParent = useCallback(() => {
     void Share.share({
-      message: `Peux-tu préparer le rapport pour le pédiatre de ${child?.name ?? "notre enfant"} dans SuiviBaby (Statistiques, Préparer la visite) ?`,
+      message: `Peux-tu préparer le rapport pour le pédiatre ${child?.name ? deName(child.name) : "de notre enfant"} dans SuiviBaby (Statistiques, Préparer la visite) ?`,
     });
   }, [child?.name]);
 
