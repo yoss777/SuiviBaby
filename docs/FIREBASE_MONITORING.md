@@ -219,6 +219,11 @@ gcloud firestore databases restore \
    ```
 2. Cloud Monitoring → Alertes : une règle par métrique (seuil > 0 sur 15 min),
    canal e-mail du propriétaire.
+4. App Check (préalable à l'activation, PR #140) : métrique `app_check_unverified`
+   (par fonction, et `enforced` vrai ou faux) et alerte « plus de 3 appels sans
+   preuve en 15 min ». Créées le 07/12/2026 par le script idempotent
+   `scripts/monitoring/app-check-unverified.sh` (le relancer ne recrée rien).
+   Côté builds Android : `verify-aab.sh` refuse un `.aab` sans App Check natif.
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 
 ### Sentry en production
