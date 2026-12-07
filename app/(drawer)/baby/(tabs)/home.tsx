@@ -38,6 +38,7 @@ import { useForegroundServerRefresh } from "@/hooks/useForegroundServerRefresh";
 import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
 import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightEvents";
+import { useExamRemindersAllChildren } from "@/hooks/useExamRemindersAllChildren";
 import { useReminderScheduler } from "@/hooks/useReminderScheduler";
 import { pruneExamReminders } from "@/services/examReminderService";
 import {
@@ -575,6 +576,16 @@ export default function HomeDashboard() {
     reminderPreferences,
     todayStats,
   );
+
+  // Rappels d'examen des autres enfants dont on est Parent : relus et replanifiés
+  // (la carte d'accueil ne suit que l'enfant affiché).
+  useExamRemindersAllChildren({
+    children: babyChildren,
+    activeChildId: activeChild?.id,
+    uid: auth.currentUser?.uid,
+    enabled: examRemindersEnabled,
+    quietHours: reminderPreferences.quietHours,
+  });
 
   // Rappels d'examen des enfants qui ne sont plus accessibles : annulés.
   // Liste vide ignorée (chargement en cours ; la déconnexion annule tout).
