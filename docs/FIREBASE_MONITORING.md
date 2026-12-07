@@ -223,6 +223,12 @@ gcloud firestore databases restore \
    (par fonction, et `enforced` vrai ou faux) et alerte « plus de 3 appels sans
    preuve en 15 min ». Créées le 07/12/2026 par le script idempotent
    `scripts/monitoring/app-check-unverified.sh` (le relancer ne recrée rien).
+   **Après l'activation, cette métrique ne voit plus les refus** : firebase-functions
+   rejette avant le code de la fonction (jeton absent : 401 sans journal ; jeton
+   invalide : « Failed to validate AppCheck token. » puis 401). D'où la seconde
+   métrique `app_check_rejected` (401 des fonctions et ce journal, par service)
+   et son alerte « plus de 5 refus en 15 min ». Avant l'activation : 1 seul 401
+   en 7 jours (mesuré le 07/12), donc pas de fausse alerte attendue.
    Côté builds Android : `verify-aab.sh` refuse un `.aab` sans App Check natif.
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 
