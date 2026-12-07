@@ -66,25 +66,40 @@ describe("startPediatricReport", () => {
 
   it("un parent consomme le rapport offert de cet enfant", async () => {
     const { writes } = stub({ role: "admin" });
-    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).resolves.toMatchObject({ allowed: true, used: 1 });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).resolves.toMatchObject({ allowed: true, used: 1, recreationsLeft: 3, recreateUntil: expect.any(Number) });
     expect(writes[0].data.pediatricReportChildren).toEqual(["c1"]);
   });
 
   it("un nouvel essai dans les 7 jours repasse sans recompter", async () => {
     const { writes } = stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 3 * 86400e3 }] } });
-    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).resolves.toMatchObject({ allowed: true, replay: true });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).resolves.toMatchObject({ allowed: true, replay: true, recreationsLeft: 2 });
     expect(writes[0].data.pediatricReportRequests[0].replays).toBe(1);
     expect(writes[0].data.pediatricReportChildren).toBeUndefined();
   });
 
-  it("au-delà de 7 jours ou de 5 essais : refus avec une raison explicite", async () => {
+  it("au-delà de 7 jours ou de 3 recréations : refus avec une raison explicite", async () => {
     stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 8 * 86400e3 }] } });
     await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).rejects.toMatchObject({
       code: "resource-exhausted",
       details: { reason: "replay-expired" },
     });
-    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now(), replays: 5 }] } });
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now(), replays: 3 }] } });
     await expect(fns.startPediatricReport(call({ childId: "c1", requestId: REQ }))).rejects.toMatchObject({
+      details: { reason: "replay-expired" },
+    });
+  });
+
+  it("autre téléphone ou identifiant perdu : une nouvelle demande utilise une recréation restante", async () => {
+    const { writes } = stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 86400e3, replays: 1 }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: "u1_other_device_1" }))).resolves.toMatchObject({ allowed: true, replay: true, recreationsLeft: 1 });
+    expect(writes[0].data.pediatricReportRequests[0].replays).toBe(2);
+    expect(writes[0].data.pediatricReportChildren).toBeUndefined();
+  });
+
+  it("nouvelle demande, recréations épuisées : refus (paywall)", async () => {
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now(), replays: 3 }] } });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: "u1_other_device_1" }))).rejects.toMatchObject({
+      code: "resource-exhausted",
       details: { reason: "replay-expired" },
     });
   });
@@ -101,6 +116,21 @@ describe("getUsageQuotaStatus, rapport pour le pédiatre", () => {
   it("renvoie le statut pour un parent", async () => {
     stub({ usage: { pediatricReportChildren: ["c1"] } });
     await expect(fns.getUsageQuotaStatus(call({ feature: "pediatricReport", childId: "c1" }))).resolves.toMatchObject({ allowed: false, usedForChild: true });
+  });
+
+  it("renvoie les recréations restantes et leur date limite (compteur affiché)", async () => {
+    const at = Date.now() - 2 * 86400e3;
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at, replays: 1 }] } });
+    await expect(fns.getUsageQuotaStatus(call({ feature: "pediatricReport", childId: "c1" }))).resolves.toMatchObject({
+      usedForChild: true,
+      recreationsLeft: 2,
+      recreateUntil: at + 7 * 86400e3,
+    });
+    stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now() - 8 * 86400e3 }] } });
+    await expect(fns.getUsageQuotaStatus(call({ feature: "pediatricReport", childId: "c1" }))).resolves.toMatchObject({
+      recreationsLeft: 0,
+      recreateUntil: null,
+    });
   });
 
   it("refuse un Proche", async () => {

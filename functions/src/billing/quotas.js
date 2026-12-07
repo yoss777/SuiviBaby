@@ -17,10 +17,13 @@ const FREE_PEDIATRIC_REPORTS_PER_ACCOUNT = 2;
 const MAX_PEDIATRIC_REPORT_REQUESTS = 20;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 // Un nouvel essai avec le même requestId (impression échouée, partage
-// interrompu) est accepté 7 jours et 5 fois au plus : le parent ne perd pas son
+// interrompu) est accepté 7 jours et 3 fois au plus : le parent ne perd pas son
 // rapport offert, sans pour autant ouvrir des rapports gratuits sans fin.
 const PEDIATRIC_REPORT_REPLAY_MS = 7 * 24 * 60 * 60 * 1000;
-const PEDIATRIC_REPORT_MAX_REPLAYS = 5;
+// Rapport offert recréable 3 fois en 7 jours (décision de Yoss du 07/12/2026) :
+// feuille de partage fermée, période ou note à corriger, sans rapports gratuits
+// sans fin. Le compteur est renvoyé à l'app pour être affiché.
+const PEDIATRIC_REPORT_MAX_REPLAYS = 3;
 
 // Daily counters reset at midnight in France, not at midnight UTC.
 const QUOTA_TIME_ZONE = "Europe/Paris";
@@ -179,10 +182,26 @@ function pediatricReportUsage(usageData) {
   return { children, requests };
 }
 
-function pediatricReportStatus(children, childId) {
+/**
+ * Recréations restantes du rapport offert de cet enfant : celles de la dernière
+ * demande comptée, tant qu'elle a moins de 7 jours. Sinon 0.
+ */
+function pediatricReportRecreations(requests, childId, nowMs = Date.now()) {
+  const forChild = requests
+    .filter((r) => r.childId === childId && typeof r.at === "number")
+    .sort((a, b) => b.at - a.at)[0];
+  if (!forChild) return { recreationsLeft: 0, recreateUntil: null };
+  const until = forChild.at + PEDIATRIC_REPORT_REPLAY_MS;
+  const replays = typeof forChild.replays === "number" ? forChild.replays : 0;
+  if (nowMs >= until) return { recreationsLeft: 0, recreateUntil: null };
+  return { recreationsLeft: Math.max(0, PEDIATRIC_REPORT_MAX_REPLAYS - replays), recreateUntil: until };
+}
+
+function pediatricReportStatus(children, childId, requests = []) {
   const usedForChild = children.includes(childId);
   const remainingAccount = Math.max(0, FREE_PEDIATRIC_REPORTS_PER_ACCOUNT - children.length);
   return {
+    ...pediatricReportRecreations(requests, childId),
     feature: "pediatricReport",
     allowed: !usedForChild && remainingAccount > 0,
     isUnlimited: false,
@@ -210,8 +229,8 @@ async function getPediatricReportStatus(db, uid, childId) {
   const subscriptionState = await getSubscriptionState(db, uid);
   if (hasUnlimitedFeature(subscriptionState, "export")) return UNLIMITED_REPORT;
   const usageDoc = await db.doc(`usage_limits/${uid}`).get();
-  const { children } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
-  return pediatricReportStatus(children, childId);
+  const { children, requests } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
+  return pediatricReportStatus(children, childId, requests);
 }
 
 /**
@@ -246,21 +265,36 @@ async function consumePediatricReport(db, uid, childId, requestId) {
           { reason: "replay-expired" },
         );
       }
-      tx.set(
-        usageRef,
-        { pediatricReportRequests: requests.map((r) => (r.id === requestId ? { ...r, replays: replays + 1 } : r)) },
-        { merge: true },
-      );
-      return { ...pediatricReportStatus(children, childId), allowed: true, replay: true };
+      const nextRequests = requests.map((r) => (r.id === requestId ? { ...r, replays: replays + 1 } : r));
+      tx.set(usageRef, { pediatricReportRequests: nextRequests }, { merge: true });
+      return { ...pediatricReportStatus(children, childId, nextRequests), allowed: true, replay: true };
     }
 
-    const status = pediatricReportStatus(children, childId);
+    // Rapport déjà compté pour cet enfant, demande inconnue (autre téléphone,
+    // app réinstallée, identifiant local perdu) : c'est une recréation de la
+    // dernière demande de cet enfant, tant qu'il en reste (3 en 7 jours).
+    if (children.includes(childId)) {
+      const { recreationsLeft } = pediatricReportRecreations(requests, childId);
+      const last = requests
+        .filter((r) => r.childId === childId && typeof r.at === "number")
+        .sort((a, b) => b.at - a.at)[0];
+      if (last && recreationsLeft > 0) {
+        const replays = typeof last.replays === "number" ? last.replays : 0;
+        const nextRequests = requests.map((r) => (r === last ? { ...r, replays: replays + 1 } : r));
+        tx.set(usageRef, { pediatricReportRequests: nextRequests }, { merge: true });
+        return { ...pediatricReportStatus(children, childId, nextRequests), allowed: true, replay: true };
+      }
+    }
+
+    const status = pediatricReportStatus(children, childId, requests);
     if (!status.allowed) {
       throw new HttpsError(
         "resource-exhausted",
         status.usedForChild
           ? "Le rapport offert pour cet enfant a déjà été utilisé."
           : "Les rapports offerts de ce compte ont déjà été utilisés.",
+        // Même motif que la relance d'une demande connue : l'app explique avant le paywall.
+        ...(status.usedForChild ? [{ reason: "replay-expired" }] : []),
       );
     }
 
@@ -275,7 +309,7 @@ async function consumePediatricReport(db, uid, childId, requestId) {
       },
       { merge: true },
     );
-    return { ...pediatricReportStatus(nextChildren, childId), allowed: true, replay: false };
+    return { ...pediatricReportStatus(nextChildren, childId, nextRequests), allowed: true, replay: false };
   });
 }
 

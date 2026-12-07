@@ -97,10 +97,18 @@
 - **Gabarit** `utils/pediatricReportHtml.ts` ; **orchestration** `hooks/usePediatricReportExport.ts`.
 - **Quota** : un appel serveur `startPediatricReport({ childId, requestId })` qui vérifie le rôle
   (owner, admin), l'abonnement et le quota (1 par enfant, 2 par compte) et le consomme dans une
-  transaction **avant** l'impression ; idempotent par `requestId` (gardé sur le téléphone par
-  enfant jusqu'au partage) : un nouvel essai après une impression échouée ou un partage
-  interrompu est accepté 7 jours et 5 fois au plus, sans recompter ; au-delà, raison explicite
-  et message clair (pas de remboursement nécessaire). `contributor` retiré de `consumeUsageQuota`.
+  transaction **avant** l'impression ; idempotent par `requestId`.
+- **Recréations du rapport offert (décision de Yoss du 07/12/2026)** : une fois compté, le
+  rapport offert d'un enfant peut être **recréé 3 fois en 7 jours**, sans recompter. Le parent
+  peut changer la période ou les notes, mais jamais l'utiliser pour un autre enfant. La règle
+  couvre la feuille de partage fermée (iOS et Android ne disent pas si le parent a partagé),
+  une période mal choisie et une note oubliée. L'identifiant est gardé même après le partage.
+  Une demande inconnue pour un enfant déjà compté (autre téléphone, app réinstallée) utilise
+  une recréation restante. Le serveur renvoie `recreationsLeft` et `recreateUntil`, et l'écran
+  affiche « Vous pouvez encore le recréer N fois, jusqu'au … » ; la règle est annoncée avant la
+  création. Au-delà : raison explicite, message clair, puis paywall. Avis ECC et board :
+  `docs/strategie/board-relances/`. Au pire, un compte gratuit obtient 4 PDF par enfant (8 par
+  compte) sur 7 jours. À reporter dans l'AIPD. `contributor` retiré de `consumeUsageQuota`.
   Enfant supprimé refusé.
 - **Mesure** : événements `report_preview_opened`, `report_generated`, `paywall_seen` (rang du
   rapport), `trial_started`, avec le nombre de jours de données.

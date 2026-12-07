@@ -33,10 +33,14 @@ describe("consumePediatricReport", () => {
     db = fakeDb();
   });
 
-  it("offre un rapport par enfant, puis refuse le second pour le même enfant", async () => {
+  it("offre un rapport par enfant, recréable 3 fois (même nouvelle demande), puis refuse", async () => {
     const first = await consumePediatricReport(db, "u1", "c1", REQ(1));
-    expect(first).toMatchObject({ allowed: true, isUnlimited: false, replay: false, used: 1 });
-    await expect(consumePediatricReport(db, "u1", "c1", REQ(2))).rejects.toMatchObject({
+    expect(first).toMatchObject({ allowed: true, isUnlimited: false, replay: false, used: 1, recreationsLeft: 3 });
+    // Autre téléphone ou identifiant perdu : recréation, pas un nouveau rapport.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(2))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 1 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(3))).resolves.toMatchObject({ replay: true, recreationsLeft: 0 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(4))).rejects.toMatchObject({
       code: "resource-exhausted",
     });
   });
