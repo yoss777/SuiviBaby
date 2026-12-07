@@ -181,6 +181,9 @@ export default function PediatricReportScreen() {
       const n = s.recreationsLeft as number;
       return `Rapport offert utilisé. Vous pouvez encore le recréer ${n} fois, jusqu'au ${formatLongDate(new Date(s.recreateUntil))}.`;
     }
+    if (s.usedForChild && s.recreateUntil && (s.recreationsLeft ?? 0) === 0) {
+      return "Les 3 recréations du rapport offert de cet enfant sont utilisées.";
+    }
     return s.usedForChild
       ? "Le rapport offert pour cet enfant a déjà été utilisé."
       : "Les rapports offerts de ce compte ont déjà été utilisés.";

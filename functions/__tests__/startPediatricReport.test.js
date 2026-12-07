@@ -98,7 +98,10 @@ describe("startPediatricReport", () => {
 
   it("nouvelle demande, recréations épuisées : refus (paywall)", async () => {
     stub({ usage: { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ, childId: "c1", at: Date.now(), replays: 3 }] } });
-    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: "u1_other_device_1" }))).rejects.toMatchObject({ code: "resource-exhausted" });
+    await expect(fns.startPediatricReport(call({ childId: "c1", requestId: "u1_other_device_1" }))).rejects.toMatchObject({
+      code: "resource-exhausted",
+      details: { reason: "replay-expired" },
+    });
   });
 
   it("refuse un requestId déjà utilisé pour un autre enfant", async () => {

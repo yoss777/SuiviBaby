@@ -17,7 +17,7 @@ const FREE_PEDIATRIC_REPORTS_PER_ACCOUNT = 2;
 const MAX_PEDIATRIC_REPORT_REQUESTS = 20;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 // Un nouvel essai avec le même requestId (impression échouée, partage
-// interrompu) est accepté 7 jours et 5 fois au plus : le parent ne perd pas son
+// interrompu) est accepté 7 jours et 3 fois au plus : le parent ne perd pas son
 // rapport offert, sans pour autant ouvrir des rapports gratuits sans fin.
 const PEDIATRIC_REPORT_REPLAY_MS = 7 * 24 * 60 * 60 * 1000;
 // Rapport offert recréable 3 fois en 7 jours (décision de Yoss du 07/12/2026) :
@@ -293,6 +293,8 @@ async function consumePediatricReport(db, uid, childId, requestId) {
         status.usedForChild
           ? "Le rapport offert pour cet enfant a déjà été utilisé."
           : "Les rapports offerts de ce compte ont déjà été utilisés.",
+        // Même motif que la relance d'une demande connue : l'app explique avant le paywall.
+        ...(status.usedForChild ? [{ reason: "replay-expired" }] : []),
       );
     }
 
