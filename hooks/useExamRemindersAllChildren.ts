@@ -6,14 +6,14 @@
 // et quand le réglage ou la liste des enfants change, chaque autre enfant est
 // relu (rôle, examens notés) puis son rappel replanifié ou annulé.
 // Hors ligne ou en erreur : on ne touche à rien (pas d'annulation à l'aveugle).
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { getExamsFromServer } from "@/services/examRepository";
 import { syncExamReminder } from "@/services/examReminderService";
 import { parseBirthDateOrNull, type BirthDateInput } from "@/utils/ageUtils";
 import { captureServiceError } from "@/utils/errorReporting";
 import { computeExamSchedule } from "@/utils/examSchedule";
-import { getUserChildAccess } from "@/utils/permissions";
+import { getAccessDocFromServer } from "@/services/accessRepository";
 import type { QuietHours } from "@/utils/quietHours";
 
 export interface ReminderChild {
@@ -27,10 +27,19 @@ export async function resyncExamReminderForChild(
   uid: string,
   enabled: boolean,
   quietHours: QuietHours | undefined,
+  isCancelled: () => boolean = () => false,
 ): Promise<void> {
-  const access = await getUserChildAccess(child.id, uid);
-  const isParent = access?.role === "owner" || access?.role === "admin";
-  if (!isParent || !enabled) {
+  // Réglage coupé : annuler suffit, sans lire le rôle.
+  if (!enabled) {
+    await syncExamReminder(child.id, [], false, quietHours);
+    return;
+  }
+  // Lecture serveur (pas le cache) : un accès retiré ne doit pas replanifier.
+  const accessSnap = await getAccessDocFromServer(child.id, uid);
+  if (isCancelled()) return;
+  const role = accessSnap.exists() ? (accessSnap.data() as { role?: string }).role : null;
+  const isParent = role === "owner" || role === "admin";
+  if (!isParent) {
     await syncExamReminder(child.id, [], false, quietHours);
     return;
   }
@@ -40,6 +49,9 @@ export async function resyncExamReminderForChild(
     return;
   }
   const records = await getExamsFromServer(child.id);
+  // Relecture devenue périmée (enfant affiché entre-temps, la carte le suit en
+  // direct) : ne pas écraser un rappel plus récent avec un instantané ancien.
+  if (isCancelled()) return;
   await syncExamReminder(child.id, computeExamSchedule(birth, records, new Date()), true, quietHours);
 }
 
@@ -59,16 +71,24 @@ export function useExamRemindersAllChildren(params: {
     .sort()
     .join(",");
   const qhKey = quietHours ? `${quietHours.enabled}|${quietHours.start}|${quietHours.end}|${quietHours.timeZone ?? ""}` : "";
+  // Enfants déjà resynchronisés avec ce réglage : pas relus à chaque changement
+  // d'enfant affiché (coût Firestore). Nouveau lancement = tout relu.
+  const doneRef = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!uid || enabled === null || !childrenKey) return undefined;
+    // Attendre l'enfant affiché : sinon tous les enfants passent pour « autres ».
+    if (!uid || enabled === null || !childrenKey || !activeChildId) return undefined;
     let cancelled = false;
+    const isCancelled = () => cancelled;
     const others = children.filter((c) => c.id !== activeChildId);
     void (async () => {
       for (const child of others) {
         if (cancelled) return;
+        const doneKey = `${uid}|${child.id}|${String(child.birthDate ?? "")}|${enabled}|${qhKey}`;
+        if (doneRef.current.has(doneKey)) continue;
         try {
-          await resyncExamReminderForChild(child, uid, enabled, quietHours);
+          await resyncExamReminderForChild(child, uid, enabled, quietHours, isCancelled);
+          if (!cancelled) doneRef.current.add(doneKey);
         } catch (e) {
           captureServiceError(e, { service: "examReminders", operation: "resyncOtherChild" });
         }

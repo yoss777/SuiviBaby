@@ -7,7 +7,13 @@ const mockAccess = jest.fn();
 const mockCapture = jest.fn();
 jest.mock("@/services/examReminderService", () => ({ syncExamReminder: (...a: unknown[]) => mockSync(...a) }));
 jest.mock("@/services/examRepository", () => ({ getExamsFromServer: (...a: unknown[]) => mockExams(...a) }));
-jest.mock("@/utils/permissions", () => ({ getUserChildAccess: (...a: unknown[]) => mockAccess(...a) }));
+// Lecture serveur du document d'accès : le mock renvoie un rôle, adapté en instantané.
+jest.mock("@/services/accessRepository", () => ({
+  getAccessDocFromServer: async (...a: unknown[]) => {
+    const doc = await mockAccess(...a);
+    return { exists: () => !!doc, data: () => doc };
+  },
+}));
 jest.mock("@/utils/errorReporting", () => ({ captureServiceError: (...a: unknown[]) => mockCapture(...a) }));
 
 import { resyncExamReminderForChild, useExamRemindersAllChildren } from "@/hooks/useExamRemindersAllChildren";
@@ -34,8 +40,9 @@ describe("resyncExamReminderForChild", () => {
   it("Proche ou réglage coupé : annule sans lire les examens", async () => {
     mockAccess.mockResolvedValue({ role: "viewer" });
     await resyncExamReminderForChild(B, "u1", true, undefined);
-    mockAccess.mockResolvedValue({ role: "owner" });
+    mockAccess.mockClear();
     await resyncExamReminderForChild(B, "u1", false, undefined);
+    expect(mockAccess).not.toHaveBeenCalled(); // réglage coupé : pas de lecture du rôle
     expect(mockExams).not.toHaveBeenCalled();
     expect(mockSync.mock.calls.map((c) => c[2])).toEqual([false, false]);
   });
@@ -72,5 +79,22 @@ describe("useExamRemindersAllChildren", () => {
     await waitFor(() => expect(mockSync).toHaveBeenCalledTimes(1));
     expect(mockSync.mock.calls[0][0]).toBe("C");
     expect(mockCapture).toHaveBeenCalledWith(expect.any(Error), { service: "examReminders", operation: "resyncOtherChild" });
+  });
+
+  it("relecture devenue périmée (enfant affiché entre-temps) : ne remplace pas le rappel", async () => {
+    mockAccess.mockResolvedValue({ role: "owner" });
+    let cancelled = false;
+    mockExams.mockImplementation(async () => {
+      cancelled = true; // l'enfant devient l'enfant affiché pendant la lecture
+      return {};
+    });
+    await resyncExamReminderForChild(B, "u1", true, undefined, () => cancelled);
+    expect(mockSync).not.toHaveBeenCalled();
+  });
+
+  it("enfant affiché pas encore connu : rien n'est lancé", async () => {
+    renderHook(() => useExamRemindersAllChildren({ children: [A, B], activeChildId: undefined, uid: "u1", enabled: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockAccess).not.toHaveBeenCalled();
   });
 });
