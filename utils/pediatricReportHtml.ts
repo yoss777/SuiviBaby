@@ -7,6 +7,8 @@
 // - Tailles en points (≥ 10 pt), contraste élevé, lisible en noir et blanc.
 // - Aucune interprétation : pas de couleur d'alerte, pas de « anormal ».
 // - Vides : « non saisi » = rien saisi ce jour-là ; « non renseigné » = champ vide.
+// - Marque : logo et nom en tête, mention de l'app en pied. Discrète, sans lien ni
+//   suivi, et seule image du document (data: embarqué).
 
 import { escapeHtml } from "@/utils/htmlEscape";
 import {
@@ -21,6 +23,7 @@ import {
   type PediatricReportModel,
 } from "@/utils/pediatricReportAggregate";
 import { buildGrowthSvg, GROWTH_METRIC_LABELS } from "@/utils/pediatricReportGrowthSvg";
+import { REPORT_BRAND_LOGO_DATA_URI } from "@/utils/reportBrandLogo";
 import type { OMSMetric } from "@/constants/omsPercentiles";
 
 export const REPORT_DOCUMENT_TITLE = "Rapport pour le pédiatre";
@@ -28,6 +31,10 @@ export const REPORT_DOCUMENT_TITLE = "Rapport pour le pédiatre";
 export const REPORT_DISCLAIMER =
   "Document établi à partir de données saisies par les parents, non vérifiées. " +
   "Il ne constitue ni un diagnostic ni un avis médical et ne remplace pas le carnet de santé.";
+
+export const REPORT_BRAND_NAME = "SuiviBaby";
+
+export const REPORT_MADE_WITH = "Rapport créé avec l'application SuiviBaby · suivibaby.com";
 
 export const OMS_CARNET_NOTE =
   "Courbes OMS (0 à 24 mois), différentes des courbes du carnet de santé (2018).";
@@ -290,7 +297,10 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
 body { font-family: -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.3; color: #000; margin: 0; }
-h1 { font-size: 16pt; margin: 0 0 4pt; }
+h1 { font-size: 16pt; margin: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8pt; margin: 0 0 6pt; }
+.brand { display: flex; align-items: center; gap: 4pt; font-size: 11pt; font-weight: bold; color: #111827; white-space: nowrap; }
+.brand img { width: 18pt; height: 18pt; }
 h2 { font-size: 13pt; margin: 0 0 4pt; border-bottom: 1pt solid #000; padding-bottom: 2pt; }
 p { margin: 2pt 0; }
 .block { margin: 0 0 8pt; break-inside: avoid; page-break-inside: avoid; }
@@ -310,11 +320,15 @@ td { font-variant-numeric: tabular-nums; }
 .empty { color: #374151; }
 figure { margin: 6pt 0; break-inside: avoid; page-break-inside: avoid; }
 figcaption { font-size: 10pt; }
+.made-with { margin-top: 4pt; }
 footer { margin-top: 12pt; border-top: 1pt solid #000; padding-top: 4pt; font-size: 10pt; color: #111827; }
 </style>
 </head>
 <body>
+<header class="top">
 <h1>${REPORT_DOCUMENT_TITLE}</h1>
+<p class="brand"><img src="${REPORT_BRAND_LOGO_DATA_URI}" alt="" width="24" height="24">${REPORT_BRAND_NAME}</p>
+</header>
 ${section("Enfant", identity)}
 ${section("Synthèse et qualité des données", summary + quality)}
 ${section("Croissance", growth, "splittable")}
@@ -328,6 +342,7 @@ ${section("Notes du parent pour le médecin", notes)}
 <footer>
 <p>${REPORT_DISCLAIMER}</p>
 <p>Abréviations${NB}: OMS = Organisation mondiale de la santé${NB}; P = percentile OMS (P3 à P97)${NB}; SA = semaines d'aménorrhée${NB}; ml = millilitres${NB}; kg = kilogrammes${NB}; cm = centimètres. «${NB}Non saisi${NB}»${NB}: rien n'a été saisi ce jour-là dans ce domaine. Un sommeil est compté le jour où il commence.</p>
+<p class="made-with">${REPORT_MADE_WITH}</p>
 </footer>
 </body>
 </html>`;

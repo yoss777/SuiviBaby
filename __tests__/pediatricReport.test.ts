@@ -16,9 +16,12 @@ import {
 import { buildGrowthSvg } from "@/utils/pediatricReportGrowthSvg";
 import {
   OMS_CARNET_NOTE,
+  REPORT_BRAND_NAME,
   REPORT_DISCLAIMER,
+  REPORT_MADE_WITH,
   renderPediatricReportHtml,
 } from "@/utils/pediatricReportHtml";
+import { REPORT_BRAND_LOGO_DATA_URI } from "@/utils/reportBrandLogo";
 import { escapeHtml } from "@/utils/htmlEscape";
 import { OMS_PERCENTILES } from "@/constants/omsPercentiles";
 
@@ -404,9 +407,10 @@ describe("gabarit HTML", () => {
   );
   const html = renderPediatricReportHtml(model);
 
-  it("échappe toute saisie libre : aucun script, aucune image, aucun lien", () => {
+  it("échappe toute saisie libre : aucun script, aucune autre image que le logo, aucun lien", () => {
     expect(html).not.toMatch(/<script/i);
-    expect(html).not.toMatch(/<img/i);
+    expect(html.match(/<img/gi) ?? []).toHaveLength(1);
+    expect(html).toContain(`<img src="${REPORT_BRAND_LOGO_DATA_URI}"`);
     expect(html).not.toMatch(/<a\s/i);
     expect(html).not.toMatch(/<i>|<b>/);
     expect(html).toContain(escapeHtml(evil));
@@ -437,6 +441,20 @@ describe("gabarit HTML", () => {
     expect(withCurves).toContain(REPORT_DISCLAIMER);
     expect((withCurves.match(new RegExp(OMS_CARNET_NOTE.replace(/[().]/g, "\\$&"), "g")) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(withCurves).not.toMatch(/anormal|alerte|urgent|à surveiller|en retard|inquiétant/i);
+  });
+
+  it("porte la marque : logo embarqué et nom en tête, mention de l'app en pied, sans lien", () => {
+    expect(REPORT_BRAND_LOGO_DATA_URI).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/);
+    const png = Buffer.from(REPORT_BRAND_LOGO_DATA_URI.split(",")[1], "base64");
+    expect(png.subarray(1, 4).toString("ascii")).toBe("PNG");
+    expect(png.length).toBeLessThan(16 * 1024);
+    const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(header).toContain(REPORT_BRAND_NAME);
+    expect(header).toContain("Rapport pour le pédiatre");
+    const footer = html.slice(html.indexOf("<footer"), html.indexOf("</footer>"));
+    expect(footer).toContain(REPORT_MADE_WITH);
+    expect(html).not.toMatch(/<a\s/i);
+    expect(html).not.toMatch(/utm_|\?ref=/i);
   });
 
   it("mentionne la prématurité seulement sous 37 SA", () => {
