@@ -75,3 +75,27 @@ describe("examReminderService", () => {
     expect(mockCancel.mock.calls.map((c) => c[0])).toEqual(["exam-c2"]);
   });
 });
+
+describe("erreurs d'annulation (revue du 08/12, P1 24)", () => {
+  const now = at(2026, 10, 1);
+  const s = () => computeExamSchedule(birth, {}, now);
+
+  it("annulation ratée, rappel activé : planifie quand même (remplacement) puis lève", async () => {
+    mockCancel.mockRejectedValueOnce(new Error("module indisponible"));
+    await expect(syncExamReminder("c9", s(), true, undefined, now)).rejects.toThrow("module indisponible");
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("annulation ratée, rappel désactivé : lève sans planifier", async () => {
+    mockCancel.mockRejectedValueOnce(new Error("module indisponible"));
+    await expect(syncExamReminder("c8", s(), false, undefined, now)).rejects.toThrow("module indisponible");
+    expect(mockSchedule).not.toHaveBeenCalled();
+  });
+
+  it("nettoyage : tente chaque orphelin, puis lève si l'un a échoué", async () => {
+    mockGetAll.mockResolvedValue([{ identifier: "exam-c2" }, { identifier: "exam-c3" }]);
+    mockCancel.mockRejectedValueOnce(new Error("x")).mockResolvedValueOnce(undefined);
+    await expect(pruneExamReminders(["c1"])).rejects.toThrow("1 rappel(s) d'examen orphelin(s) non annulé(s)");
+    expect(mockCancel.mock.calls.map((c) => c[0])).toEqual(["exam-c2", "exam-c3"]);
+  });
+});

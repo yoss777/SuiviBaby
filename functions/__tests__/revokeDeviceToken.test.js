@@ -18,6 +18,9 @@ const NOW = Date.parse("2026-11-20T12:00:00Z");
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Fenêtre par instance partagée entre les tests (état de module) : remise à
+  // zéro pour qu'aucun test ne dépende de l'ordre (revue du 08/12, P1 28).
+  resetInstanceWindowForTests();
   jest.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -104,7 +107,7 @@ describe("revokeDeviceToken", () => {
     expect(docs.has(DOC)).toBe(true);
   });
 
-  it("un flot anonyme de faux jetons (adresses falsifiées) ne bloque plus une révocation légitime", async () => {
+  it("faux jetons sous le plafond par instance (adresses falsifiées) : une révocation légitime passe", async () => {
     const FAKE = "ExponentPushToken[fakefakefake]";
     const docs = memoryStore({ [DOC]: { userId: "dad", token: TOKEN } });
     for (let i = 0; i < 200; i++) {
@@ -129,12 +132,47 @@ describe("revokeDeviceToken", () => {
     expect(docs.get(`rate_limits/${rateLimitKey("1.2.3.4")}`).expireAt).toBeDefined();
   });
 
+  it("301e appel dans la minute (même instance) : refusé sans aucun accès Firestore, journalisé limit=instance", async () => {
+    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    memoryStore({});
+    for (let i = 0; i < 300; i++) expect(takeInstanceSlot(NOW)).toBe(true);
+    const untouchable = new Proxy({}, {
+      get() {
+        throw new Error("Firestore ne doit pas être touché");
+      },
+    });
+    await expect(
+      revokeDeviceTokenCore(untouchable, { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW),
+    ).rejects.toMatchObject({ code: "resource-exhausted" });
+    const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes("revokeDeviceToken"));
+    expect(JSON.parse(line)).toEqual({ job: "revokeDeviceToken", revoked: false, outcome: "rate_limited", limit: "instance" });
+    // La minute suivante, la vraie révocation passe.
+    const docs = memoryStore({ [DOC]: { userId: "dad", token: TOKEN } });
+    await expect(
+      revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW + 60_000),
+    ).resolves.toEqual({ ok: true });
+    expect(docs.has(DOC)).toBe(false);
+    log.mockRestore();
+  });
+
+  it("plafond par adresse atteint : journalisé limit=ip", async () => {
+    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    memoryStore({});
+    for (let i = 0; i < 10; i++) {
+      await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "7.7.7.7", NOW);
+    }
+    await expect(
+      revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "7.7.7.7", NOW),
+    ).rejects.toMatchObject({ code: "resource-exhausted" });
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("rate_limited"));
+    expect(JSON.parse(lines.at(-1))).toEqual({ job: "revokeDeviceToken", revoked: false, outcome: "rate_limited", limit: "ip" });
+    log.mockRestore();
+  });
+
   it("plafond de coût par instance, avant tout accès Firestore, réarmé chaque minute", () => {
-    resetInstanceWindowForTests();
     const t0 = 1_000_000;
     for (let i = 0; i < 300; i++) expect(takeInstanceSlot(t0 + i)).toBe(true);
     expect(takeInstanceSlot(t0 + 400)).toBe(false);
     expect(takeInstanceSlot(t0 + 60_001)).toBe(true);
-    resetInstanceWindowForTests();
   });
 });

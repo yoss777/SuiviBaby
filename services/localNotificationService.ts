@@ -7,6 +7,7 @@ import { Platform } from "react-native";
 import type { ReminderKey } from "./userPreferencesService";
 import { DIAPER_DOMAIN_EVENT_TYPES } from "./eventTypeSupport";
 import { secondsAfterQuietHours, type QuietHours } from "@/utils/quietHours";
+import { reportNotificationPermission } from "@/services/notificationPermissionStore";
 
 // ============================================
 // CONSTANTS
@@ -76,9 +77,11 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 
   const { status: existingStatus } =
     await Notifications.getPermissionsAsync();
+  reportNotificationPermission(existingStatus);
   if (existingStatus === "granted") return true;
 
   const { status } = await Notifications.requestPermissionsAsync();
+  reportNotificationPermission(status);
   return status === "granted";
 }
 

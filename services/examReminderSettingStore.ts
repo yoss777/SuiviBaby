@@ -28,3 +28,4 @@ function subscribe(listener: () => void): () => void {
 export function useExamRemindersSetting(): boolean | null {
   return useSyncExternalStore(subscribe, getExamRemindersSetting, getExamRemindersSetting);
 }
+

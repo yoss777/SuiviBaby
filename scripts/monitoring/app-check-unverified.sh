@@ -5,12 +5,14 @@
 # doit prévenir le propriétaire au lieu de passer pour des saisies qui échouent.
 # Source : functions/src/shared/appCheck.js (monitorAppCheck) écrit
 # « [AppCheck] <fonction>: UNVERIFIED (…) — enforcement=<bool> ».
-# Idempotent : relancer ne recrée rien. Usage : app-check-unverified.sh
+# Crée ou met à jour (lib.sh). Usage : app-check-unverified.sh
 set -euo pipefail
 PROJECT=samaye-53723
 export CLOUDSDK_PYTHON="${CLOUDSDK_PYTHON:-/usr/local/bin/python3.13}"
 G="${GCLOUD:-gcloud}"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
 
 cat > "$TMP/metric.yaml" <<'YAML'
 name: app_check_unverified
@@ -29,23 +31,13 @@ metricDescriptor:
       valueType: STRING
 YAML
 
-if "$G" logging metrics describe app_check_unverified --project "$PROJECT" >/dev/null 2>&1; then
-  echo "Métrique déjà présente : app_check_unverified"
-else
-  "$G" logging metrics create app_check_unverified --project "$PROJECT" --config-from-file="$TMP/metric.yaml"
-fi
+ensure_metric app_check_unverified "$TMP/metric.yaml"
 
-CHANNEL=$("$G" alpha monitoring channels list --project "$PROJECT" \
-  --filter='displayName="Propriétaire SuiviBaby"' --format="value(name)" | head -1)
-[ -n "$CHANNEL" ] || { echo "Canal « Propriétaire SuiviBaby » introuvable" >&2; exit 1; }
+CHANNEL=$(owner_channel)
 
-if "$G" alpha monitoring policies list --project "$PROJECT" \
-     --filter='displayName="SuiviBaby — app_check_unverified"' --format="value(name)" | grep -q .; then
-  echo "Alerte déjà présente : SuiviBaby — app_check_unverified"
-else
-  # Seuil : plus de 3 appels sans preuve en 15 min (quelques refus isolés
-  # d'anciennes versions sont attendus ; un pic signale un vrai problème).
-  cat > "$TMP/policy.json" <<JSON
+# Seuil : plus de 3 appels sans preuve en 15 min (quelques refus isolés
+# d'anciennes versions sont attendus ; un pic signale un vrai problème).
+cat > "$TMP/policy.json" <<JSON
 {
   "displayName": "SuiviBaby — app_check_unverified",
   "documentation": { "content": "Appels sans preuve App Check. Voir docs/FIREBASE_MONITORING.md et ADR 0002 : versions anciennes, build sans App Check natif (verify-aab.sh), jetons de débogage. Avant l'activation, enforcement=false.", "mimeType": "text/markdown" },
@@ -65,8 +57,7 @@ else
   "enabled": true
 }
 JSON
-  "$G" alpha monitoring policies create --project "$PROJECT" --policy-from-file="$TMP/policy.json"
-fi
+ensure_policy "SuiviBaby — app_check_unverified" "$TMP/policy.json"
 # Après l'activation (enforceAppCheck), firebase-functions rejette AVANT le code
 # de la fonction : jeton absent = 401 sans aucun journal, jeton invalide =
 # « Failed to validate AppCheck token. » puis 401 (firebase-functions 5.x,
@@ -86,16 +77,8 @@ metricDescriptor:
     - key: service
       valueType: STRING
 YAML
-if "$G" logging metrics describe app_check_rejected --project "$PROJECT" >/dev/null 2>&1; then
-  echo "Métrique déjà présente : app_check_rejected"
-else
-  "$G" logging metrics create app_check_rejected --project "$PROJECT" --config-from-file="$TMP/rejected.yaml"
-fi
-if "$G" alpha monitoring policies list --project "$PROJECT" \
-     --filter='displayName="SuiviBaby — app_check_rejected"' --format="value(name)" | grep -q .; then
-  echo "Alerte déjà présente : SuiviBaby — app_check_rejected"
-else
-  cat > "$TMP/rejected-policy.json" <<JSON
+ensure_metric app_check_rejected "$TMP/rejected.yaml"
+cat > "$TMP/rejected-policy.json" <<JSON
 {
   "displayName": "SuiviBaby — app_check_rejected",
   "documentation": { "content": "Appels refusés en 401 par les fonctions. Après l'activation d'App Check : versions sans App Check natif, appareil sans attestation, jeton de débogage absent. Retour arrière : ADR 0002 (APPCHECK_ENFORCE). Avant l'activation : jetons Auth invalides.", "mimeType": "text/markdown" },
@@ -115,6 +98,5 @@ else
   "enabled": true
 }
 JSON
-  "$G" alpha monitoring policies create --project "$PROJECT" --policy-from-file="$TMP/rejected-policy.json"
-fi
+ensure_policy "SuiviBaby — app_check_rejected" "$TMP/rejected-policy.json"
 echo "OK"
