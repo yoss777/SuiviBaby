@@ -266,7 +266,8 @@ async function consumePediatricReport(db, uid, childId, requestId) {
   const usageRef = db.doc(`usage_limits/${uid}`);
   return await db.runTransaction(async (tx) => {
     const usageDoc = await tx.get(usageRef);
-    const { children, requests } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
+    const usageData = usageDoc.exists ? usageDoc.data() : {};
+    const { children, requests } = pediatricReportUsage(usageData);
 
     const known = findRequest(requests, requestId);
     if (known) {
@@ -336,6 +337,8 @@ async function consumePediatricReport(db, uid, childId, requestId) {
       {
         pediatricReportChildren: nextChildren,
         pediatricReportRequests: nextRequests,
+        // Mesure O3 : date du premier rapport offert du compte, jamais réécrite.
+        ...(typeof usageData.firstPediatricReportAt !== "number" && { firstPediatricReportAt: createdAt }),
         lastPediatricReportAt: admin.firestore.FieldValue.serverTimestamp(),
       },
       { merge: true },

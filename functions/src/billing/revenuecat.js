@@ -104,6 +104,51 @@ function isRevenueCatUid(value) {
  * entitlement_ids / expiration are used when present; otherwise there is
  * nothing to move and the next RENEWAL event re-establishes the state.
  */
+// ============================================
+// MESURE O3 : premier essai, premier paiement
+// ============================================
+const O3_MIN_PURCHASE_MS = Date.UTC(2020, 0, 1);
+const O3_FIRST_FIELDS = ["firstTrialStartedAt", "firstPaidAt", "sandboxFirstTrialStartedAt", "sandboxFirstPaidAt"];
+
+/**
+ * Champs O3 à écrire pour cet événement : date d'achat du premier essai
+ * (INITIAL_PURCHASE en période TRIAL) et du premier paiement (achat ou
+ * renouvellement en période NORMAL). Les achats de test (SANDBOX : TestFlight,
+ * testeurs, examen des stores) vont dans des champs à part, pour mesurer le
+ * lancement discret sans fausser la mesure réelle. Une date aberrante (avant
+ * 2020 ou après l'événement) est remplacée par celle de l'événement.
+ */
+function conversionFirsts(event, eventTs, existingData) {
+  const out = {};
+  const periodType = typeof event.period_type === "string" ? event.period_type : null;
+  if (periodType !== "TRIAL" && periodType !== "NORMAL") return out;
+  const refMs = eventTs ?? Date.now();
+  const raw = event.purchased_at_ms;
+  const purchasedMs = Number.isFinite(raw) && raw >= O3_MIN_PURCHASE_MS && raw <= refMs + 24 * 60 * 60 * 1000
+    ? raw
+    : refMs;
+  const prefix = event.environment === "SANDBOX" ? "sandboxF" : "f";
+  const keep = (field) => {
+    const name = `${prefix}${field}`;
+    if (typeof existingData[name] !== "number" || purchasedMs < existingData[name]) out[name] = purchasedMs;
+  };
+  if (event.type === "INITIAL_PURCHASE" && periodType === "TRIAL") keep("irstTrialStartedAt");
+  if (["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE"].includes(event.type) && periodType === "NORMAL") {
+    keep("irstPaidAt");
+  }
+  return out;
+}
+
+/** Dates O3 les plus anciennes parmi plusieurs abonnements (TRANSFER). */
+function oldestConversionFirsts(datas) {
+  const out = {};
+  for (const field of O3_FIRST_FIELDS) {
+    const values = datas.map((d) => d && d[field]).filter((v) => typeof v === "number");
+    if (values.length > 0) out[field] = Math.min(...values);
+  }
+  return out;
+}
+
 async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
   const fromIds = [...new Set((Array.isArray(event.transferred_from) ? event.transferred_from : []).filter(isRevenueCatUid))].slice(0, 20);
   const toIds = [...new Set((Array.isArray(event.transferred_to) ? event.transferred_to : []).filter(isRevenueCatUid))].slice(0, 20);
@@ -192,18 +237,33 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
       if (!moved) return;
 
       // Sources lose the entitlement (unless a later event already updated them).
+      // Les dates O3 quittent les sources (sinon l'essai compterait deux fois).
       for (const { uid, data } of sources) {
-        if ((data.tier || "free") === "free" || isNewerThanEvent(data)) continue;
-        tx.set(db.doc(`subscriptions/${uid}`), { tier: "free", status: "expired", ...stamp }, { merge: true });
+        if (targets.includes(uid)) continue;
+        const dropFirsts = Object.fromEntries(
+          O3_FIRST_FIELDS.filter((f) => typeof data[f] === "number").map((f) => [f, admin.firestore.FieldValue.delete()]),
+        );
+        if ((data.tier || "free") === "free" || isNewerThanEvent(data)) {
+          if (Object.keys(dropFirsts).length > 0) tx.set(db.doc(`subscriptions/${uid}`), dropFirsts, { merge: true });
+          continue;
+        }
+        tx.set(db.doc(`subscriptions/${uid}`), { tier: "free", status: "expired", ...stamp, ...dropFirsts }, { merge: true });
       }
+      // Mesure O3 : le premier essai et le premier paiement suivent l'achat
+      // (dates les plus anciennes entre sources et destination).
+      const sourceFirsts = sources.map(({ data }) => data);
       // Destinations receive it, except one that already holds a longer entitlement.
       for (const { uid, data } of targetSnaps) {
-        if (isNewerThanEvent(data)) continue;
+        const firsts = oldestConversionFirsts([...sourceFirsts, data]);
+        const firstsPatch = Object.fromEntries(Object.entries(firsts).filter(([k, v]) => v !== data[k]));
         const holdsLonger = (data.tier || "free") !== "free" &&
           isEntitledStatus(subscriptionStateFrom({ exists: true, data: () => data }), now) &&
           expiryOf(data) >= expiryOf(moved);
-        if (holdsLonger) continue;
-        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...stamp, transferredFrom: fromIds }, { merge: true });
+        if (isNewerThanEvent(data) || holdsLonger) {
+          if (Object.keys(firstsPatch).length > 0) tx.set(db.doc(`subscriptions/${uid}`), firstsPatch, { merge: true });
+          continue;
+        }
+        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
       }
     });
   } catch (err) {
@@ -410,6 +470,11 @@ const revenueCatWebhook = onRequest(
     else if (productId.includes("annual")) billingPeriod = "annual";
     else if (productId.includes("monthly")) billingPeriod = "monthly";
 
+    // Mesure O3 (rapport gratuit → essai, docs/strategie/MESURE_O3.md) : dates
+    // du premier essai et du premier paiement. Seule une date plus ancienne
+    // remplace la valeur gardée (événements livrés dans le désordre).
+    const firstsFor = (existingData) => conversionFirsts(event, eventTs, existingData);
+
     const subscriptionData = {
       tier,
       status,
@@ -450,14 +515,17 @@ const revenueCatWebhook = onRequest(
         // Ne pas écraser l'état avec un event plus ancien que le dernier traité
         // (RevenueCat ne garantit pas l'ordre de livraison ni des retries).
         // On compare les horodatages des events, pas l'heure de traitement.
+        const firsts = firstsFor(existingData);
         if (eventTs !== null &&
             typeof existingData.lastEventTimestampMs === "number" &&
             existingData.lastEventTimestampMs > eventTs) {
           console.log(`revenueCatWebhook: skipping out-of-order event for ${appUserId}`);
+          // L'état n'est pas écrasé, mais un premier essai arrivé en retard compte.
+          if (Object.keys(firsts).length > 0) tx.set(subRef, firsts, { merge: true });
           return;
         }
 
-        tx.set(subRef, subscriptionData, { merge: true });
+        tx.set(subRef, { ...subscriptionData, ...firsts }, { merge: true });
       });
     } catch (err) {
       console.error(`revenueCatWebhook: processing failed for event ${eventId ?? "(no id)"}:`, err);
@@ -495,4 +563,6 @@ const revenueCatWebhook = onRequest(
 module.exports = {
   cleanupExpiredSubscriptions,
   revenueCatWebhook,
+  conversionFirsts,
+  oldestConversionFirsts,
 };
