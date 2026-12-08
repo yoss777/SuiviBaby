@@ -3,7 +3,13 @@
 require("./setup");
 const { memoryStore } = require("./memoryFirestore");
 
-const { revokeDeviceTokenCore, tokenDocId, rateLimitKey } = require("../src/notifications/deviceToken");
+const {
+  revokeDeviceTokenCore,
+  tokenDocId,
+  rateLimitKey,
+  takeInstanceSlot,
+  resetInstanceWindowForTests,
+} = require("../src/notifications/deviceToken");
 const db = () => require("firebase-admin").firestore();
 
 const TOKEN = "ExponentPushToken[abcDEF123456]";
@@ -63,9 +69,13 @@ describe("revokeDeviceToken", () => {
     await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "8.8.8.8")).resolves.toEqual({ ok: true });
   });
 
-  it("clé de limitation sûre pour un identifiant de document (IPv6)", () => {
-    expect(rateLimitKey("2001:db8::1")).toBe("revoke_ip_2001_db8__1");
-    expect(rateLimitKey(undefined)).toBe("revoke_ip_unknown");
+  it("clé de limitation : adresse hachée, jamais en clair, stable et sûre pour un document", () => {
+    const k = rateLimitKey("2001:db8::1");
+    expect(k).toMatch(/^revoke_ip_[0-9a-f]{32}$/);
+    expect(k).not.toContain("2001");
+    expect(rateLimitKey("2001:db8::1")).toBe(k);
+    expect(rateLimitKey("1.2.3.4")).not.toBe(k);
+    expect(rateLimitKey(undefined)).toMatch(/^revoke_ip_[0-9a-f]{32}$/);
   });
 
   it("identifiant de document identique à celui de l'app", () => {
@@ -94,19 +104,37 @@ describe("revokeDeviceToken", () => {
     expect(docs.has(DOC)).toBe(true);
   });
 
-  it("plafond global, quelle que soit l'adresse annoncée", async () => {
-    memoryStore({});
-    for (let i = 0; i < 120; i++) {
-      await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, `10.0.${Math.floor(i / 10)}.${i}`, NOW);
+  it("un flot anonyme de faux jetons (adresses falsifiées) ne bloque plus une révocation légitime", async () => {
+    const FAKE = "ExponentPushToken[fakefakefake]";
+    const docs = memoryStore({ [DOC]: { userId: "dad", token: TOKEN } });
+    for (let i = 0; i < 200; i++) {
+      await revokeDeviceTokenCore(db(), { token: FAKE, userId: "x", queuedAt: NOW }, `10.0.${Math.floor(i / 10)}.${i}`, NOW);
     }
-    await expect(
-      revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "10.9.9.9", NOW),
-    ).rejects.toMatchObject({ code: "resource-exhausted" });
+    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "8.8.4.4", NOW)).resolves.toEqual({ ok: true });
+    expect(docs.has(DOC)).toBe(false);
+  });
+
+  it("issue journalisée pour l'alerte (preuve invalide, sans jeton ni compte)", async () => {
+    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    memoryStore({});
+    await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW);
+    const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes("revokeDeviceToken"));
+    expect(JSON.parse(line)).toEqual({ job: "revokeDeviceToken", revoked: false, outcome: "proof_failed" });
+    log.mockRestore();
   });
 
   it("compteur par adresse daté pour l'expiration automatique (TTL rate_limits.expireAt)", async () => {
     const docs = memoryStore({});
     await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW);
     expect(docs.get(`rate_limits/${rateLimitKey("1.2.3.4")}`).expireAt).toBeDefined();
+  });
+
+  it("plafond de coût par instance, avant tout accès Firestore, réarmé chaque minute", () => {
+    resetInstanceWindowForTests();
+    const t0 = 1_000_000;
+    for (let i = 0; i < 300; i++) expect(takeInstanceSlot(t0 + i)).toBe(true);
+    expect(takeInstanceSlot(t0 + 400)).toBe(false);
+    expect(takeInstanceSlot(t0 + 60_001)).toBe(true);
+    resetInstanceWindowForTests();
   });
 });

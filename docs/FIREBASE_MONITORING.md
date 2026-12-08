@@ -230,6 +230,15 @@ gcloud firestore databases restore \
    et son alerte « plus de 5 refus en 15 min ». Avant l'activation : 1 seul 401
    en 7 jours (mesuré le 07/12), donc pas de fausse alerte attendue.
    Côté builds Android : `verify-aab.sh` refuse un `.aab` sans App Check natif.
+5. Révocation des jetons (`revokeDeviceToken`, sans compte ni App Check) : plus de
+   plafond global avant la vérification (un flot de faux jetons bloquait les
+   vraies révocations). Métrique `revoke_proof_failed` (preuves invalides,
+   journalisées après la lecture) et alerte « plus de 100 en 15 min ». Script
+   idempotent `scripts/monitoring/revoke-proof-failed.sh` (créées le 08/12/2026).
+   Coût borné par un plafond en mémoire par instance (300/min, 2 instances), avant
+   tout accès Firestore ; les refus pour débit sont journalisés (`outcome:
+   rate_limited`). Le document `rate_limits/revoke_global` de l'ancien plafond n'a
+   pas de date d'expiration : à supprimer à la main (accord de Yoss).
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 
 ### Sentry en production
