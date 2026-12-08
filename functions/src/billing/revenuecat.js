@@ -410,10 +410,31 @@ const revenueCatWebhook = onRequest(
     else if (productId.includes("annual")) billingPeriod = "annual";
     else if (productId.includes("monthly")) billingPeriod = "monthly";
 
+    // Mesure O3 (rapport gratuit → essai, docs/strategie/MESURE_O3.md) : type de
+    // période du store (TRIAL, INTRO, NORMAL) et dates du premier essai et du
+    // premier paiement, gardées une fois pour toutes (la plus ancienne).
+    const periodType = typeof event.period_type === "string" ? event.period_type : null;
+    const purchasedMs = Number.isFinite(event.purchased_at_ms) && event.purchased_at_ms > 0
+      ? event.purchased_at_ms
+      : (eventTs ?? Date.now());
+    const firstsFor = (existingData) => {
+      const out = {};
+      const older = (field) => typeof existingData[field] !== "number" || purchasedMs < existingData[field];
+      if (eventType === "INITIAL_PURCHASE" && periodType === "TRIAL" && older("firstTrialStartedAt")) {
+        out.firstTrialStartedAt = purchasedMs;
+      }
+      const paidEvent = ["INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "NON_RENEWING_PURCHASE"].includes(eventType);
+      if (paidEvent && periodType === "NORMAL" && older("firstPaidAt")) {
+        out.firstPaidAt = purchasedMs;
+      }
+      return out;
+    };
+
     const subscriptionData = {
       tier,
       status,
       billingPeriod,
+      ...(periodType && { periodType }),
       ...(expiresAt && { expiresAt }),
       ...(productId && { productId }),
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
@@ -450,14 +471,17 @@ const revenueCatWebhook = onRequest(
         // Ne pas écraser l'état avec un event plus ancien que le dernier traité
         // (RevenueCat ne garantit pas l'ordre de livraison ni des retries).
         // On compare les horodatages des events, pas l'heure de traitement.
+        const firsts = firstsFor(existingData);
         if (eventTs !== null &&
             typeof existingData.lastEventTimestampMs === "number" &&
             existingData.lastEventTimestampMs > eventTs) {
           console.log(`revenueCatWebhook: skipping out-of-order event for ${appUserId}`);
+          // L'état n'est pas écrasé, mais un premier essai arrivé en retard compte.
+          if (Object.keys(firsts).length > 0) tx.set(subRef, firsts, { merge: true });
           return;
         }
 
-        tx.set(subRef, subscriptionData, { merge: true });
+        tx.set(subRef, { ...subscriptionData, ...firsts }, { merge: true });
       });
     } catch (err) {
       console.error(`revenueCatWebhook: processing failed for event ${eventId ?? "(no id)"}:`, err);

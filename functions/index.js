@@ -48,6 +48,9 @@ const billingRevenuecat = require("./src/billing/revenuecat");
 exports.cleanupExpiredSubscriptions = billingRevenuecat.cleanupExpiredSubscriptions;
 exports.revenueCatWebhook = billingRevenuecat.revenueCatWebhook;
 
+const billingConversion = require("./src/billing/conversionMetrics");
+exports.computeConversionMetricsWeekly = billingConversion.computeConversionMetricsWeekly;
+
 const billingReferral = require("./src/billing/referral");
 exports.ensureReferralCode = billingReferral.ensureReferralCode;
 exports.validateReferralCode = billingReferral.validateReferralCode;

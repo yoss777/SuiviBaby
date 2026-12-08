@@ -73,6 +73,20 @@
       "retryConfig": {}
     }
   },
+  "computeConversionMetricsWeekly": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 300,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "0 6 * * 1",
+      "retryConfig": {},
+      "timeZone": "Europe/Paris"
+    }
+  },
   "consumeUsageQuota": {
     "concurrency": 50,
     "platform": "gcfv2",
