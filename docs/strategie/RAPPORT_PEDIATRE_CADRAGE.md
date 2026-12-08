@@ -58,6 +58,11 @@
 13. **Pied de page** : « Document établi à partir de données saisies par les parents, non vérifiées.
     Il ne constitue ni un diagnostic ni un avis médical et ne remplace pas le carnet de santé. »
     Légende des abréviations (SA, P, ml).
+14. **Marque** (08/12, PR #162) : nom « SuiviBaby » en texte seulement, rattaché à la provenance.
+    Sous le titre : « Données saisies par les parents dans l'application SuiviBaby, non vérifiées
+    (voir l'avertissement en fin de document). » Dernière ligne : « Rapport généré par les parents avec
+    l'application SuiviBaby, pour le suivi de bébé (suivibaby.com). » Pas de logo (croix et tracé
+    évoquent un dispositif médical), pas de lien, pas de suivi. À inclure dans la relecture D6.
 
 ## 4. Lignes rouges
 

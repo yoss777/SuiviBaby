@@ -7,8 +7,9 @@
 // - Tailles en points (≥ 10 pt), contraste élevé, lisible en noir et blanc.
 // - Aucune interprétation : pas de couleur d'alerte, pas de « anormal ».
 // - Vides : « non saisi » = rien saisi ce jour-là ; « non renseigné » = champ vide.
-// - Marque : logo et nom en tête, mention de l'app en pied. Discrète, sans lien ni
-//   suivi, et seule image du document (data: embarqué).
+// - Marque : nom en texte seulement, rattaché à la provenance des données (en tête)
+//   et en pied. Pas de logo (croix et tracé évoquent un dispositif médical), pas de
+//   lien, pas de suivi.
 
 import { escapeHtml } from "@/utils/htmlEscape";
 import {
@@ -23,7 +24,7 @@ import {
   type PediatricReportModel,
 } from "@/utils/pediatricReportAggregate";
 import { buildGrowthSvg, GROWTH_METRIC_LABELS } from "@/utils/pediatricReportGrowthSvg";
-import { REPORT_BRAND_LOGO_DATA_URI } from "@/utils/reportBrandLogo";
+import { SHARE_APP_URL } from "@/constants/app";
 import type { OMSMetric } from "@/constants/omsPercentiles";
 
 export const REPORT_DOCUMENT_TITLE = "Rapport pour le pédiatre";
@@ -34,7 +35,15 @@ export const REPORT_DISCLAIMER =
 
 export const REPORT_BRAND_NAME = "SuiviBaby";
 
-export const REPORT_MADE_WITH = "Rapport créé avec l'application SuiviBaby · suivibaby.com";
+const SITE = SHARE_APP_URL.replace(/^https?:\/\//, "");
+
+/** En tête, sous le titre : d'où viennent les données. L'app n'est pas l'émetteur. */
+export const REPORT_PROVENANCE =
+  `Données saisies par les parents dans l'application ${REPORT_BRAND_NAME}, non vérifiées (voir l'avertissement en fin de document).`;
+
+/** Dernière ligne du document. */
+export const REPORT_MADE_WITH =
+  `Rapport généré par les parents avec l'application ${REPORT_BRAND_NAME}, pour le suivi de bébé (${SITE}).`;
 
 export const OMS_CARNET_NOTE =
   "Courbes OMS (0 à 24 mois), différentes des courbes du carnet de santé (2018).";
@@ -297,10 +306,8 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
 body { font-family: -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.3; color: #000; margin: 0; }
-h1 { font-size: 16pt; margin: 0; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 8pt; margin: 0 0 6pt; }
-.brand { display: flex; align-items: center; gap: 4pt; font-size: 11pt; font-weight: bold; color: #111827; white-space: nowrap; }
-.brand img { width: 18pt; height: 18pt; }
+h1 { font-size: 16pt; margin: 0 0 2pt; }
+.provenance { font-size: 10pt; color: #111827; margin: 0 0 6pt; }
 h2 { font-size: 13pt; margin: 0 0 4pt; border-bottom: 1pt solid #000; padding-bottom: 2pt; }
 p { margin: 2pt 0; }
 .block { margin: 0 0 8pt; break-inside: avoid; page-break-inside: avoid; }
@@ -325,9 +332,9 @@ footer { margin-top: 12pt; border-top: 1pt solid #000; padding-top: 4pt; font-si
 </style>
 </head>
 <body>
-<header class="top">
+<header>
 <h1>${REPORT_DOCUMENT_TITLE}</h1>
-<p class="brand"><img src="${REPORT_BRAND_LOGO_DATA_URI}" alt="" width="24" height="24">${REPORT_BRAND_NAME}</p>
+<p class="provenance">${REPORT_PROVENANCE}</p>
 </header>
 ${section("Enfant", identity)}
 ${section("Synthèse et qualité des données", summary + quality)}
