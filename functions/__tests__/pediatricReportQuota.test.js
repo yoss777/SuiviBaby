@@ -45,6 +45,15 @@ describe("consumePediatricReport", () => {
     });
   });
 
+  it("renvoi réseau (même identifiant dans les 2 minutes) : ne consomme rien", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    // Réponse perdue juste après la création : même identifiant renvoyé.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 3 });
+    // Identifiant inconnu (autre téléphone) : une recréation, puis son renvoi ne coûte rien.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(7))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(7))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+  });
+
   it("plafonne à 2 rapports offerts par compte", async () => {
     await consumePediatricReport(db, "u1", "c1", REQ(1));
     await consumePediatricReport(db, "u1", "c2", REQ(2));

@@ -28,3 +28,26 @@ function subscribe(listener: () => void): () => void {
 export function useExamRemindersSetting(): boolean | null {
   return useSyncExternalStore(subscribe, getExamRemindersSetting, getExamRemindersSetting);
 }
+
+// Autorisation des notifications accordée depuis la carte d'accueil : les
+// rappels des AUTRES enfants doivent être planifiés tout de suite (revue du
+// 08/12, P1 25), pas au lancement suivant. Compteur incrémenté à chaque
+// changement, lu par useExamRemindersAllChildren.
+let permissionVersion = 0;
+const permissionListeners = new Set<() => void>();
+
+export function notifyExamPermissionChanged(): void {
+  permissionVersion += 1;
+  permissionListeners.forEach((l) => l());
+}
+
+export function useExamPermissionVersion(): number {
+  return useSyncExternalStore(
+    (l) => {
+      permissionListeners.add(l);
+      return () => permissionListeners.delete(l);
+    },
+    () => permissionVersion,
+    () => permissionVersion,
+  );
+}

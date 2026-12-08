@@ -24,6 +24,22 @@ const PEDIATRIC_REPORT_REPLAY_MS = 7 * 24 * 60 * 60 * 1000;
 // feuille de partage fermée, période ou note à corriger, sans rapports gratuits
 // sans fin. Le compteur est renvoyé à l'app pour être affiché.
 const PEDIATRIC_REPORT_MAX_REPLAYS = 3;
+// Même identifiant revenu dans les 2 minutes de son dernier usage : renvoi réseau
+// (réponse perdue), pas une nouvelle création. Il ne consomme rien (revue du 08/12).
+const PEDIATRIC_REPORT_RETRY_MS = 2 * 60 * 1000;
+const MAX_REQUEST_ALIASES = 5;
+
+/** La demande connue sous cet identifiant (identifiant d'origine ou alias). */
+function findRequest(requests, requestId) {
+  return requests.find(
+    (r) => r.id === requestId || (Array.isArray(r.aliases) && r.aliases.includes(requestId)),
+  );
+}
+
+/** Renvoi du même identifiant peu après son dernier usage (pas une création). */
+function isNetworkRetry(entry, requestId, nowMs = Date.now()) {
+  return entry.lastUseId === requestId && typeof entry.lastUseAt === "number" && nowMs - entry.lastUseAt < PEDIATRIC_REPORT_RETRY_MS;
+}
 
 // Daily counters reset at midnight in France, not at midnight UTC.
 const QUOTA_TIME_ZONE = "Europe/Paris";
@@ -250,10 +266,13 @@ async function consumePediatricReport(db, uid, childId, requestId) {
     const usageDoc = await tx.get(usageRef);
     const { children, requests } = pediatricReportUsage(usageDoc.exists ? usageDoc.data() : {});
 
-    const known = requests.find((r) => r.id === requestId);
+    const known = findRequest(requests, requestId);
     if (known) {
       if (known.childId !== childId) {
         throw new HttpsError("invalid-argument", "requestId déjà utilisé pour un autre enfant.");
+      }
+      if (isNetworkRetry(known, requestId)) {
+        return { ...pediatricReportStatus(children, childId, requests), allowed: true, replay: true };
       }
       const replays = typeof known.replays === "number" ? known.replays : 0;
       const fresh = typeof known.at === "number" && Date.now() - known.at < PEDIATRIC_REPORT_REPLAY_MS;
@@ -265,7 +284,9 @@ async function consumePediatricReport(db, uid, childId, requestId) {
           { reason: "replay-expired" },
         );
       }
-      const nextRequests = requests.map((r) => (r.id === requestId ? { ...r, replays: replays + 1 } : r));
+      const nowMs = Date.now();
+      const nextRequests = requests.map((r) =>
+        (r === known ? { ...r, replays: replays + 1, lastUseId: requestId, lastUseAt: nowMs } : r));
       tx.set(usageRef, { pediatricReportRequests: nextRequests }, { merge: true });
       return { ...pediatricReportStatus(children, childId, nextRequests), allowed: true, replay: true };
     }
@@ -280,7 +301,11 @@ async function consumePediatricReport(db, uid, childId, requestId) {
         .sort((a, b) => b.at - a.at)[0];
       if (last && recreationsLeft > 0) {
         const replays = typeof last.replays === "number" ? last.replays : 0;
-        const nextRequests = requests.map((r) => (r === last ? { ...r, replays: replays + 1 } : r));
+        const nowMs = Date.now();
+        // L'identifiant inconnu devient un alias : un renvoi passe par la voie connue.
+        const aliases = [...(Array.isArray(last.aliases) ? last.aliases : []), requestId].slice(-MAX_REQUEST_ALIASES);
+        const nextRequests = requests.map((r) =>
+          (r === last ? { ...r, replays: replays + 1, aliases, lastUseId: requestId, lastUseAt: nowMs } : r));
         tx.set(usageRef, { pediatricReportRequests: nextRequests }, { merge: true });
         return { ...pediatricReportStatus(children, childId, nextRequests), allowed: true, replay: true };
       }
@@ -299,7 +324,11 @@ async function consumePediatricReport(db, uid, childId, requestId) {
     }
 
     const nextChildren = [...children, childId];
-    const nextRequests = [...requests, { id: requestId, childId, at: Date.now() }].slice(-MAX_PEDIATRIC_REPORT_REQUESTS);
+    const createdAt = Date.now();
+    const nextRequests = [
+      ...requests,
+      { id: requestId, childId, at: createdAt, lastUseId: requestId, lastUseAt: createdAt },
+    ].slice(-MAX_PEDIATRIC_REPORT_REQUESTS);
     tx.set(
       usageRef,
       {

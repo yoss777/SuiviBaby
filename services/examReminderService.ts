@@ -35,8 +35,13 @@ export function examToRemind(schedule: ScheduledExam[], now: Date): { exam: Sche
   return null;
 }
 
+/**
+ * Annule le rappel de l'enfant. Annuler un rappel absent ne fait rien ; une
+ * vraie erreur est levée : l'appelant la signale et l'enfant n'est pas marqué
+ * « fait » (un rappel resté planifié ne doit pas passer inaperçu).
+ */
 export async function cancelExamReminder(childId: string): Promise<void> {
-  await Notifications.cancelScheduledNotificationAsync(examNotifId(childId)).catch(() => {});
+  await Notifications.cancelScheduledNotificationAsync(examNotifId(childId));
 }
 
 /**
@@ -119,9 +124,11 @@ export async function pruneExamReminders(keepChildIds: string[]): Promise<void> 
   if (Platform.OS === "web") return;
   const keep = new Set(keepChildIds.map(examNotifId));
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  await Promise.all(
+  const results = await Promise.allSettled(
     scheduled
       .filter((n) => n.identifier.startsWith(EXAM_NOTIF_PREFIX) && !keep.has(n.identifier))
-      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
   );
+  const failed = results.filter((r) => r.status === "rejected").length;
+  if (failed > 0) throw new Error(`${failed} rappel(s) d'examen orphelin(s) non annulé(s)`);
 }

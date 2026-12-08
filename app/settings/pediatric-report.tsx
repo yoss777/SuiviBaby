@@ -32,6 +32,7 @@ import { useExams } from "@/hooks/useExams";
 import { usePediatricReport } from "@/hooks/usePediatricReport";
 import { lastExamDoneAt } from "@/utils/examSchedule";
 import { deName } from "@/utils/frenchElision";
+import { pediatricReportStatusText } from "@/utils/pediatricReportStatusText";
 import {
   clampReportPeriod,
   defaultReportPeriod,
@@ -169,25 +170,10 @@ export default function PediatricReportScreen() {
     });
   }, [child?.name]);
 
-  const statusText = useMemo(() => {
-    if (report.statusError) return "Impossible de vérifier votre rapport offert pour le moment. Vous pourrez quand même créer le PDF si votre accès le permet.";
-    const s = report.status;
-    if (!s) return null;
-    if (s.isUnlimited) return "Premium : rapports illimités.";
-    if (s.allowed) {
-      return "Le rapport de cet enfant vous est offert. L'aperçu est gratuit ; le rapport est compté quand vous créez le PDF. Vous pourrez ensuite le recréer 3 fois en 7 jours (période ou notes à corriger).";
-    }
-    if (s.usedForChild && (s.recreationsLeft ?? 0) > 0 && s.recreateUntil) {
-      const n = s.recreationsLeft as number;
-      return `Rapport offert utilisé. Vous pouvez encore le recréer ${n} fois, jusqu'au ${formatLongDate(new Date(s.recreateUntil))}.`;
-    }
-    if (s.usedForChild && s.recreateUntil && (s.recreationsLeft ?? 0) === 0) {
-      return "Les 3 recréations du rapport offert de cet enfant sont utilisées.";
-    }
-    return s.usedForChild
-      ? "Le rapport offert pour cet enfant a déjà été utilisé."
-      : "Les rapports offerts de ce compte ont déjà été utilisés.";
-  }, [report.status, report.statusError]);
+  const statusText = useMemo(
+    () => pediatricReportStatusText(report.status, Boolean(report.statusError)),
+    [report.status, report.statusError],
+  );
 
   const header = <Stack.Screen options={{ title: "Préparer la visite" }} />;
 

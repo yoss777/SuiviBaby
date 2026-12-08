@@ -1,35 +1,50 @@
 #!/usr/bin/env bash
-# Métrique et alerte sur les révocations de jeton sans preuve valide (revue ECC
-# S4, P1 6). revokeDeviceToken n'a plus de plafond global avant la
-# vérification : un flot de faux jetons ne bloque plus les vraies révocations,
-# mais il doit se voir. Source : functions/src/notifications/deviceToken.js
-# journalise {"job":"revokeDeviceToken","revoked":…,"outcome":"proof_failed"}.
-# Idempotent. Usage : revoke-proof-failed.sh
+# Métriques et alertes de revokeDeviceToken (révocation sans compte).
+# - revoke_proof_failed (revue ECC S4, P1 6) : révocations sans preuve valide.
+#   Plus de plafond global avant la vérification : un flot de faux jetons ne
+#   bloque plus les vraies révocations, mais il doit se voir.
+# - revoke_rate_limited (revue du 08/12, P1 22) : demandes refusées par le
+#   plafond par instance (limit="instance", 300/min) ou par adresse
+#   (limit="ip", 10/min). Le plafond par instance peut retarder de vraies
+#   révocations pendant un flot : alerte dès qu'il se remplit.
+# Source : functions/src/notifications/deviceToken.js journalise
+# {"job":"revokeDeviceToken","revoked":…,"outcome":…,"limit":…}.
+# Crée ou met à jour (lib.sh). Usage : revoke-proof-failed.sh
 set -euo pipefail
 PROJECT=samaye-53723
 export CLOUDSDK_PYTHON="${CLOUDSDK_PYTHON:-/usr/local/bin/python3.13}"
 G="${GCLOUD:-gcloud}"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
 
-if "$G" logging metrics describe revoke_proof_failed --project "$PROJECT" >/dev/null 2>&1; then
-  echo "Métrique déjà présente : revoke_proof_failed"
-else
-  "$G" logging metrics create revoke_proof_failed --project "$PROJECT" \
-    --description="Révocations de jeton sans preuve valide (jeton inconnu ou autre compte)" \
-    --log-filter='resource.type="cloud_run_revision" AND jsonPayload.job="revokeDeviceToken" AND jsonPayload.outcome="proof_failed"'
-fi
+cat > "$TMP/proof.yaml" <<'YAML'
+name: revoke_proof_failed
+description: Révocations de jeton sans preuve valide (jeton inconnu ou autre compte)
+filter: resource.type="cloud_run_revision" AND jsonPayload.job="revokeDeviceToken" AND jsonPayload.outcome="proof_failed"
+YAML
+ensure_metric revoke_proof_failed "$TMP/proof.yaml"
 
-CHANNEL=$("$G" alpha monitoring channels list --project "$PROJECT" \
-  --filter='displayName="Propriétaire SuiviBaby"' --format="value(name)" | head -1)
-[ -n "$CHANNEL" ] || { echo "Canal « Propriétaire SuiviBaby » introuvable" >&2; exit 1; }
+cat > "$TMP/limited.yaml" <<'YAML'
+name: revoke_rate_limited
+description: Révocations refusées par un plafond (limit=instance ou ip)
+filter: resource.type="cloud_run_revision" AND jsonPayload.job="revokeDeviceToken" AND jsonPayload.outcome="rate_limited"
+labelExtractors:
+  limit: EXTRACT(jsonPayload.limit)
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  labels:
+    - key: limit
+      valueType: STRING
+YAML
+ensure_metric revoke_rate_limited "$TMP/limited.yaml"
 
-if "$G" alpha monitoring policies list --project "$PROJECT" \
-     --filter='displayName="SuiviBaby — revoke_proof_failed"' --format="value(name)" | grep -q .; then
-  echo "Alerte déjà présente : SuiviBaby — revoke_proof_failed"
-else
-  # Une demande légitime déjà traitée compte aussi comme preuve invalide :
-  # seuil large (plus de 100 en 15 min), un flot anormal dépasse vite.
-  cat > "$TMP/policy.json" <<JSON
+CHANNEL=$(owner_channel)
+
+# Une demande légitime déjà traitée compte aussi comme preuve invalide :
+# seuil large (plus de 100 en 15 min), un flot anormal dépasse vite.
+cat > "$TMP/proof-policy.json" <<JSON
 {
   "displayName": "SuiviBaby — revoke_proof_failed",
   "documentation": { "content": "Flot de révocations de jeton sans preuve valide (revokeDeviceToken, sans compte ni App Check). Les révocations légitimes passent toujours ; vérifier l'origine (journaux), le coût, et au besoin baisser maxInstances.", "mimeType": "text/markdown" },
@@ -49,6 +64,28 @@ else
   "enabled": true
 }
 JSON
-  "$G" alpha monitoring policies create --project "$PROJECT" --policy-from-file="$TMP/policy.json"
-fi
+ensure_policy "SuiviBaby — revoke_proof_failed" "$TMP/proof-policy.json"
+
+# Plafond par instance atteint : un seul refus suffit (jamais en usage normal).
+cat > "$TMP/limited-policy.json" <<JSON
+{
+  "displayName": "SuiviBaby — revoke_rate_limited",
+  "documentation": { "content": "Le plafond par instance de revokeDeviceToken (300/min) est plein : un flot anonyme retarde peut-être de vraies révocations (l'app les retente pendant 30 jours). Vérifier l'origine dans les journaux ; compromis décrit dans l'ADR 0002.", "mimeType": "text/markdown" },
+  "combiner": "OR",
+  "conditions": [{
+    "displayName": "Plafond par instance atteint",
+    "conditionThreshold": {
+      "filter": "metric.type=\"logging.googleapis.com/user/revoke_rate_limited\" AND resource.type=\"cloud_run_revision\" AND metric.label.limit=\"instance\"",
+      "comparison": "COMPARISON_GT",
+      "thresholdValue": 0,
+      "duration": "0s",
+      "aggregations": [{ "alignmentPeriod": "900s", "perSeriesAligner": "ALIGN_SUM", "crossSeriesReducer": "REDUCE_SUM" }],
+      "trigger": { "count": 1 }
+    }
+  }],
+  "notificationChannels": ["$CHANNEL"],
+  "enabled": true
+}
+JSON
+ensure_policy "SuiviBaby — revoke_rate_limited" "$TMP/limited-policy.json"
 echo "OK"

@@ -14,6 +14,7 @@ import { parseBirthDateOrNull, type BirthDateInput } from "@/utils/ageUtils";
 import { captureServiceError } from "@/utils/errorReporting";
 import { computeExamSchedule } from "@/utils/examSchedule";
 import { getAccessDocFromServer } from "@/services/accessRepository";
+import { useExamPermissionVersion } from "@/services/examReminderSettingStore";
 import type { QuietHours } from "@/utils/quietHours";
 
 export interface ReminderChild {
@@ -74,6 +75,8 @@ export function useExamRemindersAllChildren(params: {
   // Enfants déjà resynchronisés avec ce réglage : pas relus à chaque changement
   // d'enfant affiché (coût Firestore). Nouveau lancement = tout relu.
   const doneRef = useRef(new Set<string>());
+  // Autorisation accordée depuis la carte : nouvelle passe, clés « fait » périmées.
+  const permissionVersion = useExamPermissionVersion();
 
   useEffect(() => {
     // Attendre l'enfant affiché : sinon tous les enfants passent pour « autres ».
@@ -84,7 +87,7 @@ export function useExamRemindersAllChildren(params: {
     void (async () => {
       for (const child of others) {
         if (cancelled) return;
-        const doneKey = `${uid}|${child.id}|${String(child.birthDate ?? "")}|${enabled}|${qhKey}`;
+        const doneKey = `${uid}|${child.id}|${String(child.birthDate ?? "")}|${enabled}|${qhKey}|p${permissionVersion}`;
         if (doneRef.current.has(doneKey)) continue;
         try {
           await resyncExamReminderForChild(child, uid, enabled, quietHours, isCancelled);
@@ -99,5 +102,5 @@ export function useExamRemindersAllChildren(params: {
     };
     // childrenKey et qhKey résument children et quietHours.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uid, enabled, activeChildId, childrenKey, qhKey]);
+  }, [uid, enabled, activeChildId, childrenKey, qhKey, permissionVersion]);
 }

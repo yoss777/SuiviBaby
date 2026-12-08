@@ -33,10 +33,11 @@ const MAX_PER_MINUTE = 10;
 // revoke_proof_failed), sans jamais bloquer une demande valide.
 const MAX_INSTANCES = 2;
 const CONCURRENCY = 20;
-// Plafond de coût en mémoire, par instance, AVANT tout accès Firestore : sans
-// document partagé, il ne se remplit pas à bas coût comme l'ancien plafond
-// global, et il borne la facture d'un flot soutenu (2 instances × 300/min).
-// Une vraie révocation refusée pendant un flot est retentée par l'app (30 jours).
+// Plafond de coût en mémoire, par instance, AVANT tout accès Firestore : il
+// borne la facture d'un flot soutenu (2 instances × 300/min). Compromis assumé
+// (ADR 0002) : un flot anonyme peut encore le remplir et retarder les vraies
+// révocations tant qu'il dure ; l'app les retente (30 jours) et l'alerte
+// revoke_rate_limited (limit="instance") prévient dès la première minute pleine.
 const MAX_PER_INSTANCE_PER_MINUTE = 300;
 let instanceWindow = { start: 0, count: 0 };
 
@@ -90,7 +91,7 @@ async function revokeDeviceTokenCore(db, data, ip, nowMs = Date.now()) {
     throw new HttpsError("invalid-argument", "Date invalide.");
   }
   if (!takeInstanceSlot(nowMs)) {
-    console.log(JSON.stringify({ job: FUNCTION_NAME, revoked: false, outcome: "rate_limited" }));
+    console.log(JSON.stringify({ job: FUNCTION_NAME, revoked: false, outcome: "rate_limited", limit: "instance" }));
     throw new HttpsError("resource-exhausted", "Trop de requêtes. Réessayez dans une minute.");
   }
   const ipKey = rateLimitKey(ip);
@@ -102,7 +103,7 @@ async function revokeDeviceTokenCore(db, data, ip, nowMs = Date.now()) {
     });
   } catch (e) {
     if (e?.code === "resource-exhausted") {
-      console.log(JSON.stringify({ job: FUNCTION_NAME, revoked: false, outcome: "rate_limited" }));
+      console.log(JSON.stringify({ job: FUNCTION_NAME, revoked: false, outcome: "rate_limited", limit: "ip" }));
     }
     throw e;
   }

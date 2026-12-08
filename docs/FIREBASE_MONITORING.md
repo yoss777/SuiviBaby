@@ -221,24 +221,42 @@ gcloud firestore databases restore \
    canal e-mail du propriétaire.
 4. App Check (préalable à l'activation, PR #140) : métrique `app_check_unverified`
    (par fonction, et `enforced` vrai ou faux) et alerte « plus de 3 appels sans
-   preuve en 15 min ». Créées le 07/12/2026 par le script idempotent
-   `scripts/monitoring/app-check-unverified.sh` (le relancer ne recrée rien).
+   preuve en 15 min ». Créées le 07/12/2026 par
+   `scripts/monitoring/app-check-unverified.sh`, qui crée ou met à jour.
    **Après l'activation, cette métrique ne voit plus les refus** : firebase-functions
    rejette avant le code de la fonction (jeton absent : 401 sans journal ; jeton
    invalide : « Failed to validate AppCheck token. » puis 401). D'où la seconde
    métrique `app_check_rejected` (401 des fonctions et ce journal, par service)
    et son alerte « plus de 5 refus en 15 min ». Avant l'activation : 1 seul 401
    en 7 jours (mesuré le 07/12), donc pas de fausse alerte attendue.
-   Côté builds Android : `verify-aab.sh` refuse un `.aab` sans App Check natif.
+   Côté builds Android : `scripts/release/verify-aab.sh` (appelé par `build-android.sh`) refuse un `.aab` sans App Check natif.
 5. Révocation des jetons (`revokeDeviceToken`, sans compte ni App Check) : plus de
    plafond global avant la vérification (un flot de faux jetons bloquait les
    vraies révocations). Métrique `revoke_proof_failed` (preuves invalides,
-   journalisées après la lecture) et alerte « plus de 100 en 15 min ». Script
-   idempotent `scripts/monitoring/revoke-proof-failed.sh` (créées le 08/12/2026).
+   journalisées après la lecture) et alerte « plus de 100 en 15 min ».
    Coût borné par un plafond en mémoire par instance (300/min, 2 instances), avant
-   tout accès Firestore ; les refus pour débit sont journalisés (`outcome:
-   rate_limited`). Le document `rate_limits/revoke_global` de l'ancien plafond n'a
-   pas de date d'expiration : à supprimer à la main (accord de Yoss).
+   tout accès Firestore. Compromis (ADR 0002) : un flot peut remplir ce plafond et
+   retarder de vraies révocations, que l'app retente pendant 30 jours. Les refus
+   pour débit sont journalisés (`outcome: rate_limited`, `limit: instance` ou `ip`) :
+   métrique `revoke_rate_limited` et alerte dès que le plafond par instance est
+   atteint (08/12/2026). Script : `scripts/monitoring/revoke-proof-failed.sh`.
+   Le document `rate_limits/revoke_global` de l'ancien plafond a reçu le 08/12 un
+   `expireAt` immédiat : la politique TTL le supprime (24 à 72 h).
+
+**Inventaire des métriques et alertes créées par script.** Les scripts créent ou
+mettent à jour (`scripts/monitoring/lib.sh`) : après une modification du dépôt,
+les relancer aligne la production. Si plusieurs alertes portent le même nom, le
+script s'arrête au lieu de choisir.
+
+| Métrique | Alerte | Script |
+|---|---|---|
+| `app_check_unverified` | plus de 3 en 15 min | `app-check-unverified.sh` |
+| `app_check_rejected` | plus de 5 en 15 min | `app-check-unverified.sh` |
+| `revoke_proof_failed` | plus de 100 en 15 min | `revoke-proof-failed.sh` |
+| `revoke_rate_limited` | plafond par instance atteint (au moins 1 en 15 min) | `revoke-proof-failed.sh` |
+
+Les métriques des points 1 et 2 ont été créées à la main (commandes ci-dessus).
+
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 
 ### Sentry en production

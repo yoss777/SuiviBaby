@@ -9,6 +9,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { getNeutralColors } from "@/constants/dashboardColors";
 import { useExams } from "@/hooks/useExams";
 import { syncExamReminder } from "@/services/examReminderService";
+import { notifyExamPermissionChanged } from "@/services/examReminderSettingStore";
 import { captureServiceError } from "@/utils/errorReporting";
 import { ensureNotificationPermission } from "@/services/localNotificationService";
 import type { BirthDateInput } from "@/utils/ageUtils";
@@ -65,6 +66,8 @@ function HomeExamCardBase({ childId, birthDate, isParent, colorScheme, reminders
   const askPermission = useCallback(async () => {
     const granted = await ensureNotificationPermission().catch(() => false);
     setPermission(granted ? "granted" : "denied");
+    // Les rappels des autres enfants suivent tout de suite (pas au lancement suivant).
+    if (granted) notifyExamPermissionChanged();
   }, []);
 
   const exam = examForHomeCard(schedule, new Date());
