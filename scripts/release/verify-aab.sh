@@ -8,8 +8,8 @@
 #   3. uses-feature facultatifs : android.hardware.screen.portrait et
 #      android.hardware.wifi avec required=false (sinon avertissement Play),
 #      lus par aab-features.py dans le manifeste protobuf du bundle.
-# Sans App Check natif, une fois l'enforcement activé côté serveur, toutes les
-# écritures Android seraient refusées sans erreur visible.
+# Sans App Check natif, une fois l'enforcement activé sur les fonctions
+# appelables (ADR 0002), tous leurs appels depuis Android seraient refusés.
 #
 # Usage : verify-aab.sh <fichier.aab>    Sortie : 0 si tout est bon, 7 sinon.
 set -uo pipefail

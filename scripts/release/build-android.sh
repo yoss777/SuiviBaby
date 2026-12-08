@@ -7,14 +7,23 @@
 # Each failed attempt still consumes a remote versionCode, so check before
 # launching rather than retrying blindly.
 #
-# Usage: build-android.sh <log-file>
-# Prints: AAB=<path> VERSION_NAME=<x.y.z> SHA1=<fingerprint> on success, then
-# AAB_CHECK=ok once verify-aab.sh has checked the bundle content (exit 7 if not).
+# Usage: build-android.sh <absolute-log-file-outside-the-repo>
+# Prints VERSION_NAME, VERSION_CODE, SHA1, then AAB=<path> ONLY once the
+# signature and verify-aab.sh (bundle content) pass; exit 6 or 7 otherwise.
 # The build log can contain keystore details: never print it, delete it after.
 set -uo pipefail
 
 REPO="/Users/yoss/Projects/Samaye"
-LOG="${1:?usage: build-android.sh <log-file>}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LOG="${1:?usage: build-android.sh <absolute-log-file-outside-the-repo>}"
+# Le journal peut contenir des détails du keystore : jamais dans le dépôt.
+case "$LOG" in
+  /*) ;;
+  *) echo "ERROR: log path must be absolute" >&2; exit 1 ;;
+esac
+case "$LOG" in
+  "$REPO"/*) echo "ERROR: log must be outside the repo (keystore details)" >&2; exit 1 ;;
+esac
 MIN_FREE_KB=$((9 * 1024 * 1024))   # ~9 GB needed (project copy, npm ci, Gradle cache)
 WATCH_FLOOR_KB=$((1536 * 1024))    # stop the build under 1.5 GB free
 EXPECTED_SHA1="AB:65:66:08:B6:FA:6F:04:B5:F8:8C:02:CC:E0:F5:AF:F1:64:EA:73"
@@ -68,7 +77,6 @@ sha1=$(keytool -printcert -jarfile "$aab" 2>/dev/null | awk '/SHA1:/{print $2}')
 vname=$(unzip -p "$aab" base/manifest/AndroidManifest.xml | strings | grep -E '^[0-9]+\.[0-9]+\.[0-9]+' | head -1 | tr -cd '0-9.')
 vcode=$(grep -oE 'Incremented versionCode from [0-9]+ to [0-9]+' "$LOG" | awk '{print $NF}')
 
-echo "AAB=$REPO/$aab"
 echo "VERSION_NAME=$vname"
 echo "VERSION_CODE=$vcode"
 echo "SHA1=$sha1"
@@ -76,7 +84,8 @@ if [ "$sha1" != "$EXPECTED_SHA1" ]; then echo "ERROR: unexpected signing SHA-1" 
 
 # Contenu du bundle (App Check natif, Play Integrity, uses-feature facultatifs) :
 # préalable à l'activation d'App Check, équivalent du contrôle de l'IPA iOS.
-if ! bash "$(dirname "$0")/verify-aab.sh" "$aab"; then
+if ! bash "$SCRIPT_DIR/verify-aab.sh" "$aab"; then
   echo "ERROR: bundle check failed (see above). Do not upload this .aab." >&2
   exit 7
 fi
+echo "AAB=$REPO/$aab"

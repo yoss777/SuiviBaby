@@ -107,7 +107,7 @@ describe("revokeDeviceToken", () => {
     expect(docs.has(DOC)).toBe(true);
   });
 
-  it("un flot anonyme de faux jetons (adresses falsifiées) ne bloque plus une révocation légitime", async () => {
+  it("faux jetons sous le plafond par instance (adresses falsifiées) : une révocation légitime passe", async () => {
     const FAKE = "ExponentPushToken[fakefakefake]";
     const docs = memoryStore({ [DOC]: { userId: "dad", token: TOKEN } });
     for (let i = 0; i < 200; i++) {

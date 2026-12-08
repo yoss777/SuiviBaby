@@ -25,12 +25,11 @@ const FUNCTION_NAME = "revokeDeviceToken";
 const TOKEN_RE = /^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]{10,200}\]$/;
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_PER_MINUTE = 10;
-// Pas de plafond global AVANT la vérification (revue ECC S4, P1 6) : décompté
-// sans preuve, il laissait un script anonyme le remplir et bloquer toutes les
-// révocations légitimes. Le débit total est borné par la fonction elle-même
-// (maxInstances et concurrency ci-dessous) ; une lecture coûte peu. Les preuves
-// invalides sont comptées APRÈS la lecture, pour l'alerte (métrique
-// revoke_proof_failed), sans jamais bloquer une demande valide.
+// Plus de plafond global en Firestore (revue ECC S4, P1 6) : un script anonyme
+// le remplissait et bloquait toutes les révocations jusqu'à l'expiration de la
+// fenêtre. Restent le plafond en mémoire par instance ci-dessous (borne de coût)
+// et le plafond par adresse. Les preuves invalides sont comptées APRÈS la
+// lecture, pour l'alerte (métrique revoke_proof_failed).
 const MAX_INSTANCES = 2;
 const CONCURRENCY = 20;
 // Plafond de coût en mémoire, par instance, AVANT tout accès Firestore : il

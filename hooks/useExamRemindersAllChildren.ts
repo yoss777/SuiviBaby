@@ -14,7 +14,7 @@ import { parseBirthDateOrNull, type BirthDateInput } from "@/utils/ageUtils";
 import { captureServiceError } from "@/utils/errorReporting";
 import { computeExamSchedule } from "@/utils/examSchedule";
 import { getAccessDocFromServer } from "@/services/accessRepository";
-import { useExamPermissionVersion } from "@/services/examReminderSettingStore";
+import { useNotificationPermissionVersion } from "@/services/notificationPermissionStore";
 import type { QuietHours } from "@/utils/quietHours";
 
 export interface ReminderChild {
@@ -75,8 +75,9 @@ export function useExamRemindersAllChildren(params: {
   // Enfants déjà resynchronisés avec ce réglage : pas relus à chaque changement
   // d'enfant affiché (coût Firestore). Nouveau lancement = tout relu.
   const doneRef = useRef(new Set<string>());
-  // Autorisation accordée depuis la carte : nouvelle passe, clés « fait » périmées.
-  const permissionVersion = useExamPermissionVersion();
+  // Autorisation des notifications accordée (n'importe où) : nouvelle passe,
+  // les clés « fait » calculées sans elle sont périmées.
+  const permissionVersion = useNotificationPermissionVersion();
 
   useEffect(() => {
     // Attendre l'enfant affiché : sinon tous les enfants passent pour « autres ».

@@ -14,6 +14,11 @@ jest.mock("@/services/accessRepository", () => ({
     return { exists: () => !!doc, data: () => doc };
   },
 }));
+// Autorisation des notifications : compteur piloté par le test.
+let mockPermissionVersion = 0;
+jest.mock("@/services/notificationPermissionStore", () => ({
+  useNotificationPermissionVersion: () => mockPermissionVersion,
+}));
 jest.mock("@/utils/errorReporting", () => ({ captureServiceError: (...a: unknown[]) => mockCapture(...a) }));
 
 import { resyncExamReminderForChild, useExamRemindersAllChildren } from "@/hooks/useExamRemindersAllChildren";
@@ -96,5 +101,20 @@ describe("useExamRemindersAllChildren", () => {
     renderHook(() => useExamRemindersAllChildren({ children: [A, B], activeChildId: undefined, uid: "u1", enabled: true }));
     await new Promise((r) => setTimeout(r, 20));
     expect(mockAccess).not.toHaveBeenCalled();
+  });
+
+  it("autorisation accordée ensuite (compteur) : les autres enfants sont relus", async () => {
+    mockAccess.mockResolvedValue({ role: "owner" });
+    mockPermissionVersion = 0;
+    const props = { children: [A, B], activeChildId: "A", uid: "u1", enabled: true };
+    const { rerender } = renderHook((p: typeof props) => useExamRemindersAllChildren(p), { initialProps: props });
+    await waitFor(() => expect(mockSync).toHaveBeenCalledTimes(1));
+    rerender({ ...props }); // même clé : pas de nouvelle passe
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockSync).toHaveBeenCalledTimes(1);
+    mockPermissionVersion = 1;
+    rerender({ ...props });
+    await waitFor(() => expect(mockSync).toHaveBeenCalledTimes(2));
+    expect(mockSync.mock.calls[1][0]).toBe("B");
   });
 });

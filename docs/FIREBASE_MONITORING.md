@@ -255,7 +255,11 @@ script s'arrête au lieu de choisir.
 | `revoke_proof_failed` | plus de 100 en 15 min | `revoke-proof-failed.sh` |
 | `revoke_rate_limited` | plafond par instance atteint (au moins 1 en 15 min) | `revoke-proof-failed.sh` |
 
-Les métriques des points 1 et 2 ont été créées à la main (commandes ci-dessus).
+| `functions_errors`, `webhook_5xx`, `scheduled_job_failures` | seuil > 0 sur 15 min (point 2) | **à la main** (point 1) : un écart avec la production ne se voit pas ; les passer dans un script à la prochaine modification |
+
+Relancer un script réécrit l'alerte entière, `enabled` et canaux compris : une
+alerte coupée exprès dans la console est réactivée. La couper dans le dépôt
+(`"enabled": false`) plutôt que dans la console.
 
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 

@@ -43,6 +43,7 @@ import {
   type QuietHours,
 } from "@/utils/quietHours";
 import * as Notifications from "expo-notifications";
+import { reportNotificationPermission } from "@/services/notificationPermissionStore";
 
 /** Délai avant d'écrire une heure choisie : le sélecteur iOS notifie à chaque cran. */
 const QUIET_HOURS_SAVE_DELAY_MS = 800;
@@ -192,9 +193,11 @@ export default function NotificationsScreen() {
 
     try {
       const current = await Notifications.getPermissionsAsync();
+      reportNotificationPermission(current.status);
       if (current.status === "granted") return true;
 
       const requested = await Notifications.requestPermissionsAsync();
+      reportNotificationPermission(requested.status);
       if (requested.status === "granted") return true;
 
       setModalConfig({

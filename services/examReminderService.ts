@@ -97,8 +97,25 @@ async function applyExamReminder(
   quietHours: QuietHours | undefined,
   now: Date,
 ): Promise<void> {
-  await cancelExamReminder(childId);
-  if (!enabled) return;
+  // Désactivé : l'annulation est tout le travail, son échec remonte tel quel.
+  if (!enabled) return cancelExamReminder(childId);
+  // Activé : une annulation ratée n'empêche pas de planifier (même identifiant,
+  // la nouvelle notification remplace l'ancienne) ; l'erreur remonte ensuite
+  // pour que l'enfant ne soit pas marqué « fait » (revue du 08/12, P1 24).
+  let cancelError: unknown = null;
+  await cancelExamReminder(childId).catch((e: unknown) => {
+    cancelError = e;
+  });
+  await scheduleExamReminder(childId, schedule, quietHours, now);
+  if (cancelError) throw cancelError;
+}
+
+async function scheduleExamReminder(
+  childId: string,
+  schedule: ScheduledExam[],
+  quietHours: QuietHours | undefined,
+  now: Date,
+): Promise<void> {
   const target = examToRemind(schedule, now);
   if (!target) return;
   const { status } = await Notifications.getPermissionsAsync();

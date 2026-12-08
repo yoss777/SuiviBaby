@@ -104,7 +104,9 @@
   couvre la feuille de partage fermée (iOS et Android ne disent pas si le parent a partagé),
   une période mal choisie et une note oubliée. L'identifiant est gardé même après le partage.
   Une demande inconnue pour un enfant déjà compté (autre téléphone, app réinstallée) utilise
-  une recréation restante. Le serveur renvoie `recreationsLeft` et `recreateUntil`, et l'écran
+  une recréation restante ; son identifiant est alors gardé comme alias de la demande (5 au
+  plus). Un nouvel essai du même identifiant dans les 2 minutes qui suivent son dernier usage
+  (réponse réseau perdue) ne consomme rien (revue du 08/12, P1 23). Le serveur renvoie `recreationsLeft` et `recreateUntil`, et l'écran
   affiche « Vous pouvez encore le recréer N fois, jusqu'au … » ; la règle est annoncée avant la
   création. Au-delà : raison explicite, message clair, puis paywall. Avis ECC et board :
   `docs/strategie/board-relances/`. Au pire, un compte gratuit obtient 4 PDF par enfant (8 par

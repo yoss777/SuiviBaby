@@ -54,6 +54,35 @@ describe("consumePediatricReport", () => {
     await expect(consumePediatricReport(db, "u1", "c1", REQ(7))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
   });
 
+  it("entrée créée avant les alias (sans lastUseId ni aliases) : un renvoi est une recréation, puis la règle s'applique", async () => {
+    const at = Date.now() - 60 * 60 * 1000;
+    db = fakeDb({
+      "usage_limits/u1": { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ(1), childId: "c1", at }] },
+    });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    // Le renvoi immédiat de ce même identifiant est désormais gratuit.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+  });
+
+  it("même identifiant après 2 minutes : une recréation est décomptée", async () => {
+    const t0 = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      await consumePediatricReport(db, "u1", "c1", REQ(1));
+      spy.mockReturnValue(t0 + 2 * 60 * 1000 + 1);
+      await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("alias réutilisé pour un autre enfant : refusé", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    await consumePediatricReport(db, "u1", "c1", REQ(7)); // devient un alias de la demande de c1
+    expect(db.store["usage_limits/u1"].pediatricReportRequests[0].aliases).toEqual([REQ(7)]);
+    await expect(consumePediatricReport(db, "u1", "c2", REQ(7))).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+
   it("plafonne à 2 rapports offerts par compte", async () => {
     await consumePediatricReport(db, "u1", "c1", REQ(1));
     await consumePediatricReport(db, "u1", "c2", REQ(2));

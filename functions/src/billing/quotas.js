@@ -252,7 +252,9 @@ async function getPediatricReportStatus(db, uid, childId) {
 /**
  * Consomme le rapport gratuit de cet enfant AVANT l'impression, dans une
  * transaction. Idempotent par requestId : un nouvel essai avec le même
- * identifiant (impression échouée, réseau coupé) ne consomme rien de plus.
+ * identifiant (ou un alias) dans les 2 minutes qui suivent son dernier usage
+ * (réponse réseau perdue) ne consomme rien ; au-delà, c'est une recréation
+ * (3 en 7 jours) du rapport déjà compté.
  */
 async function consumePediatricReport(db, uid, childId, requestId) {
   if (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId)) {

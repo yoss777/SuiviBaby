@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Métriques et alertes de revokeDeviceToken (révocation sans compte).
 # - revoke_proof_failed (revue ECC S4, P1 6) : révocations sans preuve valide.
-#   Plus de plafond global avant la vérification : un flot de faux jetons ne
-#   bloque plus les vraies révocations, mais il doit se voir.
+#   Plus de plafond global en Firestore : un flot de faux jetons doit se voir
+#   (il reste borné par le plafond par instance, voir ci-dessous).
 # - revoke_rate_limited (revue du 08/12, P1 22) : demandes refusées par le
 #   plafond par instance (limit="instance", 300/min) ou par adresse
 #   (limit="ip", 10/min). Le plafond par instance peut retarder de vraies
