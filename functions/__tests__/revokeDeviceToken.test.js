@@ -3,7 +3,13 @@
 require("./setup");
 const { memoryStore } = require("./memoryFirestore");
 
-const { revokeDeviceTokenCore, tokenDocId, rateLimitKey } = require("../src/notifications/deviceToken");
+const {
+  revokeDeviceTokenCore,
+  tokenDocId,
+  rateLimitKey,
+  takeInstanceSlot,
+  resetInstanceWindowForTests,
+} = require("../src/notifications/deviceToken");
 const db = () => require("firebase-admin").firestore();
 
 const TOKEN = "ExponentPushToken[abcDEF123456]";
@@ -121,5 +127,14 @@ describe("revokeDeviceToken", () => {
     const docs = memoryStore({});
     await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW);
     expect(docs.get(`rate_limits/${rateLimitKey("1.2.3.4")}`).expireAt).toBeDefined();
+  });
+
+  it("plafond de coût par instance, avant tout accès Firestore, réarmé chaque minute", () => {
+    resetInstanceWindowForTests();
+    const t0 = 1_000_000;
+    for (let i = 0; i < 300; i++) expect(takeInstanceSlot(t0 + i)).toBe(true);
+    expect(takeInstanceSlot(t0 + 400)).toBe(false);
+    expect(takeInstanceSlot(t0 + 60_001)).toBe(true);
+    resetInstanceWindowForTests();
   });
 });
