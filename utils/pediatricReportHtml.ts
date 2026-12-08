@@ -7,9 +7,9 @@
 // - Tailles en points (≥ 10 pt), contraste élevé, lisible en noir et blanc.
 // - Aucune interprétation : pas de couleur d'alerte, pas de « anormal ».
 // - Vides : « non saisi » = rien saisi ce jour-là ; « non renseigné » = champ vide.
-// - Marque : nom en texte seulement, rattaché à la provenance des données (en tête)
-//   et en pied. Pas de logo (croix et tracé évoquent un dispositif médical), pas de
-//   lien, pas de suivi.
+// - Marque : SuiviBaby émet le document (logo et nom en tête, à droite du titre),
+//   la ligne de provenance rappelle que les données viennent de la famille. Seule
+//   image du document (data: embarqué) ; pas de lien, pas de suivi.
 
 import { escapeHtml } from "@/utils/htmlEscape";
 import {
@@ -25,25 +25,26 @@ import {
 } from "@/utils/pediatricReportAggregate";
 import { buildGrowthSvg, GROWTH_METRIC_LABELS } from "@/utils/pediatricReportGrowthSvg";
 import { SHARE_APP_URL } from "@/constants/app";
+import { REPORT_BRAND_LOGO_DATA_URI } from "@/utils/reportBrandLogo";
 import type { OMSMetric } from "@/constants/omsPercentiles";
 
 export const REPORT_DOCUMENT_TITLE = "Rapport pour le pédiatre";
 
 export const REPORT_DISCLAIMER =
-  "Document établi à partir de données saisies par les parents, non vérifiées. " +
+  "Document établi à partir de données saisies par les parents ou leurs proches, non vérifiées. " +
   "Il ne constitue ni un diagnostic ni un avis médical et ne remplace pas le carnet de santé.";
 
 export const REPORT_BRAND_NAME = "SuiviBaby";
 
 const SITE = SHARE_APP_URL.replace(/^https?:\/\//, "");
 
-/** En tête, sous le titre : d'où viennent les données. L'app n'est pas l'émetteur. */
+/** En tête, sous le titre : d'où viennent les données. */
 export const REPORT_PROVENANCE =
-  `Données saisies par les parents dans l'application ${REPORT_BRAND_NAME}, non vérifiées (voir l'avertissement en fin de document).`;
+  `Données saisies par les parents ou leurs proches dans l'application ${REPORT_BRAND_NAME}, non vérifiées (voir l'avertissement en fin de document).`;
 
 /** Dernière ligne du document. */
 export const REPORT_MADE_WITH =
-  `Rapport généré par les parents avec l'application ${REPORT_BRAND_NAME}, pour le suivi de bébé (${SITE}).`;
+  `Rapport créé avec l'application ${REPORT_BRAND_NAME}, pour le suivi de bébé (${SITE}).`;
 
 export const OMS_CARNET_NOTE =
   "Courbes OMS (0 à 24 mois), différentes des courbes du carnet de santé (2018).";
@@ -306,7 +307,10 @@ export function renderPediatricReportHtml(model: PediatricReportModel): string {
 @page { size: A4; margin: 14mm; }
 * { box-sizing: border-box; }
 body { font-family: -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.3; color: #000; margin: 0; }
-h1 { font-size: 16pt; margin: 0 0 2pt; }
+h1 { font-size: 16pt; margin: 0 8pt 0 0; min-width: 0; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 0 0 2pt; }
+.brand { display: flex; flex: none; align-items: center; margin: 0; font-size: 11pt; font-weight: bold; color: #111827; white-space: nowrap; }
+.brand img { display: block; flex: none; width: 18pt; height: 18pt; margin-right: 4pt; }
 .provenance { font-size: 10pt; color: #111827; margin: 0 0 6pt; }
 h2 { font-size: 13pt; margin: 0 0 4pt; border-bottom: 1pt solid #000; padding-bottom: 2pt; }
 p { margin: 2pt 0; }
@@ -333,7 +337,10 @@ footer { margin-top: 12pt; border-top: 1pt solid #000; padding-top: 4pt; font-si
 </head>
 <body>
 <header>
+<div class="top">
 <h1>${REPORT_DOCUMENT_TITLE}</h1>
+<div class="brand"><img src="${REPORT_BRAND_LOGO_DATA_URI}" alt="">${REPORT_BRAND_NAME}</div>
+</div>
 <p class="provenance">${REPORT_PROVENANCE}</p>
 </header>
 ${section("Enfant", identity)}

@@ -22,6 +22,9 @@ import {
   REPORT_PROVENANCE,
   renderPediatricReportHtml,
 } from "@/utils/pediatricReportHtml";
+import { REPORT_BRAND_LOGO_DATA_URI } from "@/utils/reportBrandLogo";
+import { readFileSync } from "fs";
+import { join } from "path";
 import { escapeHtml } from "@/utils/htmlEscape";
 import { OMS_PERCENTILES } from "@/constants/omsPercentiles";
 
@@ -407,9 +410,9 @@ describe("gabarit HTML", () => {
   );
   const html = renderPediatricReportHtml(model);
 
-  it("échappe toute saisie libre : aucun script, aucune image, aucun lien", () => {
+  it("échappe toute saisie libre : aucun script, aucune image autre que le logo, aucun lien", () => {
     expect(html).not.toMatch(/<script/i);
-    expect(html).not.toMatch(/<img/i);
+    expect(html.match(/<img\b[^>]*>/gi)).toEqual([`<img src="${REPORT_BRAND_LOGO_DATA_URI}" alt="">`]);
     expect(html).not.toMatch(/<a\s/i);
     expect(html).not.toMatch(/<i>|<b>/);
     expect(html).toContain(escapeHtml(evil));
@@ -442,17 +445,28 @@ describe("gabarit HTML", () => {
     expect(withCurves).not.toMatch(/anormal|alerte|urgent|à surveiller|en retard|inquiétant/i);
   });
 
-  it("porte la marque en texte seulement, rattachée à la provenance, sans logo ni lien", () => {
+  it("le logo embarqué est la copie exacte de public/logo-72.png (PNG 72 × 72)", () => {
+    const file = readFileSync(join(__dirname, "..", "public", "logo-72.png"));
+    expect(REPORT_BRAND_LOGO_DATA_URI).toBe(`data:image/png;base64,${file.toString("base64")}`);
+    expect(file.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([72, 72]);
+    expect(file.length).toBeLessThan(16 * 1024);
+  });
+
+  it("porte la marque en émetteur (logo et nom en tête), la provenance et la mention en pied, sans lien", () => {
     const minimal = renderPediatricReportHtml(buildPediatricReport(input()));
     for (const doc of [html, minimal]) {
       const header = doc.slice(doc.indexOf("<header>"), doc.indexOf("</header>"));
       expect(header).toContain("<h1>Rapport pour le pédiatre</h1>");
-      expect(header).toContain("Données saisies par les parents dans l'application SuiviBaby, non vérifiées");
+      expect(header).toContain(`<img src="${REPORT_BRAND_LOGO_DATA_URI}" alt="">SuiviBaby</div>`);
+      expect(header).toContain("Données saisies par les parents ou leurs proches dans l'application SuiviBaby, non vérifiées");
       const footer = doc.slice(doc.indexOf("<footer>"), doc.indexOf("</footer>"));
-      expect(footer).toContain("Rapport généré par les parents avec l'application SuiviBaby");
+      expect(footer).toContain("saisies par les parents ou leurs proches, non vérifiées");
+      expect(footer).toContain("Rapport créé avec l'application SuiviBaby");
       expect(footer).toContain("(suivibaby.com)");
       expect(footer.indexOf(REPORT_DISCLAIMER)).toBeLessThan(footer.indexOf(REPORT_MADE_WITH));
-      expect(doc).not.toMatch(/<img|<a\s|<[^>]*\b(?:src|href)\s*=|utm_|\?ref=/i);
+      expect(doc.match(/<img/gi)).toHaveLength(1);
+      expect(doc).not.toMatch(/<a\s|<[^>]*\bhref\s*=|<[^>]*\bsrc\s*=\s*(?!["']?data:image\/png;base64,)|utm_|\?ref=/i);
     }
     expect(REPORT_PROVENANCE).toContain(REPORT_BRAND_NAME);
   });
