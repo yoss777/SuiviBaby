@@ -55,9 +55,15 @@
 10. **Couches** : mouillées et selles par jour ; couleurs des selles telles que saisies.
 11. **Sommeil** : total par 24 h, nuit et siestes ; cododo tel que saisi.
 12. **Notes du parent pour le médecin** (2 000 caractères au plus).
-13. **Pied de page** : « Document établi à partir de données saisies par les parents, non vérifiées.
+13. **Pied de page** : « Document établi à partir de données saisies par les parents ou leurs proches, non vérifiées.
     Il ne constitue ni un diagnostic ni un avis médical et ne remplace pas le carnet de santé. »
     Légende des abréviations (SA, P, ml).
+14. **Marque** (08/12, PR #162, choix de Yoss) : SuiviBaby est l'émetteur du document. Logo et nom en
+    tête, à droite du titre. Sous le titre : « Données saisies par les parents ou leurs proches dans
+    l'application SuiviBaby, non vérifiées (voir l'avertissement en fin de document). » Dernière ligne :
+    « Rapport créé avec l'application SuiviBaby, pour le suivi de bébé (suivibaby.com). » Pas de lien,
+    pas de suivi. Revue ECC : le logo (croix, tracé) peut évoquer un dispositif médical et sort gris à la
+    photocopie ; à montrer à la relecture soignant et à l'avis réglementaire (D6).
 
 ## 4. Lignes rouges
 
