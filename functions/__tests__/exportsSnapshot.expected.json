@@ -536,6 +536,7 @@
   },
   "revokeDeviceToken": {
     "maxInstances": 2,
+    "concurrency": 20,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
