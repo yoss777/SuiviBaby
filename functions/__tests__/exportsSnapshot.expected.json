@@ -83,7 +83,9 @@
     "labels": {},
     "scheduleTrigger": {
       "schedule": "0 6 * * 1",
-      "retryConfig": {},
+      "retryConfig": {
+        "retryCount": 2
+      },
       "timeZone": "Europe/Paris"
     }
   },

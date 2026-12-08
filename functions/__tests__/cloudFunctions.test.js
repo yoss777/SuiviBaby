@@ -2091,7 +2091,35 @@ describe("revenueCatWebhook — mesure O3 (premier essai, premier paiement)", ()
 
   it("essai démarré : date du premier essai et type de période", async () => {
     const txSet = await send({ id: "o3-1", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: NOW - 5000, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
-    expect(txSet).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ firstTrialStartedAt: NOW - 5000, periodType: "TRIAL" }), { merge: true });
+    expect(txSet).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ firstTrialStartedAt: NOW - 5000 }), { merge: true });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("periodType");
+  });
+
+  it("achat de test (SANDBOX) : champs à part, la mesure réelle n'est pas touchée", async () => {
+    const txSet = await send({ id: "o3-s", type: "INITIAL_PURCHASE", period_type: "TRIAL", environment: "SANDBOX", purchased_at_ms: NOW - 5000, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).toMatchObject({ sandboxFirstTrialStartedAt: NOW - 5000 });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstTrialStartedAt");
+  });
+
+  it("date d'achat aberrante (avant 2020) : remplacée par celle de l'événement", async () => {
+    const txSet = await send({ id: "o3-b", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: 1, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).toMatchObject({ firstTrialStartedAt: NOW });
+  });
+
+  it("changement de produit ou période INTRO : pas un premier paiement", async () => {
+    let txSet = await send({ id: "o3-p", type: "PRODUCT_CHANGE", period_type: "NORMAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    txSet = await send({ id: "o3-i", type: "INITIAL_PURCHASE", period_type: "INTRO", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstTrialStartedAt");
+  });
+
+  it("premier paiement déjà connu et plus ancien : jamais réécrit", async () => {
+    const txSet = await send(
+      { id: "o3-k", type: "RENEWAL", period_type: "NORMAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] },
+      { firstPaidAt: NOW - 30 * 86400000 },
+    );
     expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
   });
 

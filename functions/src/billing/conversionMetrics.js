@@ -4,7 +4,8 @@ const { onSchedule } = require("firebase-functions/v2/scheduler");
 // ============================================
 // MESURE O3 (Scheduled) — docs/strategie/MESURE_O3.md
 // ============================================
-// « Rapport gratuit utilisé → essai démarré » et nombre d'aidants par foyer.
+// « Rapport gratuit utilisé → essai démarré » et nombre d'aidants par enfant
+// (tous rôles : parents, proches, nounou).
 // Calculé côté serveur à partir de données déjà traitées (quota du rapport,
 // abonnement RevenueCat, accès aux enfants) : aucun SDK d'analyse dans l'app,
 // aucun identifiant dans le résultat, seulement des totaux par semaine.
@@ -14,6 +15,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // premier rapport offert (un rapport mûr a au moins 14 jours).
 const TRIAL_WINDOW_MS = 14 * DAY_MS;
 const GET_ALL_CHUNK = 300;
+const PAGE_SIZE = 500;
+// Sous cet effectif, taux et délai médian décriraient une ou deux personnes :
+// seuls les totaux sont donnés (minimisation).
+const MIN_COHORT = 5;
 
 /** Date du premier rapport offert d'un compte (champ dédié, sinon les demandes). */
 function firstReportAt(usage) {
@@ -34,25 +39,29 @@ function median(values) {
 const round1 = (x) => Math.round(x * 10) / 10;
 
 /**
- * Agrégat O3. rows : [{ reportAt, trialAt, paidAt }] (millisecondes ou null),
- * un par compte ayant utilisé un rapport offert.
+ * Agrégat O3, cumulé depuis le début. rows : [{ reportAt, trialAt, paidAt }]
+ * (millisecondes ou null), un par compte ayant utilisé un rapport offert.
+ * Dénominateur du taux : comptes dont le rapport a au moins 14 jours et qui
+ * n'avaient pas déjà essayé Premium avant (ceux-là ne peuvent pas convertir).
  */
 function summarizeO3(rows, nowMs) {
-  const matured = rows.filter((r) => nowMs - r.reportAt >= TRIAL_WINDOW_MS);
+  const trialBefore = (r) => typeof r.trialAt === "number" && r.trialAt < r.reportAt;
   const trialAfter = (r) => typeof r.trialAt === "number" && r.trialAt >= r.reportAt;
   const inWindow = (r) => trialAfter(r) && r.trialAt - r.reportAt <= TRIAL_WINDOW_MS;
-  const converted = matured.filter(inWindow);
-  const delays = rows.filter(trialAfter).map((r) => (r.trialAt - r.reportAt) / DAY_MS);
+  const eligible = rows.filter((r) => nowMs - r.reportAt >= TRIAL_WINDOW_MS && !trialBefore(r));
+  const converted = eligible.filter(inWindow);
+  // Délai mesuré sur les seuls convertis mûrs : pas de biais vers les plus rapides.
+  const delays = converted.map((r) => (r.trialAt - r.reportAt) / DAY_MS);
+  const enough = eligible.length >= MIN_COHORT;
   return {
     reportUsers: rows.length,
-    maturedReportUsers: matured.length,
+    maturedReportUsers: eligible.length,
     trialWithin14d: converted.length,
-    // Taux sur les seuls rapports mûrs (sinon la semaine en cours le fait baisser).
-    rateWithin14d: matured.length > 0 ? round1((100 * converted.length) / matured.length) : null,
+    rateWithin14d: enough ? round1((100 * converted.length) / eligible.length) : null,
     trialAfterReportAny: rows.filter(trialAfter).length,
-    trialBeforeReport: rows.filter((r) => typeof r.trialAt === "number" && r.trialAt < r.reportAt).length,
+    trialBeforeReport: rows.filter(trialBefore).length,
     paidAfterReport: rows.filter((r) => typeof r.paidAt === "number" && r.paidAt >= r.reportAt).length,
-    medianDaysToTrial: delays.length > 0 ? round1(median(delays)) : null,
+    medianDaysToTrial: enough && delays.length > 0 ? round1(median(delays)) : null,
   };
 }
 
@@ -83,18 +92,33 @@ function isoWeekId(nowMs) {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
-async function readO3Rows(db) {
-  const usage = await db
-    .collection("usage_limits")
-    .select("firstPediatricReportAt", "pediatricReportRequests", "pediatricReportChildren")
-    .get();
-  const withReport = [];
-  for (const doc of usage.docs) {
-    const data = doc.data() || {};
-    const used = Array.isArray(data.pediatricReportChildren) && data.pediatricReportChildren.length > 0;
-    const reportAt = used ? firstReportAt(data) : null;
-    if (reportAt !== null) withReport.push({ uid: doc.id, reportAt });
+/** Parcours paginé par identifiant de document (mémoire bornée). */
+async function forEachPage(query, fn) {
+  let last = null;
+  for (;;) {
+    let q = query.orderBy(admin.firestore.FieldPath.documentId()).limit(PAGE_SIZE);
+    if (last) q = q.startAfter(last);
+    const snap = await q.get();
+    if (snap.empty) return;
+    fn(snap.docs);
+    last = snap.docs[snap.docs.length - 1];
+    if (snap.docs.length < PAGE_SIZE) return;
   }
+}
+
+async function readO3Rows(db) {
+  const withReport = [];
+  const usage = db
+    .collection("usage_limits")
+    .select("firstPediatricReportAt", "pediatricReportRequests", "pediatricReportChildren");
+  await forEachPage(usage, (docs) => {
+    for (const doc of docs) {
+      const data = doc.data() || {};
+      const used = Array.isArray(data.pediatricReportChildren) && data.pediatricReportChildren.length > 0;
+      const reportAt = used ? firstReportAt(data) : null;
+      if (reportAt !== null) withReport.push({ uid: doc.id, reportAt });
+    }
+  });
   const rows = [];
   for (let i = 0; i < withReport.length; i += GET_ALL_CHUNK) {
     const chunk = withReport.slice(i, i + GET_ALL_CHUNK);
@@ -103,10 +127,13 @@ async function readO3Rows(db) {
       : [];
     chunk.forEach((r, j) => {
       const sub = subs[j] && subs[j].exists ? subs[j].data() : {};
+      const num = (v) => (typeof v === "number" ? v : null);
       rows.push({
         reportAt: r.reportAt,
-        trialAt: typeof sub.firstTrialStartedAt === "number" ? sub.firstTrialStartedAt : null,
-        paidAt: typeof sub.firstPaidAt === "number" ? sub.firstPaidAt : null,
+        trialAt: num(sub.firstTrialStartedAt),
+        paidAt: num(sub.firstPaidAt),
+        sandboxTrialAt: num(sub.sandboxFirstTrialStartedAt),
+        sandboxPaidAt: num(sub.sandboxFirstPaidAt),
       });
     });
   }
@@ -114,13 +141,14 @@ async function readO3Rows(db) {
 }
 
 async function readCaregiverCounts(db) {
-  const access = await db.collectionGroup("access").select().get();
   const perChild = new Map();
-  for (const doc of access.docs) {
-    const child = doc.ref.parent.parent;
-    if (!child || child.parent.id !== "children") continue;
-    perChild.set(child.id, (perChild.get(child.id) || 0) + 1);
-  }
+  await forEachPage(db.collectionGroup("access").select(), (docs) => {
+    for (const doc of docs) {
+      const child = doc.ref.parent.parent;
+      if (!child || child.parent.id !== "children") continue;
+      perChild.set(child.id, (perChild.get(child.id) || 0) + 1);
+    }
+  });
   return [...perChild.values()];
 }
 
@@ -132,6 +160,8 @@ async function computeConversionMetrics(db, nowMs = Date.now()) {
     weekId,
     computedAt: nowMs,
     o3: summarizeO3(rows, nowMs),
+    // Achats de test (TestFlight, testeurs) : mesure du lancement discret, à part.
+    o3Sandbox: summarizeO3(rows.map((r) => ({ reportAt: r.reportAt, trialAt: r.sandboxTrialAt, paidAt: r.sandboxPaidAt })), nowMs),
     caregivers: summarizeCaregivers(counts),
   };
   await db.doc(`metrics_weekly/${weekId}`).set(result);
@@ -146,6 +176,8 @@ const computeConversionMetricsWeekly = onSchedule(
     region: "europe-west1",
     memory: "256MiB",
     timeoutSeconds: 300,
+    // Échec transitoire : nouvel essai au lieu d'un trou d'une semaine.
+    retryCount: 2,
   },
   async () => {
     const result = await computeConversionMetrics(admin.firestore());

@@ -83,6 +83,21 @@ describe("consumePediatricReport", () => {
     await expect(consumePediatricReport(db, "u1", "c2", REQ(7))).rejects.toMatchObject({ code: "invalid-argument" });
   });
 
+  it("mesure O3 : date du premier rapport offert écrite une seule fois", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    const first = db.store["usage_limits/u1"].firstPediatricReportAt;
+    expect(typeof first).toBe("number");
+    await consumePediatricReport(db, "u1", "c2", REQ(2)); // second enfant
+    expect(db.store["usage_limits/u1"].firstPediatricReportAt).toBe(first);
+  });
+
+  it("mesure O3 : compte d'avant la mesure (demandes sans date de premier rapport) : la date n'est pas inventée par une recréation", async () => {
+    const at = Date.now() - 3600_000;
+    db = fakeDb({ "usage_limits/u1": { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ(1), childId: "c1", at }] } });
+    await consumePediatricReport(db, "u1", "c1", REQ(5)); // recréation
+    expect(db.store["usage_limits/u1"].firstPediatricReportAt).toBeUndefined();
+  });
+
   it("plafonne à 2 rapports offerts par compte", async () => {
     await consumePediatricReport(db, "u1", "c1", REQ(1));
     await consumePediatricReport(db, "u1", "c2", REQ(2));
