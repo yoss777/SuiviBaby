@@ -1714,6 +1714,10 @@ export default function ChronoScreen() {
   const [liveRange, setLiveRange] = useState<RangeOption>(14);
   const recentEventsRef = useRef<Event[]>([]);
   const olderEventsRef = useRef<Event[]>([]);
+  // Compteur de snapshots des deux écouteurs : une relecture serveur partie
+  // avant un snapshot plus récent est ignorée (elle effacerait un ajout).
+  const snapshotSeqRef = useRef(0);
+  const refreshStartSeqRef = useRef(0);
   const [selectedTypes, setSelectedTypes] = useState<FilterType[]>(ALL_FILTERS);
   const sortMergedEvents = useCallback(
     (merged: any[]) =>
@@ -1828,6 +1832,7 @@ export default function ChronoScreen() {
     const unsubscribe = ecouterEvenements(
       activeChild.id,
       (data) => {
+        snapshotSeqRef.current += 1;
         recentEventsRef.current = data;
         setFirestoreEvents(combineSlices(data, olderEventsRef.current));
         if (!loadingSet) {
@@ -1873,6 +1878,7 @@ export default function ChronoScreen() {
     const unsubscribe = ecouterEvenements(
       activeChild.id,
       (data) => {
+        snapshotSeqRef.current += 1;
         olderEventsRef.current = data;
         setFirestoreEvents(combineSlices(recentEventsRef.current, data));
         setIsRefreshing(false);
@@ -1893,6 +1899,7 @@ export default function ChronoScreen() {
     enabled: !!activeChild?.id,
     childId: activeChild?.id,
     refresh: async () => {
+      refreshStartSeqRef.current = snapshotSeqRef.current;
       if (!activeChild?.id) return [];
       const since = windowStart(maxRange);
       return obtenirEvenements(activeChild.id, {
@@ -1902,6 +1909,9 @@ export default function ChronoScreen() {
       }) as Promise<Event[]>;
     },
     apply: (freshEvents) => {
+      // Un écouteur a émis pendant l'aller-retour : ses données sont plus
+      // fraîches que cette lecture, on ne les écrase pas.
+      if (snapshotSeqRef.current !== refreshStartSeqRef.current) return;
       // Garder les deux tranches à jour : sinon le snapshot suivant de l'un
       // des écouteurs rejoignait une copie périmée de l'autre tranche.
       const { recent, older } = splitSlices(
@@ -2528,7 +2538,11 @@ export default function ChronoScreen() {
   const keyExtractor = useCallback(
     // Repli sans id : la date normalisée (un Timestamp Firestore donnait
     // « [object Object] », donc des clés en double).
-    (item: Event) => item.id || `${item.type}-${toDate(item.date).getTime()}`,
+    (item: Event, index: number) => {
+      if (item.id) return item.id;
+      const t = toDate(item.date).getTime();
+      return Number.isFinite(t) ? `${item.type}-${t}` : `${item.type}-i${index}`;
+    },
     [],
   );
 
@@ -2546,7 +2560,7 @@ export default function ChronoScreen() {
                 keyExtractor={keyExtractor}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.listContent}
-                windowSize={21}
+                windowSize={11}
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
                 removeClippedSubviews={false}

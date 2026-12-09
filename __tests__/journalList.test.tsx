@@ -6,7 +6,7 @@
 //    lecture serveur ponctuelle est répartie entre les deux tranches.
 import { fireEvent, render } from "@testing-library/react-native";
 import React from "react";
-import { SectionList, StyleSheet, Text } from "react-native";
+import { RefreshControl, SectionList, StyleSheet, Text } from "react-native";
 import { CollapsingHeaderSectionList } from "@/components/ui/CollapsingHeaderSectionList";
 import { combineSlices, splitSlices, windowStart } from "@/utils/chronoWindow";
 
@@ -14,6 +14,9 @@ import { combineSlices, splitSlices, windowStart } from "@/utils/chronoWindow";
 // SectionList (createAnimatedComponent renvoie le composant tel quel) et on
 // capture la fonction de style animé pour vérifier le repli de l'en-tête.
 let mockLastStyleFn: (() => any) | null = null;
+beforeEach(() => {
+  mockLastStyleFn = null;
+});
 jest.mock("react-native-reanimated", () => {
   const { View } = require("react-native");
   return {
@@ -97,7 +100,16 @@ describe("CollapsingHeaderSectionList", () => {
     expect(content.paddingTop).toBe(120 + 4);
     expect(content.paddingBottom).toBe(56 + 10);
     expect(StyleSheet.flatten(list.props.style).paddingTop).toBe(56 + 2);
-    expect(list.props.progressViewOffset).toBe(120);
+  });
+
+  it("décale l'indicateur de rafraîchissement sous l'en-tête (Android)", () => {
+    const screen = renderList({
+      refreshControl: <RefreshControl refreshing={false} onRefresh={() => {}} />,
+    });
+    fireEvent(screen.getByTestId("header").parent!, "layout", layout(120));
+    const list = screen.UNSAFE_getByType(SectionList);
+    expect(list.props.refreshControl.props.progressViewOffset).toBe(120);
+    expect(list.props.refreshControl.props.refreshing).toBe(false);
   });
 
   it("replie l'en-tête au défilement puis le bloque (la barre reste collée)", () => {

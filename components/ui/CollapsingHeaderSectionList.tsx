@@ -7,8 +7,13 @@
 // abandonnée depuis 2023, écrite pour Reanimated 2) avec exactement la même
 // mise en page, mais sans ce qui faisait disparaître des lignes sous Fabric :
 //  - aucune vue Reanimated autour de chaque cellule (CellRendererComponent) :
-//    la liste garde son rendu de cellule natif ;
-//  - les rappels de défilement (début, fin, inertie) ne sont plus neutralisés.
+//    la liste garde son rendu de cellule natif (cause des lignes vides) ;
+//  - les rappels de défilement (début, fin, inertie) ne sont plus remplacés
+//    par des fonctions vides (contournement Reanimated 2 devenu inutile) ;
+//  - le décalage de l'indicateur de rafraîchissement (Android) est posé sur
+//    le RefreshControl lui-même : la liste ne le transmet pas.
+//
+// Pas de ref exposée : aucun appelant n'en a besoin aujourd'hui.
 //
 // Mise en page reprise telle quelle de la bibliothèque :
 //  - en-tête + barre en position absolue, translateY = -min(défilement, hauteur
@@ -71,6 +76,7 @@ export function CollapsingHeaderSectionList<ItemT, SectionT>(
     style,
     scrollEventThrottle = 16,
     overScrollMode = "never",
+    refreshControl,
     ...rest
   } = props;
 
@@ -139,7 +145,13 @@ export function CollapsingHeaderSectionList<ItemT, SectionT>(
         ]}
         onScroll={scrollHandler}
         overScrollMode={overScrollMode}
-        progressViewOffset={headerHeight}
+        refreshControl={
+          refreshControl
+            ? React.cloneElement(refreshControl, {
+                progressViewOffset: headerHeight,
+              })
+            : undefined
+        }
         scrollEventThrottle={scrollEventThrottle}
         style={[style, { paddingTop: tabsHeight + listPaddingTop }]}
       />
