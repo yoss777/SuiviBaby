@@ -86,6 +86,12 @@ taux utile arrivera vers le 16/02/2027, 14 jours après les premiers essais.
 - Coût : chaque lundi, une lecture par compte (`usage_limits`) et une par accès,
   avec une pagination de 500 documents par page. Ce coût est négligeable à
   l'échelle actuelle ; on le revoit au-delà de 100 000 comptes.
+- **Testeurs d'échange (décembre 2026).** Pour passer le seuil de Google (12 testeurs
+  pendant 14 jours), des développeurs étrangers s'inscrivent et ouvrent l'app une
+  minute. Ils créent rarement un rapport, donc O3 bouge peu, mais ils gonflent les
+  inscrits et la part des foyers à un aidant en décembre et début janvier. Lire ces
+  chiffres en conséquence ; les vrais parents viennent du kit
+  `docs/strategie/recrutement/KIT_TESTEURS_PARENTS.md`.
 
 ## RGPD (décisions de Yoss)
 
