@@ -18,7 +18,7 @@ racine, non versionné) : celui-là sert seulement à passer le seuil de Google 
 | # | Préalable | Pourquoi | Qui |
 |---|---|---|---|
 | P1 | Politique de confidentialité à jour (`public/privacy.html`) | De vrais parents saisiront de vraies données de santé de leur enfant | Yoss |
-| P2 | iPhone : créer un **groupe externe** TestFlight avec un **lien public**, puis soumettre le build 66 (1.0.33) à l'examen bêta d'Apple | Le groupe actuel « Team (Expo) » est interne : il n'accepte que des comptes App Store Connect | Yoss (App Store Connect) |
+| P2 | iPhone : créer un **groupe externe** TestFlight avec un **lien public**, puis soumettre le build 66 (1.0.33) à l'examen bêta d'Apple | Le groupe actuel « Team (Expo) » est interne : il n'accepte que des comptes App Store Connect | Fait le 09/12 : groupe « Parents testeurs », lien public https://testflight.apple.com/join/WP5MU3cb, build 66 en attente de l'examen bêta d'Apple (le lien ne marche qu'après validation) |
 | P3 | Android : ouvrir la piste Alpha à tous les pays | Décidé le 09/12 ; sans effet sur les parents français, utile pour l'échange | Fait (178 pays au 09/12) |
 | P3 bis | Android : accès par le groupe Google `suivibaby-testeurs@googlegroups.com` (ouvert à tous) | La piste Alpha n'accepte que les membres de ce groupe : sans adhésion, « Devenir testeur » ne marche pas | Fait (vérifié le 09/12) |
 | P4 | Formulaire d'inscription (section 5) | Pour savoir d'où vient chaque inscrit | Yoss crée le formulaire (Google Forms), le texte est ci-dessous |
@@ -89,7 +89,7 @@ Le formulaire ne demande aucune donnée de santé.
 > - Android : avec ton compte Google, rejoins d'abord le groupe des testeurs
 >   (https://groups.google.com/g/suivibaby-testeurs, bouton « Rejoindre le groupe »), puis ouvre ce lien,
 >   appuie sur « Devenir testeur » et installe l'app : https://play.google.com/apps/testing/com.tesfa.suivibaby
-> - iPhone : installe TestFlight depuis l'App Store, puis ouvre ce lien : {LIEN_PUBLIC_TESTFLIGHT}
+> - iPhone : installe TestFlight depuis l'App Store, puis ouvre ce lien : https://testflight.apple.com/join/WP5MU3cb
 >
 > Ce que je te demande : utiliser l'app au quotidien pendant deux semaines, comme tu le ferais vraiment. Si
 > tu as un rendez-vous chez le pédiatre, essaie le rapport pour le pédiatre (il est offert). Dans trois jours,
