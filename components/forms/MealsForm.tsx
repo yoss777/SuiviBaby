@@ -6,6 +6,7 @@ import {
   ALLERGENES_OPTIONS,
   BIBERON_TYPE_OPTIONS,
   getMomentRepasFromHeure,
+  getTypeSolideForMoment,
   MOMENT_REPAS_OPTIONS,
   QUANTITE_SOLIDE_OPTIONS,
   REACTION_OPTIONS,
@@ -197,11 +198,15 @@ export function MealsForm({
   );
 
   // Solide state
+  const initialMomentRepas = editData?.momentRepas ?? getMomentRepasFromHeure(dateHeure);
+  // Nouveau repas : type proposé selon le moment (céréales au petit-déjeuner,
+  // yaourt au goûter, purée sinon), tant que l'utilisateur n'en a pas choisi un.
   const [typeSolide, setTypeSolide] = useState<SolideEvent["typeSolide"]>(
-    editData?.typeSolide ?? "puree",
+    editData?.typeSolide ?? getTypeSolideForMoment(initialMomentRepas),
   );
+  const [typeSolideDirty, setTypeSolideDirty] = useState(false);
   const [momentRepas, setMomentRepas] = useState<SolideEvent["momentRepas"]>(
-    editData?.momentRepas ?? getMomentRepasFromHeure(dateHeure),
+    initialMomentRepas,
   );
   // Tant que l'utilisateur n'a pas choisi un moment lui-même, il suit l'heure
   // du formulaire : saisir un repas oublié à 8h doit proposer petit-déjeuner.
@@ -227,6 +232,16 @@ export function MealsForm({
     typeof editData?.aime === "boolean" ? editData.aime : undefined,
   );
 
+  const applyMomentRepas = useCallback(
+    (moment: NonNullable<SolideEvent["momentRepas"]>) => {
+      setMomentRepas(moment);
+      if (!editData?.id && !typeSolideDirty) {
+        setTypeSolide(getTypeSolideForMoment(moment));
+      }
+    },
+    [editData?.id, typeSolideDirty],
+  );
+
   // +/− : un pas au relâchement, répétition accélérée à l'appui long.
   const repeatPress = useRepeatPress();
 
@@ -235,10 +250,10 @@ export function MealsForm({
       setDateHeure(nextDate);
       setDateHeureDirty(true);
       if (!editData?.id && !momentRepasDirty) {
-        setMomentRepas(getMomentRepasFromHeure(nextDate));
+        applyMomentRepas(getMomentRepasFromHeure(nextDate));
       }
     },
-    [editData?.id, momentRepasDirty],
+    [editData?.id, momentRepasDirty, applyMomentRepas],
   );
 
   // ============================================
@@ -1117,7 +1132,10 @@ export function MealsForm({
                   isSubmitting && styles.chipDisabled,
                   pressedOpacity(pressed, 0.2),
                 ]}
-                onPress={() => setTypeSolide(option.value)}
+                onPress={() => {
+                  setTypeSolide(option.value);
+                  setTypeSolideDirty(true);
+                }}
                 disabled={isSubmitting}
                 accessibilityLabel={`Type ${option.label}`}
                 accessibilityRole="button"
@@ -1172,7 +1190,7 @@ export function MealsForm({
                   pressedOpacity(pressed, 0.2),
                 ]}
                 onPress={() => {
-                  setMomentRepas(option.value);
+                  applyMomentRepas(option.value);
                   setMomentRepasDirty(true);
                 }}
                 disabled={isSubmitting}

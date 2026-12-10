@@ -115,6 +115,11 @@ const LOCATION_OPTIONS: SleepLocation[] = [
 
 const QUALITY_OPTIONS: SleepQuality[] = ["paisible", "agité", "mauvais"];
 
+// Nouveau sommeil : lit et paisible proposés par défaut (désélectionnables).
+// Une modification garde ce qui a été enregistré, même vide.
+export const DEFAULT_SLEEP_LOCATION: SleepLocation = "lit";
+export const DEFAULT_SLEEP_QUALITY: SleepQuality = "paisible";
+
 const METHODE_NEZ_OPTIONS: { value: NezMethode; label: string }[] = [
   { value: "serum", label: "Sérum physiologique" },
   { value: "mouche_bebe", label: "Mouche-bébé" },
@@ -278,10 +283,10 @@ export const RoutinesForm: React.FC<RoutinesFormProps> = ({
   );
   const [isNap, setIsNap] = useState<boolean>(editData?.isNap ?? true);
   const [location, setLocation] = useState<SleepLocation | undefined>(
-    editData?.location ?? undefined,
+    editData ? (editData.location ?? undefined) : DEFAULT_SLEEP_LOCATION,
   );
   const [quality, setQuality] = useState<SleepQuality | undefined>(
-    editData?.quality ?? undefined,
+    editData ? (editData.quality ?? undefined) : DEFAULT_SLEEP_QUALITY,
   );
   const [noteSommeil, setNoteSommeil] = useState<string>(
     editData?.type === "sommeil" ? (editData.note ?? "") : "",
@@ -394,8 +399,8 @@ export const RoutinesForm: React.FC<RoutinesFormProps> = ({
       setHeureDebut(new Date());
       setHeureFin(null);
       setIsOngoing(false);
-      setLocation(undefined);
-      setQuality(undefined);
+      setLocation(DEFAULT_SLEEP_LOCATION);
+      setQuality(DEFAULT_SLEEP_QUALITY);
       setNoteSommeil("");
     }
     setSheetType(next);
