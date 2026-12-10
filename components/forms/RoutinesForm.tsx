@@ -115,6 +115,11 @@ const LOCATION_OPTIONS: SleepLocation[] = [
 
 const QUALITY_OPTIONS: SleepQuality[] = ["paisible", "agité", "mauvais"];
 
+// Nouveau sommeil : lieu « lit » proposé par défaut (désélectionnable). La
+// qualité reste au choix de l'utilisateur (inconnue au début d'un sommeil).
+// Une modification garde ce qui a été enregistré, même vide.
+const DEFAULT_SLEEP_LOCATION: SleepLocation = "lit";
+
 const METHODE_NEZ_OPTIONS: { value: NezMethode; label: string }[] = [
   { value: "serum", label: "Sérum physiologique" },
   { value: "mouche_bebe", label: "Mouche-bébé" },
@@ -278,7 +283,7 @@ export const RoutinesForm: React.FC<RoutinesFormProps> = ({
   );
   const [isNap, setIsNap] = useState<boolean>(editData?.isNap ?? true);
   const [location, setLocation] = useState<SleepLocation | undefined>(
-    editData?.location ?? undefined,
+    editData ? (editData.location ?? undefined) : DEFAULT_SLEEP_LOCATION,
   );
   const [quality, setQuality] = useState<SleepQuality | undefined>(
     editData?.quality ?? undefined,
@@ -394,7 +399,7 @@ export const RoutinesForm: React.FC<RoutinesFormProps> = ({
       setHeureDebut(new Date());
       setHeureFin(null);
       setIsOngoing(false);
-      setLocation(undefined);
+      setLocation(DEFAULT_SLEEP_LOCATION);
       setQuality(undefined);
       setNoteSommeil("");
     }
@@ -576,9 +581,11 @@ export const RoutinesForm: React.FC<RoutinesFormProps> = ({
           heureFin: chronoDirty ? (isOngoing ? null : fin) : undefined, // null will trigger deleteField() in service
           duree: chronoDirty ? (isOngoing ? null : duree) : undefined, // null will trigger deleteField() in service
           isNap: sheetType === "nap",
-          location: location ?? undefined,
-          quality: quality ?? undefined,
-          note: noteSommeil.trim() ? noteSommeil.trim() : undefined,
+          // Champ vidé (désélectionné, note effacée) : null = suppression côté
+          // serveur. Avant, undefined était retiré et l'ancienne valeur restait.
+          location: location ?? (editData.location ? null : undefined),
+          quality: quality ?? (editData.quality ? null : undefined),
+          note: noteSommeil.trim() ? noteSommeil.trim() : (editData.note ? null : undefined),
         };
         // Remove undefined but keep null values
         const cleanedEditData = Object.fromEntries(
