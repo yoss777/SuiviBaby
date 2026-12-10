@@ -39,7 +39,7 @@ import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
 import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightEvents";
 import { useExamRemindersAllChildren } from "@/hooks/useExamRemindersAllChildren";
-import { useReminderScheduler } from "@/hooks/useReminderScheduler";
+import { lastReminderTimestamps, useReminderScheduler, type LastTimestamps } from "@/hooks/useReminderScheduler";
 import { pruneExamReminders } from "@/services/examReminderService";
 import {
   setExamRemindersSetting,
@@ -328,6 +328,10 @@ export default function HomeDashboard() {
     vitamines: { count: 0 },
     vaccins: { count: 0 },
   });
+  // Derniers événements par catégorie de rappel, calculés sur la réponse du
+  // serveur (jamais sur les statistiques, vides puis tirées du seul cache du
+  // jour au démarrage) et rattachés à leur bébé.
+  const [reminderLast, setReminderLast] = useState<{ childId: string; last: LastTimestamps } | null>(null);
 
   // S7.6 : l'accueil ne porte plus le tick à la minute (chaque widget qui
   // affiche l'heure a le sien) ; il ne suit que le changement de jour.
@@ -570,11 +574,16 @@ export default function HomeDashboard() {
     );
   }, [todayStats, recentEvents]);
 
-  // Schedule/cancel local reminder notifications based on prefs + last event timestamps
+  // Enfants accessibles (clé stable) : rappels et rappels d'examen des autres annulés.
+  const childIdsKey = babyChildren.map((c) => c.id).sort().join(",");
+
+  // Rappels locaux : seulement quand le serveur a donné les derniers événements
+  // de l'enfant affiché (ni statistiques vides, ni celles d'un autre enfant).
   useReminderScheduler(
     activeChild?.id,
     reminderPreferences,
-    todayStats,
+    reminderLast && reminderLast.childId === activeChild?.id ? reminderLast.last : null,
+    childIdsKey,
   );
 
   // Rappels d'examen des autres enfants dont on est Parent : relus et replanifiés
@@ -589,7 +598,6 @@ export default function HomeDashboard() {
 
   // Rappels d'examen des enfants qui ne sont plus accessibles : annulés.
   // Liste vide ignorée (chargement en cours ; la déconnexion annule tout).
-  const childIdsKey = babyChildren.map((c) => c.id).sort().join(",");
   useEffect(() => {
     if (!childIdsKey) return;
     pruneExamReminders(childIdsKey.split(",")).catch((e) =>
@@ -1820,6 +1828,7 @@ export default function HomeDashboard() {
       activeChild.id,
       (events) => {
         setFirestoreEvents(events);
+        setReminderLast({ childId: activeChild.id, last: lastReminderTimestamps(events) });
         serverChildRef.current = activeChild.id;
         // Journée vide : rien à fusionner, les données (vides) sont déjà justes.
         if (events.length === 0) setDataChildId(activeChild.id);
