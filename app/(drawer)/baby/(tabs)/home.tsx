@@ -178,6 +178,7 @@ interface TodayStats {
     quantity: number;
     lastTime?: string;
     lastTimestamp?: number;
+    lastAbsoluteTimestamp?: number;
   };
   sommeil: {
     count: number;
@@ -199,7 +200,7 @@ interface TodayStats {
     lastTimestamp?: number;
     lastAbsoluteTimestamp?: number;
   };
-  vitamines: { count: number; lastTime?: string; lastTimestamp?: number };
+  vitamines: { count: number; lastTime?: string; lastTimestamp?: number; lastAbsoluteTimestamp?: number };
   vaccins: { count: number; lastTime?: string; lastTimestamp?: number };
 }
 
@@ -328,6 +329,10 @@ export default function HomeDashboard() {
     vitamines: { count: 0 },
     vaccins: { count: 0 },
   });
+  // Bébé pour lequel `todayStats` a été calculé (les rappels attendent qu'il
+  // soit l'enfant actif : avant, ils partaient de statistiques vides ou de
+  // celles de l'enfant précédent).
+  const [statsChildId, setStatsChildId] = useState<string | null>(null);
 
   // S7.6 : l'accueil ne porte plus le tick à la minute (chaque widget qui
   // affiche l'heure a le sien) ; il ne suit que le changement de jour.
@@ -575,6 +580,7 @@ export default function HomeDashboard() {
     activeChild?.id,
     reminderPreferences,
     todayStats,
+    isDataLoaded && activeChild?.id != null && dataChildId === activeChild.id && statsChildId === activeChild.id,
   );
 
   // Rappels d'examen des autres enfants dont on est Parent : relus et replanifiés
@@ -2115,6 +2121,17 @@ export default function HomeDashboard() {
           )
         : null;
 
+    // Pompages et vitamines : dernier événement tous jours confondus, pour les
+    // rappels (après minuit, aucun événement du jour ≠ jamais fait).
+    const lastOf = (items: any[]) =>
+      items.length > 0
+        ? items.reduce((latest, current) =>
+            getDateTime(current.date) > getDateTime(latest.date) ? current : latest,
+          )
+        : null;
+    const lastPompageAbsolute = lastOf(excludeOptimistic(data.pompages));
+    const lastVitamineAbsolute = lastOf(excludeOptimistic(data.vitamines));
+
     const confirmedVitamines = excludeOptimistic(todayVitamines);
     const lastVitamine =
       confirmedVitamines.length > 0
@@ -2180,6 +2197,7 @@ export default function HomeDashboard() {
         quantity: pompagesQuantity,
         lastTime: formatTime(lastPompage),
         lastTimestamp: getTimestamp(lastPompage),
+        lastAbsoluteTimestamp: getTimestamp(lastPompageAbsolute),
       },
       sommeil: {
         count: todaySommeils.length,
@@ -2204,6 +2222,7 @@ export default function HomeDashboard() {
         count: todayVitamines.length,
         lastTime: formatTime(lastVitamine),
         lastTimestamp: getTimestamp(lastVitamine),
+        lastAbsoluteTimestamp: getTimestamp(lastVitamineAbsolute),
       },
       vaccins: {
         count: todayVaccins.length,
@@ -2211,7 +2230,8 @@ export default function HomeDashboard() {
         lastTimestamp: getTimestamp(lastVaccin),
       },
     });
-  }, [data, softDeletedIds]);
+    setStatsChildId(dataChildId);
+  }, [data, softDeletedIds, dataChildId]);
 
   // ============================================
   // HELPERS - UI

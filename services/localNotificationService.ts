@@ -6,7 +6,8 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { ReminderKey } from "./userPreferencesService";
 import { DIAPER_DOMAIN_EVENT_TYPES } from "./eventTypeSupport";
-import { secondsAfterQuietHours, type QuietHours } from "@/utils/quietHours";
+import { nextQuietHoursEnd, type QuietHours } from "@/utils/quietHours";
+import { captureServiceError } from "@/utils/errorReporting";
 import { reportNotificationPermission } from "@/services/notificationPermissionStore";
 
 // ============================================
@@ -89,6 +90,8 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 // SCHEDULE / CANCEL
 // ============================================
 
+const CATEGORIES: ReminderKey[] = ["repas", "pompages", "changes", "vitamines"];
+
 /**
  * Construit l'identifiant unique d'une notification de rappel.
  * Format: reminder-{childId}-{category}
@@ -112,152 +115,148 @@ export function reminderContent(childId: string, category: ReminderKey, hours: n
 }
 
 /**
- * Planifie une notification locale de rappel pour une catégorie donnée.
- *
- * Appeler après chaque création d'événement :
- *   → annule l'ancienne notif de la catégorie
- *   → planifie une nouvelle à now + thresholdHours
- *
- * @param childId      ID de l'enfant
- * @param category     Clé de rappel (repas, pompages, changes, vitamines)
- * @param thresholdHours  Nombre d'heures avant rappel (0 = désactivé)
- * @param quietHours   Heures calmes : un rappel qui tomberait dedans est décalé
- *                     à leur fin (même règle que le serveur). Absent = défaut 22:00-07:00.
+ * Heure (ms) à laquelle le rappel d'une catégorie doit sonner, ou null s'il
+ * n'en faut pas. Mêmes règles que le serveur (functions/src/notifications/reminders.js) :
+ * - seuil absent ou nul : pas de rappel ;
+ * - aucun événement connu : pas de rappel (avant : « maintenant + seuil »,
+ *   repoussé à chaque ouverture de l'app) ;
+ * - dernier événement + seuil, décalé à la fin des heures calmes s'il y tombe ;
+ * - heure déjà passée : pas de rappel local. Il a déjà sonné si ce téléphone
+ *   connaissait l'événement, sinon le serveur le renvoie (avant : un rappel
+ *   une minute après chaque ouverture de l'app tant que rien n'était saisi).
+ * Fonction pure : deux calculs sur les mêmes données donnent la même heure.
  */
-export async function scheduleReminder(
-  childId: string,
-  category: ReminderKey,
-  thresholdHours: number,
-  quietHours?: QuietHours,
-): Promise<void> {
-  const identifier = buildNotifId(childId, category);
+export function reminderFireAt(
+  thresholdHours: number | null | undefined,
+  lastEventMs: number | null | undefined,
+  quietHours: unknown,
+  nowMs: number,
+): number | null {
+  if (typeof thresholdHours !== "number" || !Number.isFinite(thresholdHours) || thresholdHours <= 0) return null;
+  if (typeof lastEventMs !== "number" || !Number.isFinite(lastEventMs)) return null;
+  // Horloge décalée (événement « dans le futur ») : jamais plus tard que maintenant + seuil.
+  const anchor = Math.min(lastEventMs, nowMs);
+  const fireAt = nextQuietHoursEnd(quietHours, anchor + thresholdHours * 3_600_000);
+  return fireAt > nowMs ? fireAt : null;
+}
 
-  // Toujours annuler l'ancienne notif de cette catégorie
-  await cancelReminder(childId, category);
+// --- File d'écriture -------------------------------------------------------
+// Toutes les écritures de rappels passent l'une après l'autre. Avant, deux
+// replanifications lancées coup sur coup (statistiques vides puis réelles à
+// l'ouverture de l'accueil) se croisaient : la plus ancienne finissait en
+// dernier et écrasait la bonne (même identifiant). Chaque demande reçoit un
+// numéro ; une demande dépassée par une plus récente n'écrit plus rien.
+let queue: Promise<void> = Promise.resolve();
+let generation = 0;
 
-  // Si threshold = 0, pas de rappel
-  if (thresholdHours <= 0) return;
+function enqueue(job: (isStale: () => boolean) => Promise<void>): Promise<void> {
+  const mine = ++generation;
+  const isStale = () => generation !== mine;
+  const run = queue.then(() => (isStale() ? undefined : job(isStale)));
+  queue = run.catch(() => {});
+  return run;
+}
 
-  const triggerSeconds = secondsAfterQuietHours(thresholdHours * 3600, quietHours);
-  await Notifications.scheduleNotificationAsync({
-    identifier,
-    content: reminderContent(childId, category, thresholdHours),
-    trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-      seconds: triggerSeconds,
-      repeats: false,
-    },
+function reportReminderError(error: unknown, operation: string, category?: ReminderKey) {
+  // Jamais l'identifiant de l'enfant dans Sentry.
+  captureServiceError(error, {
+    service: "localReminders",
+    operation,
+    ...(category ? { extra: { category } } : {}),
   });
 }
 
-/**
- * Annule la notification de rappel pour une catégorie + enfant.
- */
-export async function cancelReminder(
-  childId: string,
-  category: ReminderKey,
-): Promise<void> {
-  const identifier = buildNotifId(childId, category);
-  await Notifications.cancelScheduledNotificationAsync(identifier);
+async function cancelIds(ids: string[], operation: string): Promise<void> {
+  const results = await Promise.allSettled(
+    ids.map((id) => Notifications.cancelScheduledNotificationAsync(id)),
+  );
+  results.forEach((r) => {
+    if (r.status === "rejected") reportReminderError(r.reason, operation);
+  });
+}
+
+async function scheduledReminderIds(): Promise<string[]> {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  return scheduled
+    .map((n) => n.identifier)
+    .filter((id) => id.startsWith(`${NOTIF_ID_PREFIX}-`));
 }
 
 /**
  * Annule toutes les notifications de rappel d'un enfant.
  */
-export async function cancelAllRemindersForChild(
-  childId: string,
-): Promise<void> {
-  const categories: ReminderKey[] = [
-    "repas",
-    "pompages",
-    "changes",
-    "vitamines",
-  ];
-  await Promise.all(categories.map((cat) => cancelReminder(childId, cat)));
-}
-
-/**
- * Annule toutes les notifications de rappel (tous enfants).
- * À appeler au signOut.
- */
-export async function cancelAllReminders(): Promise<void> {
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  const reminderIds = scheduled
-    .filter((n) => n.identifier.startsWith(NOTIF_ID_PREFIX))
-    .map((n) => n.identifier);
-
-  await Promise.all(
-    reminderIds.map((id) =>
-      Notifications.cancelScheduledNotificationAsync(id),
-    ),
+export function cancelAllRemindersForChild(childId: string): Promise<void> {
+  return enqueue(() =>
+    cancelIds(CATEGORIES.map((cat) => buildNotifId(childId, cat)), "cancelChild"),
   );
 }
 
 /**
- * Re-planifie tous les rappels d'un enfant en se basant sur
- * les thresholds actuels et le dernier événement de chaque catégorie.
+ * Annule toutes les notifications de rappel (tous enfants).
+ * Déconnexion, retrait du consentement, rappels désactivés. Passe par la file :
+ * une replanification encore en attente ne peut plus les recréer ensuite.
+ */
+export function cancelAllReminders(): Promise<void> {
+  return enqueue(async () => {
+    await cancelIds(await scheduledReminderIds(), "cancelAll");
+  });
+}
+
+/**
+ * Re-planifie les rappels de l'enfant actif à partir du dernier événement de
+ * chaque catégorie. Seul l'enfant actif a des rappels locaux : ceux des autres
+ * enfants (changement d'enfant, enfant supprimé ou devenu inaccessible) sont
+ * annulés au passage.
  *
- * @param childId       ID de l'enfant
+ * Pas d'annulation avant d'écrire : planifier avec le même identifiant
+ * remplace l'ancien rappel en une seule opération.
+ *
+ * @param childId       ID de l'enfant actif
  * @param thresholds    Record<ReminderKey, number> (heures)
  * @param lastEventDates  Map catégorie → date du dernier événement (ou null)
- * @param quietHours    Heures calmes (rappels décalés à leur fin)
+ * @param quietHours    Heures calmes (absentes = défaut 22:00-07:00, comme le serveur)
  */
-export async function rescheduleAllReminders(
+export function rescheduleAllReminders(
   childId: string,
   thresholds: Record<ReminderKey, number>,
   lastEventDates: Partial<Record<ReminderKey, Date | null>>,
   quietHours?: QuietHours,
 ): Promise<void> {
-  const categories: ReminderKey[] = [
-    "repas",
-    "pompages",
-    "changes",
-    "vitamines",
-  ];
+  return enqueue(async (isStale) => {
+    const nowMs = Date.now();
+    const ownIds = new Set(CATEGORIES.map((cat) => buildNotifId(childId, cat)));
 
-  await Promise.all(
-    categories.map(async (cat) => {
-      const threshold = thresholds[cat];
-      if (!threshold || threshold <= 0) {
-        await cancelReminder(childId, cat);
-        return;
-      }
+    let others: string[] = [];
+    try {
+      others = (await scheduledReminderIds()).filter((id) => !ownIds.has(id));
+    } catch (e) {
+      reportReminderError(e, "listScheduled");
+    }
+    if (isStale()) return;
+    if (others.length > 0) await cancelIds(others, "cancelOtherChildren");
 
-      const lastDate = lastEventDates[cat];
-      if (!lastDate) {
-        // Pas d'événement récent → planifier dans threshold heures à partir de maintenant
-        await scheduleReminder(childId, cat, threshold, quietHours);
-        return;
-      }
-
-      const elapsedMs = Date.now() - lastDate.getTime();
-      const thresholdMs = threshold * 3600 * 1000;
-      const remainingMs = thresholdMs - elapsedMs;
-
-      if (remainingMs <= 0) {
-        // Déjà dépassé → notifier dans 1 minute (laisse le temps à l'app de s'ouvrir)
+    const results = await Promise.allSettled(
+      CATEGORIES.map(async (cat) => {
+        if (isStale()) return;
+        const threshold = thresholds[cat];
+        const fireAt = reminderFireAt(threshold, lastEventDates[cat]?.getTime(), quietHours, nowMs);
+        const identifier = buildNotifId(childId, cat);
+        if (fireAt === null) {
+          await Notifications.cancelScheduledNotificationAsync(identifier);
+          return;
+        }
         await Notifications.scheduleNotificationAsync({
-          identifier: buildNotifId(childId, cat),
+          identifier,
           content: reminderContent(childId, cat, threshold),
           trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-            seconds: secondsAfterQuietHours(60, quietHours),
-            repeats: false,
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: fireAt,
           },
         });
-      } else {
-        // Planifier le temps restant
-        const remainingSeconds = Math.max(60, Math.ceil(remainingMs / 1000));
-        await Notifications.scheduleNotificationAsync({
-          identifier: buildNotifId(childId, cat),
-          content: reminderContent(childId, cat, threshold),
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-            seconds: secondsAfterQuietHours(remainingSeconds, quietHours),
-            repeats: false,
-          },
-        });
-      }
-    }),
-  );
+      }),
+    );
+    results.forEach((r, i) => {
+      if (r.status === "rejected") reportReminderError(r.reason, "reschedule", CATEGORIES[i]);
+    });
+  });
 }

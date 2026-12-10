@@ -3,36 +3,33 @@
 // - les préférences changent (enabled, thresholds, heures calmes)
 // - un nouvel événement est créé (todayStats changent)
 // - l'enfant actif change
+//
+// Ne fait rien tant que les statistiques de l'enfant actif ne sont pas
+// calculées (`ready`) : avant, le premier passage, fait avec des statistiques
+// encore vides, prenait « pas encore chargé » pour « aucun événement ».
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { ReminderKey, ReminderPreferences } from "@/services/userPreferencesService";
 import {
-  cancelAllRemindersForChild,
+  cancelAllReminders,
   rescheduleAllReminders,
 } from "@/services/localNotificationService";
+import { captureServiceError } from "@/utils/errorReporting";
 
-interface LastTimestamps {
-  repas: number | null;
-  pompages: number | null;
-  changes: number | null;
-  vitamines: number | null;
-}
+type LastTimestamps = Record<ReminderKey, number | null>;
+
+const max = (...vals: (number | undefined | null)[]) =>
+  vals.reduce<number | null>((best, v) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return best;
+    return best === null || v > best ? v : best;
+  }, null);
 
 /**
- * Extracts the last event timestamp per reminder category from todayStats.
- * TodayStats structure:
- *   meals.biberons.lastTimestamp, meals.seins.lastTimestamp, meals.solides.lastTimestamp
- *   pompages.lastTimestamp
- *   mictions.lastTimestamp, selles.lastTimestamp
- *   vitamines.lastTimestamp
+ * Dernier événement de chaque catégorie de rappel, tous jours confondus
+ * (lastAbsoluteTimestamp) et pas seulement aujourd'hui : sinon, après minuit,
+ * une catégorie sans événement du jour passait pour « jamais faite ».
  */
-function extractLastTimestamps(todayStats: any): LastTimestamps {
-  const max = (...vals: (number | undefined | null)[]) =>
-    vals.reduce<number | null>((best, v) => {
-      if (v == null) return best;
-      return best === null || v > best ? v : best;
-    }, null);
-
+export function extractLastTimestamps(todayStats: any): LastTimestamps {
   return {
     repas: max(
       todayStats?.meals?.biberons?.lastTimestamp,
@@ -40,14 +37,20 @@ function extractLastTimestamps(todayStats: any): LastTimestamps {
       todayStats?.meals?.solides?.lastTimestamp,
       todayStats?.meals?.lastAbsoluteTimestamp,
     ),
-    pompages: max(todayStats?.pompages?.lastTimestamp),
+    pompages: max(
+      todayStats?.pompages?.lastTimestamp,
+      todayStats?.pompages?.lastAbsoluteTimestamp,
+    ),
     changes: max(
       todayStats?.mictions?.lastTimestamp,
       todayStats?.mictions?.lastAbsoluteTimestamp,
       todayStats?.selles?.lastTimestamp,
       todayStats?.selles?.lastAbsoluteTimestamp,
     ),
-    vitamines: max(todayStats?.vitamines?.lastTimestamp),
+    vitamines: max(
+      todayStats?.vitamines?.lastTimestamp,
+      todayStats?.vitamines?.lastAbsoluteTimestamp,
+    ),
   };
 }
 
@@ -58,44 +61,41 @@ function extractLastTimestamps(todayStats: any): LastTimestamps {
  * @param childId     ID de l'enfant actif (null si aucun)
  * @param prefs       Préférences de rappel (enabled + thresholds)
  * @param todayStats  Données du dashboard (contient lastTimestamp par type)
+ * @param ready       true quand todayStats est calculé pour cet enfant
  */
 export function useReminderScheduler(
   childId: string | null | undefined,
   prefs: ReminderPreferences,
   todayStats: any,
+  ready: boolean,
 ) {
-  const prevChildIdRef = useRef<string | null>(null);
+  const ts = extractLastTimestamps(todayStats);
 
   useEffect(() => {
-    if (!childId) return;
-
-    // Si l'enfant a changé, annuler les rappels de l'ancien
-    if (prevChildIdRef.current && prevChildIdRef.current !== childId) {
-      cancelAllRemindersForChild(prevChildIdRef.current).catch(() => {});
-    }
-    prevChildIdRef.current = childId;
+    if (!childId || !ready) return;
 
     if (!prefs.enabled) {
-      cancelAllRemindersForChild(childId).catch(() => {});
+      cancelAllReminders().catch((e) =>
+        captureServiceError(e, { service: "localReminders", operation: "cancelAllDisabled" }),
+      );
       return;
     }
 
-    const timestamps = extractLastTimestamps(todayStats);
-    const lastDates: Partial<Record<ReminderKey, Date | null>> = {};
+    const lastDates: Record<ReminderKey, Date | null> = {
+      repas: ts.repas !== null ? new Date(ts.repas) : null,
+      pompages: ts.pompages !== null ? new Date(ts.pompages) : null,
+      changes: ts.changes !== null ? new Date(ts.changes) : null,
+      vitamines: ts.vitamines !== null ? new Date(ts.vitamines) : null,
+    };
 
-    for (const cat of ["repas", "pompages", "changes", "vitamines"] as ReminderKey[]) {
-      const ts = timestamps[cat];
-      lastDates[cat] = ts ? new Date(ts) : null;
-    }
-
-    rescheduleAllReminders(
-      childId,
-      prefs.thresholds,
-      lastDates,
-      prefs.quietHours,
-    ).catch(() => {});
+    // La file du service ordonne les passages : seul le dernier écrit.
+    rescheduleAllReminders(childId, prefs.thresholds, lastDates, prefs.quietHours).catch((e) =>
+      captureServiceError(e, { service: "localReminders", operation: "reschedule" }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dépendances primitives volontaires
   }, [
     childId,
+    ready,
     prefs.enabled,
     prefs.thresholds.repas,
     prefs.thresholds.pompages,
@@ -106,16 +106,9 @@ export function useReminderScheduler(
     prefs.quietHours?.start,
     prefs.quietHours?.end,
     prefs.quietHours?.timeZone,
-    // Re-trigger when any lastTimestamp changes
-    todayStats?.meals?.biberons?.lastTimestamp,
-    todayStats?.meals?.seins?.lastTimestamp,
-    todayStats?.meals?.solides?.lastTimestamp,
-    todayStats?.meals?.lastAbsoluteTimestamp,
-    todayStats?.pompages?.lastTimestamp,
-    todayStats?.mictions?.lastTimestamp,
-    todayStats?.mictions?.lastAbsoluteTimestamp,
-    todayStats?.selles?.lastTimestamp,
-    todayStats?.selles?.lastAbsoluteTimestamp,
-    todayStats?.vitamines?.lastTimestamp,
+    ts.repas,
+    ts.pompages,
+    ts.changes,
+    ts.vitamines,
   ]);
 }
