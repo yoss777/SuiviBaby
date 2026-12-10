@@ -4,16 +4,13 @@
 // et écrasait le bon rappel (même identifiant) : rappel à « ouverture + seuil ».
 //
 // Le faux expo-notifications tient l'état de l'OS (identifiant -> demande) et
-// n'applique chaque opération qu'à sa résolution, dans l'ordre choisi par le test.
+// n'applique chaque opération qu'à sa résolution, dans l'ordre choisi par le
+// test (arrivée ou inverse).
 
 import { act, renderHook } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import { useReminderScheduler } from "@/hooks/useReminderScheduler";
-import {
-  cancelAllReminders,
-  cancelAllRemindersForChild,
-  rescheduleAllReminders,
-} from "@/services/localNotificationService";
+import { lastReminderTimestamps, useReminderScheduler } from "@/hooks/useReminderScheduler";
+import { cancelAllReminders, rescheduleAllReminders } from "@/services/localNotificationService";
 import { captureServiceError } from "@/utils/errorReporting";
 
 jest.mock("expo-notifications", () => ({
@@ -49,14 +46,15 @@ function gate(op: string, id: string, apply: () => void): Promise<void> {
 }
 
 const flush = () => act(async () => {});
-async function releaseAll() {
-  // Résout dans l'ordre d'arrivée jusqu'à épuisement (nouvelles opérations comprises).
+/** Résout les opérations en attente (nouvelles comprises), dans l'ordre d'arrivée ou l'inverse. */
+async function releaseAll(order: "fifo" | "lifo" = "fifo") {
   await flush();
-  for (let i = 0; i < 50 && pending.length; i++) {
-    const p = pending.shift()!;
+  for (let i = 0; i < 100 && pending.length; i++) {
+    const p = order === "fifo" ? pending.shift()! : pending.pop()!;
     p.resolve();
     await flush();
   }
+  if (pending.length) throw new Error("opérations encore en attente");
 }
 
 beforeEach(() => {
@@ -69,7 +67,14 @@ beforeEach(() => {
   cancel.mockImplementation((id) => gate("cancel", id, () => os.delete(id)));
   getAll.mockImplementation(() => gate("getAll", "*", () => {}).then(() => [...os.values()]));
 });
-afterEach(() => jest.useRealTimers());
+afterEach(async () => {
+  // Vide la file du service (état de module) pour le test suivant.
+  manual = false;
+  while (pending.length) pending.shift()!.resolve();
+  await flush();
+  await cancelAllReminders();
+  jest.useRealTimers();
+});
 
 /** Heure effective du rappel, quel que soit le déclencheur (DATE ou délai). */
 const fireAt = (id: string) => {
@@ -77,24 +82,28 @@ const fireAt = (id: string) => {
   if (!t) return undefined;
   return t.date ?? (typeof t.seconds === "number" ? NOW + t.seconds * 1000 : undefined);
 };
+const reminderIds = () => [...os.keys()].filter((k) => k.startsWith("reminder-")).sort();
 
 describe("service : file d'écriture", () => {
-  it("deux passages lancés coup sur coup : seul le plus récent écrit", async () => {
-    manual = true;
-    const a = rescheduleAllReminders("c", thresholds, { repas: null, changes: null }, QH);
-    const b = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS), changes: new Date(NOW - 2 * HOUR_MS) }, QH);
-    await releaseAll();
-    await Promise.all([a, b]);
-    expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
-    expect(fireAt("reminder-c-changes")).toBe(NOW + 2 * HOUR_MS);
-  });
+  it.each(["fifo", "lifo"] as const)(
+    "deux passages lancés coup sur coup (résolution %s) : le plus récent gagne",
+    async (order) => {
+      manual = true;
+      const a = rescheduleAllReminders("c", thresholds, { repas: null, changes: null }, QH);
+      const b = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS), changes: new Date(NOW - 2 * HOUR_MS) }, QH);
+      await releaseAll(order);
+      await Promise.all([a, b]);
+      expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
+      expect(fireAt("reminder-c-changes")).toBe(NOW + 2 * HOUR_MS);
+    },
+  );
 
   it("un passage dépassé pendant son attente n'écrit plus rien", async () => {
     manual = true;
-    const a = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - 3 * HOUR_MS) }, QH);
+    const a = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - 3 * HOUR_MS) }, QH, ["c"]);
     await flush();
     expect(pending.map((p) => p.op)).toEqual(["getAll"]); // a a démarré
-    const b = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
+    const b = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH, ["c"]);
     await releaseAll();
     await Promise.all([a, b]);
     expect(schedule).toHaveBeenCalledTimes(1);
@@ -108,13 +117,20 @@ describe("service : file d'écriture", () => {
     expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
   });
 
-  it("seul l'enfant actif garde des rappels : ceux des autres sont annulés", async () => {
-    os.set("reminder-old-repas", { identifier: "reminder-old-repas" });
-    os.set("exam-old", { identifier: "exam-old" });
+  it("enfants encore accessibles gardés, enfants inaccessibles annulés, examens intouchés", async () => {
+    os.set("reminder-twin-repas", { identifier: "reminder-twin-repas" });
+    os.set("reminder-gone-repas", { identifier: "reminder-gone-repas" });
+    os.set("exam-gone", { identifier: "exam-gone" });
+    await rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH, ["c", "twin"]);
+    expect(reminderIds()).toEqual(["reminder-c-repas", "reminder-twin-repas"]);
+    expect(os.has("exam-gone")).toBe(true);
+  });
+
+  it("sans liste d'enfants (chargement) : ne touche pas aux autres", async () => {
+    os.set("reminder-twin-repas", { identifier: "reminder-twin-repas" });
     await rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
-    expect(os.has("reminder-old-repas")).toBe(false);
-    expect(os.has("exam-old")).toBe(true); // rappels d'examen intouchés
-    expect(os.has("reminder-c-repas")).toBe(true);
+    expect(os.has("reminder-twin-repas")).toBe(true);
+    expect(getAll).not.toHaveBeenCalled();
   });
 
   it("déconnexion pendant un passage en attente : aucun rappel ne survit", async () => {
@@ -123,106 +139,124 @@ describe("service : file d'écriture", () => {
     const b = cancelAllReminders();
     await releaseAll();
     await Promise.all([a, b]);
-    expect([...os.keys()].filter((k) => k.startsWith("reminder-"))).toEqual([]);
+    expect(reminderIds()).toEqual([]);
   });
 
-  it("annulation d'un enfant puis replanification : la dernière demande gagne", async () => {
+  it("une annulation n'est jamais sautée par une replanification suivante", async () => {
+    os.set("reminder-old-repas", { identifier: "reminder-old-repas" });
     manual = true;
-    const a = cancelAllRemindersForChild("c");
+    const a = cancelAllReminders();
     const b = rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
     await releaseAll();
     await Promise.all([a, b]);
-    expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
+    // Annulation faite (l'ancien rappel a disparu), puis les rappels réactivés posés.
+    expect(reminderIds()).toEqual(["reminder-c-repas"]);
   });
 
-  it("une erreur native est signalée sans bloquer les passages suivants", async () => {
+  it("échec de planification : l'ancien rappel (heure fausse) est retiré et l'erreur signalée", async () => {
+    os.set("reminder-kid42-repas", { identifier: "reminder-kid42-repas", trigger: { date: 1 } });
     schedule.mockImplementationOnce(() => Promise.reject(new Error("boom")));
-    await rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
+    await rescheduleAllReminders("kid42", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
+    expect(os.has("reminder-kid42-repas")).toBe(false);
     expect(captureServiceError).toHaveBeenCalledWith(expect.any(Error), {
       service: "localReminders",
       operation: "reschedule",
       extra: { category: "repas" },
     });
     // Jamais l'identifiant de l'enfant dans Sentry.
-    expect(JSON.stringify((captureServiceError as jest.Mock).mock.calls)).not.toContain('"c"');
-    await rescheduleAllReminders("c", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
-    expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
+    expect(JSON.stringify((captureServiceError as jest.Mock).mock.calls)).not.toContain("kid42");
+    await rescheduleAllReminders("kid42", thresholds, { repas: new Date(NOW - HOUR_MS) }, QH);
+    expect(fireAt("reminder-kid42-repas")).toBe(NOW + 3 * HOUR_MS);
   });
 });
 
-describe("hook : attend les statistiques de l'enfant actif", () => {
-  const prefs = { enabled: true, thresholds, quietHours: QH };
-  const EMPTY = { meals: {}, mictions: {}, selles: {} };
-  const REAL = {
-    meals: { lastAbsoluteTimestamp: NOW - HOUR_MS },
-    mictions: { lastAbsoluteTimestamp: NOW - 2 * HOUR_MS },
-    selles: {},
-  };
+describe("lastReminderTimestamps : derniers événements depuis la réponse du serveur", () => {
+  it("prend le plus récent par catégorie, toutes dates confondues", () => {
+    const ts = (h: number) => ({ toDate: () => new Date(NOW - h * HOUR_MS) });
+    expect(
+      lastReminderTimestamps([
+        { type: "biberon", date: ts(5) },
+        { type: "tetee", date: ts(1) },
+        { type: "solide", date: ts(3) },
+        { type: "miction", date: ts(30) }, // hier
+        { type: "selle", date: ts(2) },
+        { type: "pompage", date: ts(26) },
+        { type: "vitamine", date: new Date(NOW - 20 * HOUR_MS) },
+        { type: "sommeil", date: ts(0) }, // pas une catégorie de rappel
+        { type: "biberon", date: "pas une date" },
+      ]),
+    ).toEqual({
+      repas: NOW - 1 * HOUR_MS,
+      changes: NOW - 2 * HOUR_MS,
+      pompages: NOW - 26 * HOUR_MS,
+      vitamines: NOW - 20 * HOUR_MS,
+    });
+  });
 
-  it("statistiques pas encore prêtes : aucune écriture", async () => {
-    renderHook(() => useReminderScheduler("c", prefs, EMPTY, false));
+  it("liste vide : aucune catégorie", () => {
+    expect(lastReminderTimestamps([])).toEqual({ repas: null, pompages: null, changes: null, vitamines: null });
+  });
+});
+
+describe("hook", () => {
+  const prefs = { enabled: true, thresholds, quietHours: QH };
+  const REAL = { repas: NOW - HOUR_MS, pompages: null, changes: NOW - 2 * HOUR_MS, vitamines: null };
+
+  it("derniers événements pas encore connus : aucune écriture", async () => {
+    renderHook(() => useReminderScheduler("c", prefs, null, "c"));
     await flush();
     expect(schedule).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
   });
 
-  it("scénario de l'incident : vides puis réelles, 1er passage lent -> rappel juste", async () => {
-    manual = true;
+  it("inconnus puis connus : un seul passage, avec les vraies valeurs", async () => {
     const { rerender } = renderHook(
-      ({ s, ready }: { s: any; ready: boolean }) => useReminderScheduler("c", prefs, s, ready),
-      { initialProps: { s: EMPTY, ready: true } },
+      ({ last }: { last: typeof REAL | null }) => useReminderScheduler("c", prefs, last, "c"),
+      { initialProps: { last: null as typeof REAL | null } },
     );
     await flush();
-    rerender({ s: REAL, ready: true });
-    await releaseAll();
+    rerender({ last: REAL });
+    await flush();
+    expect(getAll).toHaveBeenCalledTimes(1);
     expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
     expect(fireAt("reminder-c-changes")).toBe(NOW + 2 * HOUR_MS);
   });
 
-  it("avec le signal « prêt » : un seul passage, avec les vraies valeurs", async () => {
+  it("nouvel événement pendant un passage lent : le dernier gagne, même résolu à l'envers", async () => {
+    manual = true;
     const { rerender } = renderHook(
-      ({ s, ready }: { s: any; ready: boolean }) => useReminderScheduler("c", prefs, s, ready),
-      { initialProps: { s: EMPTY, ready: false } },
+      ({ last }: { last: typeof REAL }) => useReminderScheduler("c", prefs, last, "c"),
+      { initialProps: { last: REAL } },
     );
     await flush();
-    rerender({ s: REAL, ready: true });
-    await flush();
-    expect(getAll).toHaveBeenCalledTimes(1);
-    expect(fireAt("reminder-c-repas")).toBe(NOW + 3 * HOUR_MS);
+    rerender({ last: { ...REAL, repas: NOW - 10 * 60_000 } });
+    await releaseAll("lifo");
+    expect(fireAt("reminder-c-repas")).toBe(NOW - 10 * 60_000 + 4 * HOUR_MS);
   });
 
-  it("changement d'enfant : les rappels de l'ancien disparaissent", async () => {
+  it("changement d'enfant : l'autre enfant accessible garde ses rappels", async () => {
     const { rerender } = renderHook(
-      ({ id }: { id: string }) => useReminderScheduler(id, prefs, REAL, true),
+      ({ id }: { id: string }) => useReminderScheduler(id, prefs, REAL, "c1,c2"),
       { initialProps: { id: "c1" } },
     );
     await flush();
-    expect(os.has("reminder-c1-repas")).toBe(true);
     rerender({ id: "c2" });
     await flush();
-    expect(os.has("reminder-c1-repas")).toBe(false);
-    expect(os.has("reminder-c2-repas")).toBe(true);
+    expect(reminderIds()).toEqual(["reminder-c1-changes", "reminder-c1-repas", "reminder-c2-changes", "reminder-c2-repas"]);
   });
 
-  it("rappels désactivés : tout est annulé", async () => {
+  it("enfant retiré de la liste : ses rappels disparaissent", async () => {
+    os.set("reminder-gone-repas", { identifier: "reminder-gone-repas" });
+    renderHook(() => useReminderScheduler("c", prefs, REAL, "c"));
+    await flush();
+    expect(os.has("reminder-gone-repas")).toBe(false);
+  });
+
+  it("rappels désactivés : tout est annulé, même sans données", async () => {
     os.set("reminder-c-repas", { identifier: "reminder-c-repas" });
-    renderHook(() => useReminderScheduler("c", { ...prefs, enabled: false }, REAL, true));
+    os.set("reminder-twin-repas", { identifier: "reminder-twin-repas" });
+    renderHook(() => useReminderScheduler("c", { ...prefs, enabled: false }, null, "c"));
     await flush();
-    expect(os.size).toBe(0);
-  });
-
-  it("pompages et vitamines : le dernier événement d'un jour précédent compte", async () => {
-    const t = { ...thresholds, pompages: 4, vitamines: 24 };
-    renderHook(() =>
-      useReminderScheduler(
-        "c",
-        { ...prefs, thresholds: t },
-        { pompages: { lastAbsoluteTimestamp: NOW - HOUR_MS }, vitamines: { lastAbsoluteTimestamp: NOW - 20 * HOUR_MS } },
-        true,
-      ),
-    );
-    await flush();
-    expect(fireAt("reminder-c-pompages")).toBe(NOW + 3 * HOUR_MS);
-    expect(fireAt("reminder-c-vitamines")).toBe(NOW + 4 * HOUR_MS);
+    expect(reminderIds()).toEqual([]);
   });
 });

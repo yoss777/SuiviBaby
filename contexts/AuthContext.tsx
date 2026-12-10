@@ -372,7 +372,10 @@ export function AuthProvider({
       await cancelAllExamReminders().catch((e) =>
         captureServiceError(e, { service: "examReminders", operation: "cancelAllOnSignOut" }),
       );
-      await cancelAllReminders();
+      // Échec signalé sans interrompre la déconnexion (jetons, signOut).
+      await cancelAllReminders().catch((e) =>
+        captureServiceError(e, { service: "localReminders", operation: "cancelAllOnSignOut" }),
+      );
       // Exports (health data) must not outlive the session on a shared device.
       // Best effort: cleanupStaleExports never throws, the catch is defensive.
       await cleanupStaleExports(0).catch(() => {});

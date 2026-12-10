@@ -105,18 +105,18 @@ describe("useReminderScheduler", () => {
   afterEach(() => jest.useRealTimers());
 
   const prefs = (quietHours: ReturnType<typeof paris>, over = {}) => ({ enabled: true, thresholds, quietHours, ...over });
-  const stats = (repasTs?: number) => ({ meals: { lastAbsoluteTimestamp: repasTs } });
+  const last = (repas: number | null) => ({ repas, pompages: null, changes: null, vitamines: null });
   const flush = () => act(async () => {});
 
   it("passe les heures calmes au planificateur", async () => {
-    renderHook(() => useReminderScheduler("c", prefs(paris()), stats(NOW - HOUR_MS), true));
+    renderHook(() => useReminderScheduler("c", prefs(paris()), last(NOW - HOUR_MS), "c"));
     await flush();
     expect(dateOf()).toBe(Date.parse("2026-06-16T05:00:00Z"));
   });
 
   it("replanifie quand les heures calmes changent", async () => {
     const { rerender } = renderHook(
-      ({ qh }: { qh: ReturnType<typeof paris> }) => useReminderScheduler("c", prefs(qh), stats(NOW - HOUR_MS), true),
+      ({ qh }: { qh: ReturnType<typeof paris> }) => useReminderScheduler("c", prefs(qh), last(NOW - HOUR_MS), "c"),
       { initialProps: { qh: paris() } },
     );
     await flush();
