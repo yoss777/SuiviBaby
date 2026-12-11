@@ -4,6 +4,26 @@
 > date dès qu'une action avance ; ajouter toute nouvelle échéance ici.
 >
 > Statuts : ⏳ à faire · 🔄 en cours · ✅ fait · ⛔ bloqué
+>
+> Dernière mise à jour : 2026-12-11 (ordre de travail de Yoss, versions 1.0.29 à 1.0.34).
+
+## Ordre de travail (décidé par Yoss le 2026-12-11)
+
+**Tout de suite, dans cet ordre**
+
+1. **RevenueCat** : clés de production (R1), accès promotionnel (3.1), achat à vie et essai dans les stores (3.4), « Restaurer mes achats » depuis un autre compte (3.5). Débloque les tests d'achat sur les deux téléphones.
+2. **Bloc « En cours » sur l'accueil (P1)**, avec le vrai découpage Sommeil / Hygiène du formulaire des routines.
+3. **Boutons du petit widget iPhone (P2).**
+
+**Ensuite**
+
+4. Médiateur CM2C (2.2) : après l'adhésion de Yoss, remplir CGU et mentions, retirer le lien ODR, déployer le site (2.4).
+5. Prix et durée d'essai (O1) : le plan dit 24,99 € et 14 jours, l'app et le site 29,99 € et 7 jours. Expertise relancée le 11/12 (board, cellules, ECC, recherche web) : `docs/strategie/board-prix/`.
+6. AIPD ; relecture des messages santé par un soignant (A5) ; test de restauration des sauvegardes (A7) ; événement de test Sentry (A6) ; secrets Apple réels pour la révocation ; suppression de compte testée avec de vrais comptes Google et Apple (A4).
+
+**Puis les PR ouvertes** : #140 (App Check imposé, S4), #128 (règle des invitations, R15, après adoption de la 1.0.25), #154 (retrait des règles de transition ≤ 1.0.9) ; mises à jour de dépendances #152, #131, #82, #66, #65.
+
+**En parallèle** : 12 testeurs Android atteints le 10/12 vers 11 h ; les 14 jours de test fermé finissent vers le 24/12, puis demande d'accès à la production (sur accord de Yoss). Suppression du bucket US (1.9) le 16/12. Test des rappels de la 1.0.34 sur téléphone (Yoss).
 
 ## 0. Revue ECC du 2026-11-19 : ce qui reste réellement
 
@@ -20,9 +40,9 @@ lignes étaient périmées : S6 (fiabilité, 6.1-6.9), S14 (TRANSFER), A4, 4.5 e
 | R2 | ✅ 1.0.24 (à vérifier avec un abonnement test annulé, et un achat à vie) — Abonnement expiré encore vu Premium dans le repli Firestore et le cache (7 j). Corrigé : même règle que le serveur, `expiresAt` gardé dans la copie locale, retour en gratuit à l'échéance app ouverte ; achat à vie reconnu comme actif | S | `utils/premiumEntitlement.ts`, `services/revenueCatService.ts` (`getStatusFromCustomerInfo`), `contexts/PremiumContext.tsx` |
 | R3 | ✅ corrigé sur la branche 1.0.24, en ligne après fusion et déploiement du site — Site faux par rapport à l'offre. Aligné sur l'écran Premium de l'app : partage illimité gratuit pour tous (plus « 2 co-parents »), Premium « jusqu'à 50 commandes vocales par jour » (plus « illimitées »), « Partage illimité » retiré du Premium, badge « Le plus choisi » retiré (aucune donnée), « Sombre la nuit » réglable ; FAQ et données structurées alignées. Rapport PDF gardé (1 en gratuit, illimité en Premium : exact) | S | `public/index.html` (tarifs, FAQ, partage, JSON-LD) |
 | R4 | App Check non imposé en production. Mesure du 22/11 (Cloud Logging, croisé avec l'agent HTTP des requêtes) : 233 appels sur 479 sans preuve depuis le 15/11. Cause iOS : 210 appels sur 210 sans preuve depuis le 7/11, sur tous les builds ; Team ID absent (renseigné le 22/11), droit App Attest absent (1.0.26) et App Check natif désactivé par `app.config.js` sur le runner iOS (corrigé en 1.0.27). Android 1.0.26 : `VERIFIED` sur le Samsung ; 6 anciens échecs restent à expliquer. 1.0.27 `VERIFIED` sur iPhone et Samsung le 22/11. Décision de Yoss du 22/11 : toutes les fonctions sauf trois exceptions, sans Firestore ni Storage, après la check-list de l'ADR 0002. Répétition du 24/11 faite (PR #137, retour arrière 2d8237b) ; suivi des refus en place (`scripts/appCheckRefusals.mjs`) | S (feu vert Yoss) | S4 |
-| R5 | Rapport pédiatre (décision A du 11/11) : cadrage v2 du 03/12 (`docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md`, critique ECC à 10,8/20 intégrée) ; 1.0.29 visée le 18/12, lancement en douceur le 07/01 | L | Conditionne O2, O3, O4, P2 du plan stratégique |
+| R5 | ✅ livré en 1.0.29 à 1.0.32 (PDF marqué SuiviBaby en 1.0.32, 3 relances en 7 jours en 1.0.31) — Rapport pédiatre (décision A du 11/11) : cadrage v2 du 03/12 (`docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md`, critique ECC à 10,8/20 intégrée) ; 1.0.29 visée le 18/12, lancement en douceur le 07/01 | L | Conditionne O2, O3, O4, P2 du plan stratégique |
 | R6 | Mesure « rapport → essai » (O3) : **instrumentée côté serveur le 08/12** (`docs/strategie/MESURE_O3.md`, agrégat hebdomadaire `metrics_weekly`, aidants par foyer inclus ; premier chiffre utile vers le 16/02/2027). Reste : liens `ref` par canal (M1) | M | Sans SDK d'analyse dans l'app ; registre RGPD à compléter par Yoss |
-| R7 | Essai proposé à J-5 d'un examen (O2) | L | Aucun calendrier des examens dans le code |
+| R7 | Essai proposé à J-5 d'un examen (O2). Calendrier des 20 examens avec rappel J-3 livré en 1.0.30 (PR #150, #153, #157) ; l'essai à J-5 reste à coder après le 02/02 (gel des fonctions) | M | `docs/strategie/board-examens/` |
 | R8 | Prédictions (porte P1 du 18/12) | M à L | Aucune prédiction avec fourchette dans le code : construire ou retirer de l'offre (décision Yoss) |
 
 **Code — reste de la recette 1.0.22 et du widget**
@@ -34,9 +54,9 @@ lignes étaient périmées : S6 (fiabilité, 6.1-6.9), S14 (TRANSFER), A4, 4.5 e
 | R11 | ✅ 1.0.24 — Bandeau « Pas de connexion internet » qui clignote à l'ouverture : venait de `components/ui/OfflineBanner.tsx`, jamais monté (code mort), supprimé. Le bandeau réellement affiché est « Hors ligne » dans `app/(drawer)/_layout.tsx`, qui ne s'affiche que si le téléphone est sûr d'être hors ligne (pas de clignotement) | S | `app/(drawer)/_layout.tsx:188` |
 | R12 | ✅ 1.0.24 — Durée enregistrée arrondie, chrono tronqué : minutes entières (`Math.floor`), comme le chrono | S | `hooks/useStopTimedEventWithUndo.ts` (`Math.floor`) |
 | R13 | ✅ 1.0.24 (à vérifier police au maximum) — Boutons du formulaire Température coupés en très grande police : pied des 8 formulaires sur une ligne (réduit si besoin), signes − et + plafonnés ×1,4 | S | `SoinsForm.tsx` |
-| R14 | 🟡 PR ouverte (fonctions, déployées à la fusion) — Écritures live/nursing toutes « urgentes », sans limite de débit. Corrigé : par enfant, 5 s au moins entre deux envois urgents (une rafale = un envoi urgent différé avec l'état récent), urgence héritée par la saisie qui prend la main, 60 urgents par fenêtre d'une heure (au-delà : normal sur Android, iPhone inchangé). Détail : `docs/strategie/widget/LOT5_JALON4_PERF.md` § R14 | M | `functions/src/widget/fanout.js` (`claimUrgentSlot`, `sendUrgent`) |
-| R15 | 🟡 1.0.25 en deux temps — Règle `invitations` sans `email_verified`. 1) 1.0.25 : l'app ne cherche plus les invitations par une adresse non vérifiée, et une recherche refusée n'efface plus les invitations liées au compte (sans cela, la règle aurait vidé la liste des invitations dans la 1.0.24 des comptes non vérifiés). 2) Règle (branche `fix/r15-invitation-rules`) : à fusionner quand la 1.0.25 est installée par tous (`app_config` minVersion ≥ 1.0.25) | S | `services/childSharingService.ts` (`canQueryByEmail`) ; `firestore.rules` (`emailMatches`) |
-| R16 | Retrait du bucket photos US et des miroirs (1.8, le 02/12) puis règles de transition (12.7 du plan d'audit, le 07/12) | M | `utils/photoStorage.ts:14,16` |
+| R14 | ✅ en production, bilan du 23/11 : 19 urgents sur 19 envoyés, 0 erreur — Écritures live/nursing toutes « urgentes », sans limite de débit. Corrigé : par enfant, 5 s au moins entre deux envois urgents (une rafale = un envoi urgent différé avec l'état récent), urgence héritée par la saisie qui prend la main, 60 urgents par fenêtre d'une heure (au-delà : normal sur Android, iPhone inchangé). Détail : `docs/strategie/widget/LOT5_JALON4_PERF.md` § R14 | M | `functions/src/widget/fanout.js` (`claimUrgentSlot`, `sendUrgent`) |
+| R15 | 🟡 PR #128 ouverte — 1.0.25 en deux temps — Règle `invitations` sans `email_verified`. 1) 1.0.25 : l'app ne cherche plus les invitations par une adresse non vérifiée, et une recherche refusée n'efface plus les invitations liées au compte (sans cela, la règle aurait vidé la liste des invitations dans la 1.0.24 des comptes non vérifiés). 2) Règle (branche `fix/r15-invitation-rules`) : à fusionner quand la 1.0.25 est installée par tous (`app_config` minVersion ≥ 1.0.25) | S | `services/childSharingService.ts` (`canQueryByEmail`) ; `firestore.rules` (`emailMatches`) |
+| R16 | 🔄 Miroirs retirés le 02/12 (1.8) ; suppression du bucket US le 16/12 (1.9) ; règles de transition ≤ 1.0.9 : PR #154 ouverte (12.7 du plan d'audit) | M | `utils/photoStorage.ts:14,16` |
 | R17 | Captures du site avec l'app actuelle (2.5) | M | images inchangées depuis le 30/10 |
 | R18 | Workload Identity Federation au lieu de `GCP_SA_KEY` (11.7 du plan d'audit) | M | `.github/workflows/deploy-functions.yml:7-19` |
 | R19 | Lien du site dans les partages de célébration : code prêt en 1.0.24 (`buildShareMessage`, `SHARE_APP_URL`), coupé par la constante `SHARE_INCLUDE_APP_LINK` (`constants/app.ts`). Activer = ajouter l'adresse du site en dernière ligne du message partagé : passer la constante à `true` dans la version de MEP (2/2/2027) une fois les fiches stores publiques et la page d'accueil corrigée (R3). Avis board + ECC du 20/11 : 7 « oui sous conditions », 13,9/20 ; lien = `https://suivibaby.com`, sans code parrain (décision de Yoss), prénom gardé | S | `services/milestoneCelebrationService.ts`, `constants/app.ts` |
@@ -49,17 +69,7 @@ lignes étaient périmées : S6 (fiabilité, 6.1-6.9), S14 (TRANSFER), A4, 4.5 e
 d'effacement des widgets restés en consentement 2.2, A4 avec de vrais comptes
 Google et Apple.
 
-**Décisions et actions de Yoss** : médiateur CM2C (2.2, puis site 2.4) ;
-prix et durée d'essai (O1 : le plan dit 24,99 € / 14 j, l'app et le site
-29,99 € / 7 j) ; widget gratuit ou Premium ; historique 90 jours ; gel du
-périmètre (P3) ; activation iOS du widget en direct ; minConsentVersion 2.3
-après la politique en ligne ; AIPD et garanties de transfert Expo ; test de
-restauration des sauvegardes (A7) ; événement de test Sentry (A6) ; secrets
-Apple réels ; relecture pédiatre (A5) ; réglages RevenueCat et stores
-(3.1, 3.4, 3.5).
-
-**Hors priorité (après le 2/2/2027)** : bloc « En cours » (P1), boutons du
-petit widget iPhone (P2), découpage du formulaire des routines.
+**Décisions et actions de Yoss** : voir « Ordre de travail » en tête. Restent aussi : widget gratuit ou Premium ; historique 90 jours ; activation iOS du widget en direct ; minConsentVersion 2.3 après la politique en ligne ; garanties de transfert Expo.
 
 ## 1. Migration des photos vers l'UE
 
@@ -154,12 +164,12 @@ Rapport complet (P0, P1, P2, feuille de route) : [AUDIT_COMPLET_2026-11.md](AUDI
 | A6 | Sentry en production : filtrage des données de santé, DSN EAS, source maps, release/dist | 2026-11-12 | Claude / Yoss (DSN) | D3 | Événement de test reçu, sans donnée de santé | 🔄 DSN (UE) et jeton dans EAS, source maps activées (PR #14) ; événement de test à la prochaine version |
 | A7 | Sauvegardes Firestore + protection contre la suppression + alertes serveur et budget | 2026-11-19 | Yoss (gcloud) / Claude | D1 | Sauvegarde visible, restauration testée, alerte de test reçue | 🔄 Sauvegardes 7 j / 30 j, protection, 3 alertes e-mail, budget 25 €/mois en place ; test de restauration après la 1ʳᵉ sauvegarde |
 
-## 4 quinquies. Après la MEP — pistes produit validées
+## 4 quinquies. Pistes produit validées (avancées le 11/12)
 
 | # | Action | Échéance | Qui | Dépend de | Contrôle | Statut |
 |---|---|---|---|---|---|---|
-| P1 | Accueil : bloc « En cours » en haut, qui regroupe toutes les sessions actives (tétée, sieste, balade) et n'apparaît que s'il y en a une ; les cartes Sommeil et Balade du bas restent les boutons de démarrage. Avis ECC (UX et architecture, 2026-11-17) : ne pas le faire avant la MEP ; un composant partagé `ActiveSessionCard`, à faire avec le découpage Sommeil / Hygiène des formulaires ; annoncer l'apparition du bloc aux lecteurs d'écran | après le 2/2/2027 | Claude | MEP | Une tétée et une sieste en cours apparaissent côte à côte en haut ; rien quand aucune session ; lecteur d'écran annonce le bloc | ⏳ |
-| P2 | Petit widget iPhone : reconnaître le ■ touché (boutons interactifs iOS 17+, patch natif d'expo-widgets : intent qui ouvre l'app avec le bon lien). Aujourd'hui l'app demande « Arrêter quelle session ? » | v1.1 | Claude | MEP | Prototype iOS 18 sur appareil, puis iOS 17 | ⏳ |
+| P1 | 🔄 avancé par Yoss le 11/12 (rang 2 de l'ordre de travail) — Accueil : bloc « En cours » en haut, qui regroupe toutes les sessions actives (tétée, sieste, balade) et n'apparaît que s'il y en a une ; les cartes Sommeil et Balade du bas restent les boutons de démarrage. Avis ECC (UX et architecture, 2026-11-17) : ne pas le faire avant la MEP ; un composant partagé `ActiveSessionCard`, à faire avec le découpage Sommeil / Hygiène des formulaires ; annoncer l'apparition du bloc aux lecteurs d'écran | après RevenueCat | Claude | — | Une tétée et une sieste en cours apparaissent côte à côte en haut ; rien quand aucune session ; lecteur d'écran annonce le bloc | ⏳ |
+| P2 | avancé par Yoss le 11/12 (rang 3) — Petit widget iPhone : reconnaître le ■ touché (boutons interactifs iOS 17+, patch natif d'expo-widgets : intent qui ouvre l'app avec le bon lien). Aujourd'hui l'app demande « Arrêter quelle session ? » | après P1 | Claude | — | Prototype iOS 18 sur appareil, puis iOS 17 | ⏳ |
 
 ## 5. Décisions en attente (questions détaillées)
 
@@ -334,3 +344,8 @@ Rapport complet (P0, P1, P2, feuille de route) : [AUDIT_COMPLET_2026-11.md](AUDI
 | 2026-11-02 | `app_config/latest_version` : latestVersion 1.0.6 (invitation à mettre à jour), minVersion 1.0.0, lien App Store corrigé (id6773195663) |
 | 2026-11-02 | **Mise à jour forcée** : minVersion 1.0.6 (écrit à 05:42 UTC). Calendrier avancé : 1.7 au 9 nov., 1.8 au 2 déc., 1.9 au 16 déc. |
 | 2026-11-02 | Vérifications : aucune sauvegarde Firestore (PITR et protection désactivés), corbeille Storage 7 j, AssemblyAI en US, DSN Sentry introuvable dans les builds → questions D1 à D10 (section 5) |
+| 2026-12-07 | 1.0.30 et 1.0.31 : calendrier des examens (R7), rapport offert 3 fois en 7 jours, rappels d'examens pour tous les enfants |
+| 2026-12-08 | 1.0.32 : PDF du rapport marqué SuiviBaby ; mesure « rapport → essai » (O3) instrumentée côté serveur |
+| 2026-12-09 | 1.0.33 : lignes du journal qui disparaissaient ; kit de recrutement des parents testeurs |
+| 2026-12-10 | 1.0.34 (iOS build 67 TestFlight, Android 47 en Alpha) : rappels qui partaient à une mauvaise heure (#167), valeurs proposées pour les solides et le sommeil (#168). 12 testeurs Android atteints vers 11 h (fin des 14 jours vers le 24/12) |
+| 2026-12-11 | Ordre de travail de Yoss : RevenueCat, puis P1 avec le découpage Sommeil / Hygiène, puis P2 ; expertise prix relancée |
