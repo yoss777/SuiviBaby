@@ -159,6 +159,15 @@
       $$("[data-sub-monthly]").forEach(function (el) {
         el.textContent = el.getAttribute("data-sub-" + period);
       });
+      // Une seule annonce complète (prix, unité, conditions) pour les lecteurs d'écran.
+      let price = $("[data-price-monthly]");
+      let sub = $("[data-sub-monthly]");
+      let status = $("[data-billing-status]");
+      if (status && price && sub) {
+        status.textContent = "Premium " + (period === "annual" ? "annuel" : "mensuel") + " : " +
+          price.getAttribute("data-price-" + period) + (period === "annual" ? " par an, " : " par mois, ") +
+          sub.getAttribute("data-sub-" + period) + ".";
+      }
     });
   });
 

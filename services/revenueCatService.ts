@@ -14,11 +14,11 @@ import { captureServiceError } from "@/utils/errorReporting";
 // CONFIG
 // ============================================
 
-// Clés RevenuCat par plateforme
-// TODO: remplacer par les vraies clés quand les apps seront créées dans App Store Connect / Google Play Console
+// Clés SDK publiques RevenueCat (projet SuiviBaby, apps créées le 17/12/2026).
+// Elles sont faites pour être embarquées dans l'app ; la clé secrète sk_ ne doit jamais être ici.
 const RC_API_KEYS: Record<string, string> = {
-  ios: "appl_PLACEHOLDER", // Remplacer par la clé iOS RevenuCat
-  android: "goog_PLACEHOLDER", // Remplacer par la clé Android RevenuCat
+  ios: "appl_EeoPuHswMjOgYjPafgkiJUixXsT",
+  android: "goog_FXjgAWuDzAhYKLkFmcBNVlzOZXd",
   test: "test_BHbHbhlPMXdgMEKwlhISZchIPkO", // Test Store (simulateur uniquement)
 };
 
@@ -52,13 +52,15 @@ export function initRevenueCat(userId?: string): Promise<void> {
   if (isInitialized) return Promise.resolve();
   if (initPromise) return initPromise;
 
-  initPromise = (async () => {
+  // Sans await dans le corps, un échec se produit pendant l'appel : remettre
+  // initPromise à null dans le catch était aussitôt écrasé et bloquait toute
+  // nouvelle tentative jusqu'au redémarrage. On le libère après coup.
+  const attempt = (async (): Promise<boolean> => {
     try {
       const apiKey = getApiKey();
       if (!apiKey) {
         console.warn("[RevenueCat] No valid API key for this platform — skipping init");
-        isInitialized = false;
-        return;
+        return false;
       }
 
       if (__DEV__) {
@@ -71,12 +73,16 @@ export function initRevenueCat(userId?: string): Promise<void> {
       });
 
       isInitialized = true;
+      return true;
     } catch (error) {
       console.error("[RevenueCat] Init failed:", error);
       captureServiceError(error, { service: "revenueCat", operation: "initRevenueCat" });
-      initPromise = null;
+      return false;
     }
   })();
+  initPromise = attempt.then((ok) => {
+    if (!ok) initPromise = null;
+  });
 
   return initPromise;
 }

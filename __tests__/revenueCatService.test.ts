@@ -84,6 +84,35 @@ describe("revenueCatService", () => {
       );
     });
 
+    it.each([
+      ["ios", /^appl_/],
+      ["android", /^goog_/],
+    ])("release build on %s uses its own public SDK key, never a secret one", async (os, prefix) => {
+      const g = global as unknown as { __DEV__: boolean };
+      const prevDev = g.__DEV__;
+      const prevOs = Platform.OS;
+      g.__DEV__ = false;
+      Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+      try {
+        await revenueCatService.initRevenueCat();
+        const { apiKey } = mockPurchases.configure.mock.calls[0][0];
+        expect(apiKey).toMatch(prefix);
+        expect(apiKey).not.toMatch(/PLACEHOLDER|^sk_/);
+      } finally {
+        g.__DEV__ = prevDev;
+        Object.defineProperty(Platform, "OS", { value: prevOs, configurable: true });
+      }
+    });
+
+    it("retries the init after a failure", async () => {
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("SDK init failed");
+      });
+      await revenueCatService.initRevenueCat();
+      await revenueCatService.initRevenueCat();
+      expect(mockPurchases.configure).toHaveBeenCalledTimes(2);
+    });
+
     it("should be a singleton — second call does nothing", async () => {
       await revenueCatService.initRevenueCat();
       await revenueCatService.initRevenueCat();
@@ -475,16 +504,13 @@ describe("revenueCatService", () => {
     });
 
     it("returns null, without calling the SDK, when RevenueCat is not configured", async () => {
-      const g = globalThis as unknown as { __DEV__: boolean };
-      const previousDev = g.__DEV__;
-      g.__DEV__ = false; // release build: the placeholder key is refused
-      try {
-        const result = await revenueCatService.restorePurchases();
-        expect(result).toBeNull();
-        expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
-      } finally {
-        g.__DEV__ = previousDev;
-      }
+      // Les vraies clés publiques sont en place : on simule un SDK qui refuse de se configurer.
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("configure failed");
+      });
+      const result = await revenueCatService.restorePurchases();
+      expect(result).toBeNull();
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
     });
   });
 

@@ -4,7 +4,12 @@ import { act, render, waitFor } from "@testing-library/react-native";
 import React from "react";
 import { Text } from "react-native";
 
-import { entitledTier, isEntitledSubscription, msUntilEntitlementEnds } from "@/utils/premiumEntitlement";
+import {
+  entitledTier,
+  isEntitledSubscription,
+  mergeSubscriptionSources,
+  msUntilEntitlementEnds,
+} from "@/utils/premiumEntitlement";
 
 const NOW = Date.parse("2026-11-20T12:00:00Z");
 const PAST = "2026-11-19T12:00:00Z";
@@ -139,5 +144,74 @@ describe("PremiumContext : abonnement échu", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// ---------- Fusion RevenueCat + Firestore (clés RevenueCat de production) ----------
+describe("mergeSubscriptionSources", () => {
+  const free = { tier: "free", status: "active", billingPeriod: "unknown" } as const;
+  const rcPremium = { tier: "premium", status: "active", billingPeriod: "annual" } as const;
+  const fsManual = { tier: "premium", status: "active", billingPeriod: "unknown" } as const;
+
+  it("un « free » RevenueCat n'efface pas un droit Firestore ouvert (parrainage, manuel)", () => {
+    expect(mergeSubscriptionSources(free, fsManual, NOW)).toBe(fsManual);
+  });
+  it("RevenueCat l'emporte quand il accorde le droit", () => {
+    expect(mergeSubscriptionSources(rcPremium, fsManual, NOW)).toBe(rcPremium);
+    expect(mergeSubscriptionSources(rcPremium, null, NOW)).toBe(rcPremium);
+  });
+  it("droit Firestore échu : RevenueCat décide", () => {
+    const fsEchu = { tier: "premium", status: "cancelled", expiresAt: PAST, billingPeriod: "monthly" } as const;
+    expect(mergeSubscriptionSources(free, fsEchu, NOW)).toBe(free);
+  });
+  it("aucune source : null", () => {
+    expect(mergeSubscriptionSources(null, null, NOW)).toBeNull();
+  });
+});
+
+describe("PremiumContext avec RevenueCat actif", () => {
+  const rc = jest.requireMock("@/services/revenueCatService");
+  let store: Record<string, string>;
+  beforeEach(() => {
+    store = {};
+    AsyncStorage.getItem.mockImplementation((k: string) => Promise.resolve(store[k] ?? null));
+    AsyncStorage.setItem.mockImplementation((k: string, v: string) => {
+      store[k] = v;
+      return Promise.resolve();
+    });
+    jest.spyOn(Date, "now").mockReturnValue(NOW);
+    rc.loginRevenueCat.mockImplementation(() => Promise.resolve({ fake: true }));
+    rc.getStatusFromCustomerInfo.mockReturnValue("active");
+    rc.getBillingPeriodFromCustomerInfo.mockReturnValue("unknown");
+    rc.getExpiresAtFromCustomerInfo.mockReturnValue(null);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    rc.loginRevenueCat.mockImplementation(() => Promise.resolve(null));
+  });
+
+  it("compte Premium attribué dans Firestore, sans achat : reste Premium", async () => {
+    rc.getTierFromCustomerInfo.mockReturnValue("free");
+    mockSubDoc = { tier: "premium", status: "active" };
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await waitFor(() => expect(rc.loginRevenueCat).toHaveBeenCalled());
+    await act(async () => {});
+    expect(ctx.isPremium).toBe(true);
+  });
+
+  it("achat en store, document Firestore pas encore écrit : Premium", async () => {
+    rc.getTierFromCustomerInfo.mockReturnValue("premium");
+    mockSubDoc = null;
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await waitFor(() => expect(ctx.isPremium).toBe(true));
+  });
+
+  it("compte historique : la copie locale garde grandfathered", async () => {
+    rc.getTierFromCustomerInfo.mockReturnValue("free");
+    mockSubDoc = { tier: "free", status: "grandfathered", grandfathered: true };
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await waitFor(() => expect(ctx.isGrandfathered).toBe(true));
+    await act(async () => {});
+    expect(JSON.parse(store["@suivibaby_premium_cache"]).grandfathered).toBe(true);
   });
 });
