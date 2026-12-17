@@ -9,12 +9,14 @@ const { HttpsError } = require("firebase-functions/v2/https");
  * @param {FirebaseFirestore.Firestore} db
  * @param {string} uid
  * @param {string} bucket - Nom du bucket (ex: "transcribe", "events", "delete")
- * @param {number} maxPerMinute
+ * @param {number} maxPerMinute - Plafond sur la fenêtre (une minute par défaut)
+ * @param {object} [extraFields] - Champs écrits dans la même transaction
+ * @param {number} [windowMs] - Durée de la fenêtre glissante (60 s par défaut)
  */
-async function checkRateLimit(db, uid, bucket, maxPerMinute, extraFields = undefined) {
+async function checkRateLimit(db, uid, bucket, maxPerMinute, extraFields = undefined, windowMs = 60 * 1000) {
   const rateLimitRef = db.doc(`rate_limits/${uid}`);
   const now = Date.now();
-  const oneMinuteAgo = now - 60 * 1000;
+  const oneMinuteAgo = now - windowMs;
   const bucketKey = `${bucket}_timestamps`;
 
   // Lecture + écriture dans une transaction : sans elle, N appels parallèles

@@ -778,5 +778,22 @@
       "consumeAppCheckToken": false,
       "cors": "default"
     }
+  },
+  "withdrawalRequest": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 30,
+    "maxInstances": 5,
+    "concurrency": 20,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "httpsTrigger": {}
   }
 }

@@ -116,3 +116,7 @@ exports.onWidgetConsentChanged = widgetWipe.onWidgetConsentChanged;
 // hors ligne ou forcée, surtout sur iPhone.
 const notificationsDeviceToken = require("./src/notifications/deviceToken");
 exports.revokeDeviceToken = notificationsDeviceToken.revokeDeviceToken;
+// Fonction de rétractation (art. L221-21 du Code de la consommation) : page
+// https://suivibaby.com/retractation, réécriture Hosting /api/retractation.
+const legalWithdrawal = require("./src/legal/withdrawal");
+exports.withdrawalRequest = legalWithdrawal.withdrawalRequest;

@@ -11,7 +11,7 @@ describe("firestore.indexes.json", () => {
   it.each([
     "consent_records", "notification_history", "recap_history", "webhook_logs",
     "pending_assemblyai_deletes", "deleted_idem", "revenuecat_webhook_events",
-    "voice_transcribe_cache", "adminAuditLog",
+    "voice_transcribe_cache", "adminAuditLog", "withdrawalRequests",
   ])("declares a TTL on %s.expireAt", (collection) => {
     expect(ttlCollections).toContain(`${collection}.expireAt`);
   });

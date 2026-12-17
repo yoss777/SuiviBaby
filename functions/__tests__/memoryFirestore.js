@@ -60,6 +60,11 @@ function memoryStore(initial, { txRetries = 0, beforeRetry } = {}) {
         docs.set(p, { ...(docs.get(p) || {}), ...picked });
       } else docs.set(p, opts?.merge ? applyPatch(docs.get(p), data) : data);
     },
+    // Like Firestore: create() fails on an existing document (ALREADY_EXISTS).
+    create: async (data) => {
+      if (docs.has(p)) throw Object.assign(new Error(`ALREADY_EXISTS: ${p}`), { code: 6 });
+      docs.set(p, data);
+    },
     update: async (data) => {
       // Like Firestore: update() fails on a missing document.
       if (!docs.has(p)) throw Object.assign(new Error(`NOT_FOUND: ${p}`), { code: 5 });

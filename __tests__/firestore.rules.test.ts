@@ -1263,6 +1263,39 @@ describe("rate_limits collection (server-only)", () => {
   });
 });
 
+describe("withdrawalRequests collection (server-only)", () => {
+  const REQUEST_ID = "RET-20261217-ABCDEF";
+  beforeEach(async () => {
+    await seedData(async (db: any) => {
+      await setDoc(doc(db, "withdrawalRequests", REQUEST_ID), {
+        requestId: REQUEST_ID,
+        email: "alice@example.com",
+        store: "google_play",
+        plan: "annual",
+      });
+    });
+  });
+
+  test("authenticated user cannot read or list withdrawal requests", async () => {
+    const db = authedFirestore(ALICE_UID);
+    await assertFails(getDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+    await assertFails(getDocs(collection(db, "withdrawalRequests")));
+  });
+
+  test("authenticated user cannot create, update or delete a withdrawal request", async () => {
+    const db = authedFirestore(ALICE_UID);
+    await assertFails(setDoc(doc(db, "withdrawalRequests", "RET-20261217-ZZZZZZ"), { email: "alice@example.com" }));
+    await assertFails(updateDoc(doc(db, "withdrawalRequests", REQUEST_ID), { status: "refunded" }));
+    await assertFails(deleteDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+  });
+
+  test("unauthenticated visitor cannot read or write withdrawal requests", async () => {
+    const db = unauthFirestore();
+    await assertFails(getDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+    await assertFails(setDoc(doc(db, "withdrawalRequests", "RET-20261217-YYYYYY"), { email: "x@example.com" }));
+  });
+});
+
 describe("subscriptions collection (server-write only)", () => {
   beforeEach(async () => {
     await seedData(async (db: any) => {
