@@ -25,6 +25,9 @@
   let EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
   let ORDER_RE = /^(?:GPA\.\d{4}-\d{4}-\d{4}-\d{4,6}(?:\.\.\d{1,4})?|[A-Za-z0-9]{6,40})$/;
   let SUPPORT = "support@suivibaby.com";
+  // Caractères invisibles (largeur nulle, marques et forçages bidirectionnels),
+  // retirés comme le fait le serveur.
+  let INVISIBLE_RE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
   // Champ → élément à mettre en évidence (le fieldset pour les boutons radio).
   let FIELDS = {
@@ -36,6 +39,7 @@
     orderId: { el: document.getElementById("f-order"), err: document.getElementById("f-order-err") },
   };
   let ORDER = ["name", "email", "store", "plan", "purchaseDate", "orderId"];
+  let errorTimer = null;
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function todayIso() {
@@ -49,15 +53,17 @@
     return checked ? checked.value : "";
   }
 
+  function clean(value) { return value.replace(INVISIBLE_RE, "").trim(); }
+
   function readValues() {
     return {
-      name: form.elements.name.value.trim().replace(/\s+/g, " "),
-      email: form.elements.email.value.trim(),
+      name: clean(form.elements.name.value).replace(/\s+/g, " "),
+      email: clean(form.elements.email.value),
       store: radioValue("store"),
       plan: radioValue("plan"),
       purchaseDate: form.elements.purchaseDate.value,
-      orderId: form.elements.orderId.value.trim(),
-      website: form.elements.website.value,
+      orderId: clean(form.elements.orderId.value),
+      hp_x: form.elements.hp_x.value,
     };
   }
 
@@ -69,8 +75,9 @@
     }
     if (!STORES[v.store]) errors.store = "Choisissez le store de l'achat : App Store ou Google Play.";
     if (!PLANS[v.plan]) errors.plan = "Choisissez la formule achetée : mensuelle, annuelle ou à vie.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v.purchaseDate) || v.purchaseDate < "2020-01-01" || v.purchaseDate > todayIso()) {
-      errors.purchaseDate = "Indiquez une date d'achat valide, qui n'est pas dans le futur.";
+    // Facultative ; un navigateur qui ne connaît pas type=date peut laisser une saisie libre.
+    if (v.purchaseDate && (!/^\d{4}-\d{2}-\d{2}$/.test(v.purchaseDate) || v.purchaseDate < "2020-01-01" || v.purchaseDate > todayIso())) {
+      errors.purchaseDate = "Indiquez une date d'achat valide, qui n'est pas dans le futur, ou laissez ce champ vide.";
     }
     if (v.orderId && !ORDER_RE.test(v.orderId)) {
       errors.orderId = "Numéro de commande non reconnu (exemple : GPA.1234-5678-9012-34567, ou le n° Apple). Ce champ est facultatif.";
@@ -78,12 +85,25 @@
     return errors;
   }
 
+  function radios(key) {
+    return FIELDS[key].radio ? form.querySelectorAll('input[name="' + FIELDS[key].radio + '"]') : [];
+  }
+
   function clearErrors() {
+    if (errorTimer) clearTimeout(errorTimer);
+    errorTimer = null;
     ORDER.forEach(function (k) {
       let f = FIELDS[k];
       f.err.hidden = true;
       f.err.textContent = "";
       f.el.removeAttribute("aria-invalid");
+      if (f.radio) {
+        f.el.classList.remove("field--invalid");
+        radios(k).forEach(function (r) {
+          r.removeAttribute("aria-invalid");
+          r.removeAttribute("aria-describedby");
+        });
+      }
     });
     formError.hidden = true;
     formError.textContent = "";
@@ -99,28 +119,42 @@
     }
   }
 
-  // Erreurs sous chaque champ, résumé annoncé par la zone aria-live, focus sur le premier champ en erreur.
+  // Erreurs sous chaque champ (aria-invalid + aria-describedby, y compris sur
+  // chaque bouton radio), résumé dans la zone live, puis focus sur le premier
+  // champ en erreur : le champ annonce lui-même son message d'erreur.
   function showErrors(errors) {
     let keys = ORDER.filter(function (k) { return errors[k]; });
     keys.forEach(function (k) {
       let f = FIELDS[k];
       f.err.textContent = errors[k];
       f.err.hidden = false;
-      f.el.setAttribute("aria-invalid", "true");
+      if (f.radio) {
+        f.el.classList.add("field--invalid");
+        radios(k).forEach(function (r) {
+          r.setAttribute("aria-invalid", "true");
+          r.setAttribute("aria-describedby", f.err.id);
+        });
+      } else {
+        f.el.setAttribute("aria-invalid", "true");
+      }
     });
     if (keys.length) {
-      showGlobalError(keys.length === 1
-        ? "Un champ est à corriger : " + errors[keys[0]]
-        : keys.length + " champs sont à corriger. Le premier : " + errors[keys[0]], false);
-      focusField(keys[0]);
+      showGlobalError(keys.length === 1 ? "1 champ à corriger." : keys.length + " champs à corriger.", function () {
+        focusField(keys[0]);
+      });
     }
   }
 
-  function showGlobalError(message, moveFocus) {
+  // Le texte est posé après l'affichage pour que la zone live l'annonce ; le
+  // focus est placé ensuite, dans le même délai, pour ne pas couper l'annonce.
+  function showGlobalError(message, focusAfter) {
     formError.hidden = false;
-    // Texte posé après l'affichage pour que la zone live l'annonce.
-    setTimeout(function () { formError.textContent = message; }, 50);
-    if (moveFocus) formError.focus();
+    if (errorTimer) clearTimeout(errorTimer);
+    errorTimer = setTimeout(function () {
+      errorTimer = null;
+      formError.textContent = message;
+      if (focusAfter) focusAfter();
+    }, 50);
   }
 
   function formatParis(date) {
@@ -147,7 +181,7 @@
       ["E-mail du compte", v.email],
       ["Store", STORES[v.store]],
       ["Formule", PLANS[v.plan]],
-      ["Date d'achat", formatDay(v.purchaseDate)],
+      ["Date d'achat", v.purchaseDate ? formatDay(v.purchaseDate) : "non renseignée"],
       ["N° de commande", v.orderId || "non renseigné"],
     ];
     recapList.textContent = "";
@@ -202,7 +236,7 @@
     if (fields && Object.keys(fields).length) {
       showErrors(fields);
     } else {
-      showGlobalError(message, true);
+      showGlobalError(message, function () { formError.focus(); });
     }
   }
 

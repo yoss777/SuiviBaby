@@ -582,14 +582,14 @@ button { font: inherit; color: inherit; }
   border: 1.5px solid var(--text-3); border-radius: var(--radius-sm);
 }
 .field input:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
-.field input[aria-invalid="true"], .field[aria-invalid="true"] .choice { border-color: #b3261e; }
-:root[data-theme="dark"] .field input[aria-invalid="true"], :root[data-theme="dark"] .field[aria-invalid="true"] .choice { border-color: #ff8a80; }
+.field input[aria-invalid="true"], .field--invalid .choice { border-color: #b3261e; }
+:root[data-theme="dark"] .field input[aria-invalid="true"], :root[data-theme="dark"] .field--invalid .choice { border-color: #ff8a80; }
 .field__error { color: #b3261e; font-size: 14.5px; font-weight: 600; }
 :root[data-theme="dark"] .field__error { color: #ff8a80; }
 .choices { display: flex; flex-wrap: wrap; gap: 10px; }
 .choice {
   display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 16px;
-  border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--surface);
+  border: 1.5px solid var(--text-3); border-radius: var(--radius-sm); background: var(--surface);
   color: var(--text); cursor: pointer;
 }
 .choice:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
@@ -606,3 +606,5 @@ button { font: inherit; color: inherit; }
 .recap__status { margin-top: 12px; color: var(--text-2); }
 @media (max-width: 560px) { .recap__list { grid-template-columns: 1fr; gap: 2px; } .recap__list dd { margin-bottom: 8px; } }
 .recap .btn:disabled { opacity: .6; cursor: progress; transform: none; }
+/* Titres et zone d'erreur focalisés par le script (tabindex="-1") : même anneau que les champs. */
+.retract [tabindex="-1"]:focus { outline: 3px solid var(--brand); outline-offset: 4px; border-radius: 4px; }

@@ -54,24 +54,24 @@
 
         <section aria-labelledby="h-droit">
           <h2 id="h-droit">Votre droit de rétractation</h2>
-          <p>Vous disposez de 14 jours après votre achat pour vous rétracter, sans avoir à donner de motif.</p>
+          <p>Vous disposez de 14 jours à compter de votre achat (de la souscription initiale si un essai gratuit l'a précédé) pour vous rétracter, sans avoir à donner de motif.</p>
           <ul>
-            <li><strong>Abonnement mensuel ou annuel</strong> : vous êtes remboursé au prorata, c'est-à-dire du montant payé moins la part correspondant à la période déjà utilisée.</li>
+            <li><strong>Abonnement mensuel ou annuel</strong> : si vous avez demandé que le service commence pendant le délai, vous ne payez que la part du service déjà fournie ; sinon, vous êtes remboursé intégralement.</li>
             <li><strong>Achat « à vie »</strong> : vous êtes remboursé intégralement si vous vous rétractez dans les 14 jours.</li>
           </ul>
-          <p>Après l'envoi, vous recevez immédiatement par e-mail un accusé de réception avec le numéro de votre demande, sa date et son heure. Le remboursement intervient dans les 14 jours : directement par TESFA pour un achat Google Play ; pour un achat App Store, Apple encaisse le paiement, nous vous indiquerons comment le demander à Apple et TESFA vous rembourse par virement si Apple refuse.</p>
+          <p>Après l'envoi, vous recevez immédiatement par e-mail un accusé de réception avec le numéro de votre demande, sa date et son heure. Le remboursement intervient au plus tard 14 jours à compter de la réception de votre rétractation : directement par TESFA pour un achat Google Play. Pour un achat App Store, Apple encaisse le paiement : nous vous indiquerons comment le demander à Apple et, si Apple n'a pas remboursé, TESFA vous rembourse par virement au plus tard 14 jours après la date de votre rétractation.</p>
           <p>Le détail figure à l'article 10 des <a href="/terms#retractation">conditions générales</a>. Vous pouvez aussi vous rétracter en écrivant à <a href="mailto:support@suivibaby.com">support@suivibaby.com</a>.</p>
         </section>
 
         <section aria-labelledby="h-form" class="retract">
           <h2 id="h-form">Formulaire de rétractation</h2>
 
-          <noscript><p class="alert alert--info">Ce formulaire nécessite JavaScript. Sans JavaScript, écrivez à <a href="mailto:support@suivibaby.com">support@suivibaby.com</a> en indiquant votre nom, l'e-mail de votre compte, le store, la formule et la date d'achat.</p></noscript>
+          <noscript><p class="alert alert--info">Ce formulaire nécessite JavaScript. Sans JavaScript, écrivez à <a href="mailto:support@suivibaby.com">support@suivibaby.com</a> en indiquant votre nom, l'e-mail de votre compte, le store, la formule et, si possible, la date d'achat.</p></noscript>
 
           <div id="formError" class="alert alert--error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1" hidden></div>
 
           <form id="retractForm" class="form" novalidate>
-            <p class="form__hint">Tous les champs sont obligatoires, sauf le numéro de commande.</p>
+            <p class="form__hint">Tous les champs sont obligatoires, sauf la date d'achat et le numéro de commande.</p>
 
             <div class="field">
               <label for="f-name">Nom et prénom</label>
@@ -90,7 +90,7 @@
               <legend>Store de l'achat</legend>
               <div class="choices">
                 <label class="choice"><input type="radio" name="store" value="app_store" required> App Store (iPhone, iPad)</label>
-                <label class="choice"><input type="radio" name="store" value="google_play"> Google Play (Android)</label>
+                <label class="choice"><input type="radio" name="store" value="google_play" required> Google Play (Android)</label>
               </div>
               <p id="f-store-err" class="field__error" hidden></p>
             </fieldset>
@@ -99,15 +99,16 @@
               <legend>Formule achetée</legend>
               <div class="choices">
                 <label class="choice"><input type="radio" name="plan" value="monthly" required> Abonnement mensuel</label>
-                <label class="choice"><input type="radio" name="plan" value="annual"> Abonnement annuel</label>
-                <label class="choice"><input type="radio" name="plan" value="lifetime"> Achat à vie</label>
+                <label class="choice"><input type="radio" name="plan" value="annual" required> Abonnement annuel</label>
+                <label class="choice"><input type="radio" name="plan" value="lifetime" required> Achat à vie</label>
               </div>
               <p id="f-plan-err" class="field__error" hidden></p>
             </fieldset>
 
             <div class="field">
-              <label for="f-date">Date d'achat</label>
-              <input id="f-date" name="purchaseDate" type="date" required min="2020-01-01" aria-describedby="f-date-err">
+              <label for="f-date">Date d'achat (facultatif)</label>
+              <p id="f-date-hint" class="field__hint">Approximative si vous ne savez plus.</p>
+              <input id="f-date" name="purchaseDate" type="date" min="2020-01-01" aria-describedby="f-date-hint f-date-err">
               <p id="f-date-err" class="field__error" hidden></p>
             </div>
 
@@ -120,9 +121,11 @@
 
             <!-- Champ piège : invisible pour les personnes, rempli par les robots. -->
             <div class="hp" aria-hidden="true">
-              <label for="f-website">Ne pas remplir</label>
-              <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off">
+              <label for="f-hp">Ne pas remplir</label>
+              <input id="f-hp" name="hp_x" type="text" tabindex="-1" autocomplete="off">
             </div>
+
+            <p class="form__hint">TESFA SAS traite ces données pour enregistrer et exécuter votre rétractation (obligation légale). Elles sont conservées 5 ans (prescription, art. 2224 du Code civil), puis effacées. Votre adresse IP, sous forme hachée, sert à limiter les abus pendant 24 h. Vos droits : <a href="/privacy">politique de confidentialité</a>.</p>
 
             <button id="reviewBtn" class="btn btn--primary" type="submit">Se rétracter du contrat ici</button>
           </form>
