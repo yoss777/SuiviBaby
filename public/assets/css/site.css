@@ -568,3 +568,41 @@ button { font: inherit; color: inherit; }
 /* ---------- Page d'invitation (parrainage) ---------- */
 .invite-code__value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 22px; font-weight: 700; letter-spacing: .06em; color: var(--text); margin: 4px 0 8px; }
 .invite-stores { margin-top: 24px; }
+
+/* ---------- Formulaire de rétractation (/retractation) ---------- */
+.retract { margin-top: 8px; }
+.form { display: grid; gap: 22px; margin-top: 8px; }
+.form__hint, .field__hint { color: var(--text-3); font-size: 14px; }
+.field { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.field > label, .field > legend { font-weight: 650; color: var(--text); padding: 0; }
+.field > legend { margin-bottom: 6px; }
+.field input[type="text"], .field input[type="email"], .field input[type="date"] {
+  width: 100%; max-width: 480px; min-height: 48px; padding: 10px 14px;
+  font: inherit; font-size: 16px; color: var(--text); background: var(--surface);
+  border: 1.5px solid var(--text-3); border-radius: var(--radius-sm);
+}
+.field input:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.field input[aria-invalid="true"], .field[aria-invalid="true"] .choice { border-color: #b3261e; }
+:root[data-theme="dark"] .field input[aria-invalid="true"], :root[data-theme="dark"] .field[aria-invalid="true"] .choice { border-color: #ff8a80; }
+.field__error { color: #b3261e; font-size: 14.5px; font-weight: 600; }
+:root[data-theme="dark"] .field__error { color: #ff8a80; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 16px;
+  border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--text); cursor: pointer;
+}
+.choice:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+.choice input { width: 20px; height: 20px; margin: 0; accent-color: var(--brand); }
+.form .btn, .recap .btn { min-height: 48px; justify-self: start; }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.recap { margin-top: 8px; padding: 22px 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.recap--done { border-color: var(--brand); background: var(--brand-soft); }
+.recap h3 { font-size: 20px; margin: 0 0 10px; }
+.recap__list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 16px 0; }
+.recap__list dt { font-weight: 650; color: var(--text); }
+.recap__list dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.recap__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.recap__status { margin-top: 12px; color: var(--text-2); }
+@media (max-width: 560px) { .recap__list { grid-template-columns: 1fr; gap: 2px; } .recap__list dd { margin-bottom: 8px; } }
+.recap .btn:disabled { opacity: .6; cursor: progress; transform: none; }

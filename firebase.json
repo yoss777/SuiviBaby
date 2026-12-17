@@ -70,6 +70,7 @@
       }
     ],
     "rewrites": [
+      { "source": "/api/retractation", "function": { "functionId": "withdrawalRequest", "region": "europe-west1" } },
       { "source": "/invite/**", "destination": "/invite.html" }
     ]
   },
