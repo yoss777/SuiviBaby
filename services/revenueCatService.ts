@@ -14,11 +14,11 @@ import { captureServiceError } from "@/utils/errorReporting";
 // CONFIG
 // ============================================
 
-// Clés RevenuCat par plateforme
-// TODO: remplacer par les vraies clés quand les apps seront créées dans App Store Connect / Google Play Console
+// Clés SDK publiques RevenueCat (projet SuiviBaby, apps créées le 17/12/2026).
+// Elles sont faites pour être embarquées dans l'app ; la clé secrète sk_ ne doit jamais être ici.
 const RC_API_KEYS: Record<string, string> = {
-  ios: "appl_PLACEHOLDER", // Remplacer par la clé iOS RevenuCat
-  android: "goog_PLACEHOLDER", // Remplacer par la clé Android RevenuCat
+  ios: "appl_EeoPuHswMjOgYjPafgkiJUixXsT",
+  android: "goog_FXjgAWuDzAhYKLkFmcBNVlzOZXd",
   test: "test_BHbHbhlPMXdgMEKwlhISZchIPkO", // Test Store (simulateur uniquement)
 };
 

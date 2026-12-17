@@ -46,6 +46,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { configureLayoutAnimation } from "@/utils/motion";
 import {
   getDisplayPrices,
+  lifetimeLaunchNote,
   purchaseDisclosure,
   storeName,
   type BillingCycle,
@@ -517,23 +518,25 @@ export default function PremiumScreen() {
                       key: "annual" as BillingCycle,
                       label: "Annuel",
                       price: prices.annual,
+                      // Le montant réellement prélevé d'abord : 2,50 € n'est qu'un repère,
+                      // pas un tarif mensuel (board prix du 17/12/2026).
                       sub: [
-                        prices.annualTrial,
-                        `soit ${prices.annualPerMonth}/mois`,
-                        prices.annualSavingsPercent ? `-${prices.annualSavingsPercent} %` : null,
+                        `facturés une fois par an, soit ${prices.annualPerMonthPhrase}/mois`,
+                        prices.annualSavingsPercent ? `-${prices.annualSavingsPercent} % par rapport au mensuel` : null,
                       ]
                         .filter(Boolean)
                         .join(" · "),
-                      badge: "Meilleur prix",
-                      spokenPrice: `${prices.annual} par an${prices.annualTrial ? `, ${prices.annualTrial}` : ""}, soit ${prices.annualPerMonth} par mois${prices.annualSavingsPercent ? `, moins ${prices.annualSavingsPercent} %` : ""}, meilleur prix`,
+                      // « Meilleur prix » était faux : l'achat à vie revient moins cher à long terme.
+                      badge: prices.annualTrial,
+                      spokenPrice: `${prices.annual} par an${prices.annualTrial ? `, ${prices.annualTrial}` : ""}, facturés une fois par an, soit ${prices.annualPerMonthPhrase} par mois${prices.annualSavingsPercent ? `, moins ${prices.annualSavingsPercent} % par rapport au mensuel` : ""}`,
                     },
                     {
                       key: "lifetime" as BillingCycle,
                       label: "À vie",
                       price: prices.lifetime,
-                      sub: "paiement unique",
+                      sub: ["paiement unique", lifetimeLaunchNote()].filter(Boolean).join(" · "),
                       badge: null as string | null,
-                      spokenPrice: `${prices.lifetime}, paiement unique`,
+                      spokenPrice: [`${prices.lifetime}, paiement unique`, lifetimeLaunchNote()].filter(Boolean).join(", "),
                     },
                   ].map((opt) => {
                     const isCurrentBilling =
