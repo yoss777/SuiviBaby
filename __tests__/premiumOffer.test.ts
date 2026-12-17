@@ -167,6 +167,9 @@ describe("premiumOffer", () => {
     it("passe l'année et le mois correctement", () => {
       expect(formatDateFr(trialEndDate(new Date(2026, 11, 25), { units: 14, unit: "DAY" }))).toBe("08/01/2027");
       expect(formatDateFr(trialEndDate(new Date(2026, 0, 5), { units: 1, unit: "MONTH" }))).toBe("05/02/2026");
+      // Fin de mois bornée : jamais de débordement sur le mois suivant.
+      expect(formatDateFr(trialEndDate(new Date(2027, 0, 31), { units: 1, unit: "MONTH" }))).toBe("28/02/2027");
+      expect(formatDateFr(trialEndDate(new Date(2028, 1, 29), { units: 1, unit: "YEAR" }))).toBe("28/02/2029");
     });
 
     it("annuel sans essai : prélevé aujourd'hui", () => {

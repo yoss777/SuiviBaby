@@ -205,11 +205,16 @@ export function trialEndDate(now: Date, period: TrialPeriod): Date {
       end.setDate(end.getDate() + period.units * 7);
       break;
     case "MONTH":
-      end.setMonth(end.getMonth() + period.units);
+    case "YEAR": {
+      // Borné au dernier jour du mois : 31/01 + 1 mois = 28 ou 29/02, pas 03/03.
+      const months = period.unit === "MONTH" ? period.units : period.units * 12;
+      const day = end.getDate();
+      end.setDate(1);
+      end.setMonth(end.getMonth() + months);
+      const lastDay = new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate();
+      end.setDate(Math.min(day, lastDay));
       break;
-    case "YEAR":
-      end.setFullYear(end.getFullYear() + period.units);
-      break;
+    }
   }
   return end;
 }

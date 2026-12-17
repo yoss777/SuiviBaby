@@ -193,7 +193,9 @@ export default function PremiumScreen() {
   const [purchasing, setPurchasing] = useState(false);
   // Prix des stores (RevenueCat) ; repli sur les prix TTC France tant qu'ils chargent.
   // L'essai n'est annoncé qu'aux comptes qui y ont droit (voir trialShownFor).
-  const trialEligible = trialShownFor(Platform.OS, introEligibility);
+  // Un abonné qui change de formule n'a pas d'essai (règle des deux stores).
+  const trialEligible =
+    currentTier === "free" && trialShownFor(Platform.OS, introEligibility);
   const prices = useMemo(
     () =>
       getDisplayPrices(
@@ -213,20 +215,25 @@ export default function PremiumScreen() {
   });
 
   const mountedRef = useRef(true);
-  useEffect(
-    () => () => {
+  // Remis à true à chaque montage : sinon StrictMode ou Fast Refresh figent l'écran.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
+  // Seule la dernière requête met l'écran à jour (« Réessayer » répété).
+  const requestIdRef = useRef(0);
 
   // Charger les offerings RevenuCat (prix localisés). Un échec n'est plus muet :
   // message visible, bouton « Réessayer », achat bloqué et erreur signalée.
   // offerings.current null est signalé par getOfferings.
   const loadOfferings = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => mountedRef.current && requestId === requestIdRef.current;
     try {
       const offerings = await getOfferings();
-      if (!mountedRef.current) return;
+      if (!isCurrent()) return;
       const pkgs: Record<string, PurchasesPackage> = {};
       if (offerings.default) {
         for (const pkg of offerings.default.availablePackages) {
@@ -236,25 +243,35 @@ export default function PremiumScreen() {
         }
       }
       setRcPackages(pkgs);
-      if (!offerings.default) {
+      // Offre absente, ou présente mais sans abonnement : rien d'achetable.
+      if (!offerings.default || (!pkgs.premium_annual && !pkgs.premium_monthly)) {
+        if (offerings.default) {
+          captureServiceError(new Error("Offre RevenueCat sans abonnement mensuel ni annuel"), {
+            service: "revenueCat",
+            operation: "premiumScreen.emptyOffering",
+          });
+        }
         setOffersStatus("error");
         announceError(OFFERS_ERROR_MESSAGE);
         return;
       }
-      setOffersStatus("loaded");
       // Sur Android, RevenueCat renvoie toujours « inconnu » : inutile d'appeler,
       // Google Play ne renvoie que les offres auxquelles le compte a droit.
+      // Sur iOS, l'écran reste en chargement jusqu'à la réponse : sinon le texte
+      // sous le bouton annonce un prélèvement immédiat à un compte qui aura l'essai.
       const annualId = pkgs.premium_annual?.product.identifier;
       if (Platform.OS === "ios" && annualId) {
         const eligibility = await getIntroEligibility(annualId);
-        if (mountedRef.current) setIntroEligibility(eligibility);
+        if (!isCurrent()) return;
+        setIntroEligibility(eligibility);
       }
+      setOffersStatus("loaded");
     } catch (error) {
       captureServiceError(error, {
         service: "revenueCat",
         operation: "premiumScreen.loadOfferings",
       });
-      if (!mountedRef.current) return;
+      if (!isCurrent()) return;
       setOffersStatus("error");
       announceError(OFFERS_ERROR_MESSAGE);
     }
@@ -267,6 +284,7 @@ export default function PremiumScreen() {
   const handleRetryOfferings = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setOffersStatus("loading");
+    setIntroEligibility(null);
     loadOfferings();
   }, [loadOfferings]);
 
@@ -810,8 +828,9 @@ export default function PremiumScreen() {
 
                   // Pas d'achat sur les prix de repli : seulement avec ceux du store.
                   const offersReady = canPurchase(offersStatus);
+                  const packageAvailable = !!rcPackages[PACKAGE_KEYS[billingCycle]];
                   const buttonDisabled =
-                    isExactSameBilling || purchasing || !offersReady;
+                    isExactSameBilling || purchasing || !offersReady || !packageAvailable;
                   // Date et montant du premier prélèvement, aux vrais prix du store.
                   // Pas pour un changement de formule d'un abonné : le store
                   // applique alors ses propres règles (prorata, prise d'effet).
@@ -892,7 +911,20 @@ export default function PremiumScreen() {
                       </View>
                       <TouchableOpacity
                         style={styles.withdrawalLink}
-                        onPress={() => Linking.openURL(WITHDRAWAL_URL)}
+                        onPress={() =>
+                          Linking.openURL(WITHDRAWAL_URL).catch((error) => {
+                            captureServiceError(error, {
+                              service: "premium",
+                              operation: "openWithdrawalUrl",
+                            });
+                            setModalConfig({
+                              visible: true,
+                              title: "Lien indisponible",
+                              message:
+                                "Rendez-vous sur suivibaby.com/retractation ou écrivez à support@suivibaby.com.",
+                            });
+                          })
+                        }
                         accessibilityRole="link"
                         accessibilityLabel="Se rétracter du contrat ici"
                         accessibilityHint="Ouvre la page de rétractation sur suivibaby.com"
