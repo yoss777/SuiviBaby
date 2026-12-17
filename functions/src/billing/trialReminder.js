@@ -10,9 +10,20 @@ const { getExpoClient, getExpoModule, newResend } = require("../shared/runtime")
 // ============================================
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Fenêtre ciblée : fin d'essai entre maintenant + 2,5 j et maintenant + 3,5 j. */
+const HOUR_MS = 60 * 60 * 1000;
+/**
+ * Fenêtre ciblée : fin d'essai entre maintenant + 2,5 j et maintenant + 3,5 j,
+ * plus une heure pour le passage à l'heure d'hiver (la tâche de 10:00 à Paris
+ * tourne alors 25 h après la précédente). Le marqueur évite les doublons.
+ */
 const WINDOW_START_MS = 2.5 * DAY_MS;
-const WINDOW_END_MS = 3.5 * DAY_MS;
+const WINDOW_END_MS = 3.5 * DAY_MS + HOUR_MS;
+/**
+ * Rattrapage : un essai qui finit entre + 1,5 j et + 2,5 j sans marqueur n'a
+ * pas eu son rappel (envoi en échec la veille, marqueur retiré). Il le reçoit
+ * avec un jour de retard (J-2) ; le texte reste exact puisqu'il donne la date.
+ */
+const CATCH_UP_START_MS = 1.5 * DAY_MS;
 /** Statuts d'un essai encore en cours (« cancelled » : l'utilisateur a déjà résilié). */
 const REMINDABLE_STATUSES = ["active", "trial"];
 /** Écran de l'abonnement ouvert par le toucher sur la notification. */
@@ -53,7 +64,7 @@ function isTrialReminderDue(sub, nowMs) {
   if (typeof sub.expiresAt !== "string") return false;
   const expiresMs = Date.parse(sub.expiresAt);
   if (!Number.isFinite(expiresMs)) return false;
-  return expiresMs >= nowMs + WINDOW_START_MS && expiresMs <= nowMs + WINDOW_END_MS;
+  return expiresMs >= nowMs + CATCH_UP_START_MS && expiresMs <= nowMs + WINDOW_END_MS;
 }
 
 /** Textes de l'e-mail et de la notification. */
@@ -67,7 +78,7 @@ function buildTrialReminder(sub) {
   const subscription = period ? `votre abonnement ${period}` : "votre abonnement";
   const lines = [
     `Votre essai SuiviBaby Premium se termine le ${endDate}.`,
-    `Sans résiliation avant cette date, ${subscription} démarre et ${charge}.`,
+    `Sans résiliation avant cette date (sur iPhone, au moins 24 h avant), ${subscription} démarre et ${charge}.`,
     "Pour résilier :",
     "- iPhone : Réglages → votre nom → Abonnements ;",
     "- Android : Google Play → Paiements et abonnements.",
@@ -80,12 +91,12 @@ function buildTrialReminder(sub) {
 <p>${escape(lines[1])}</p>
 <p>${escape(lines[2])}</p>
 <ul><li>iPhone : Réglages → votre nom → Abonnements ;</li><li>Android : Google Play → Paiements et abonnements.</li></ul>
-<p style="color:#5b6b7a;font-size:13px">Cet e-mail est envoyé une seule fois, trois jours avant la fin de votre essai.</p>
+<p style="color:#5b6b7a;font-size:13px">Cet e-mail est envoyé une seule fois, quelques jours avant la fin de votre essai.</p>
 </body></html>`;
   return {
     endDate,
     subject: `Votre essai SuiviBaby Premium se termine le ${endDate}`,
-    text: `${lines.join("\n")}\n\nCet e-mail est envoyé une seule fois, trois jours avant la fin de votre essai.`,
+    text: `${lines.join("\n")}\n\nCet e-mail est envoyé une seule fois, quelques jours avant la fin de votre essai.`,
     html,
     // Écran verrouillé : ni prénom ni montant.
     push: {
@@ -160,7 +171,7 @@ async function runTrialEndingReminders({ db = admin.firestore(), resend = null, 
   const stats = { candidates: 0, due: 0, emailed: 0, pushed: 0, skipped: 0, errors: 0, deadTokens: 0 };
 
   // expiresAt est une chaîne ISO UTC (toISOString) : l'ordre alphabétique est l'ordre chronologique.
-  const from = new Date(nowMs + WINDOW_START_MS).toISOString();
+  const from = new Date(nowMs + CATCH_UP_START_MS).toISOString();
   const to = new Date(nowMs + WINDOW_END_MS).toISOString();
   const snap = await db
     .collection("subscriptions")
@@ -233,12 +244,19 @@ async function runTrialEndingReminders({ db = admin.firestore(), resend = null, 
           pushError: pushError?.message ?? null,
         });
       }
-      // Rien n'est parti : le marqueur est retiré pour qu'une relance manuelle le rattrape.
-      if (!emailed && pushed === 0 && (emailError || pushError)) {
+      // Rien n'est parti : le marqueur est retiré ; la fenêtre de rattrapage
+      // renvoie le rappel au passage suivant (J-2).
+      if (!emailed && pushed === 0) {
         await subDoc.ref.update({ trialReminderSentAt: admin.firestore.FieldValue.delete() });
+        if (!emailError && !pushError) {
+          // Ni e-mail ni appareil joignable : rien à envoyer, pas un échec.
+          stats.skipped++;
+          logger.info("sendTrialEndingReminders: skipped, ni e-mail ni jeton push", { uid });
+        }
         return;
       }
-      logger.info("sendTrialEndingReminders: rappel envoyé", { uid, emailed, pushed, endDate: content.endDate });
+      const late = Date.parse(sub.expiresAt) < nowMs + WINDOW_START_MS;
+      logger.info("sendTrialEndingReminders: rappel envoyé", { uid, emailed, pushed, late, endDate: content.endDate });
     } catch (err) {
       stats.errors++;
       logger.error("sendTrialEndingReminders: compte en échec", { uid, claimed, error: err?.message ?? String(err) });
@@ -258,8 +276,9 @@ async function runTrialEndingReminders({ db = admin.firestore(), resend = null, 
 
 /**
  * sendTrialEndingReminders — chaque jour à 10:00 (Paris) : e-mail et push aux
- * comptes dont l'essai se termine dans trois jours (± 12 h), une seule fois
- * par compte (trialReminderSentAt).
+ * comptes dont l'essai se termine dans trois jours (± 12 h, + 1 h au passage
+ * à l'heure d'hiver), une seule fois par compte (trialReminderSentAt). Un
+ * rappel en échec est rattrapé le lendemain (J-2).
  */
 const sendTrialEndingReminders = onSchedule(
   {

@@ -38,9 +38,22 @@ describe("isTrialReminderDue", () => {
     expect(isTrialReminderDue(trial({ status: "trial" }), NOW)).toBe(true);
   });
 
+  it("passage à l'heure d'hiver : la fin de fenêtre est élargie d'une heure", () => {
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 3.5 * DAY + 60 * 60 * 1000) }), NOW)).toBe(true);
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 3.5 * DAY + 61 * 60 * 1000) }), NOW)).toBe(false);
+  });
+
+  it("rattrapage : un essai qui finit entre + 1,5 j et + 2,5 j sans marqueur est retenu", () => {
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 2 * DAY) }), NOW)).toBe(true);
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 1.5 * DAY) }), NOW)).toBe(true);
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 2 * DAY), trialReminderSentAt: { toMillis: () => NOW - DAY } }), NOW)).toBe(false);
+  });
+
   it("écarte le reste : hors fenêtre, pas un essai, résilié, gratuit, déjà prévenu, sans date", () => {
-    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 2.4 * DAY) }), NOW)).toBe(false);
+    expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 1.4 * DAY) }), NOW)).toBe(false);
     expect(isTrialReminderDue(trial({ expiresAt: iso(NOW + 3.6 * DAY) }), NOW)).toBe(false);
+    expect(isTrialReminderDue(trial({ periodType: "INTRO" }), NOW)).toBe(false);
+    expect(isTrialReminderDue(trial({ periodType: "PROMOTIONAL" }), NOW)).toBe(false);
     expect(isTrialReminderDue(trial({ periodType: "NORMAL" }), NOW)).toBe(false);
     expect(isTrialReminderDue(trial({ periodType: undefined }), NOW)).toBe(false);
     expect(isTrialReminderDue(trial({ status: "cancelled" }), NOW)).toBe(false);
@@ -57,7 +70,7 @@ describe("buildTrialReminder", () => {
     const c = buildTrialReminder(trial({ expiresAt: "2026-12-20T23:30:00.000Z" }));
     expect(c.endDate).toBe("21/12/2026");
     expect(c.text).toContain("Votre essai SuiviBaby Premium se termine le 21/12/2026.");
-    expect(c.text).toContain("Sans résiliation avant cette date, votre abonnement annuel démarre et le prix annuel affiché par votre store sera prélevé.");
+    expect(c.text).toContain("Sans résiliation avant cette date (sur iPhone, au moins 24 h avant), votre abonnement annuel démarre et le prix annuel affiché par votre store sera prélevé.");
     expect(c.text).toContain("iPhone : Réglages → votre nom → Abonnements");
     expect(c.text).toContain("Android : Google Play → Paiements et abonnements");
     expect(c.push.body).not.toMatch(/€/);
@@ -161,6 +174,44 @@ describe("runTrialEndingReminders", () => {
     expect(docs.get("subscriptions/u1")).toHaveProperty("trialReminderSentAt");
   });
 
+  it("e-mail en échec sans jeton push : erreur et marqueur retiré", async () => {
+    const docs = memoryStore({ "subscriptions/u1": trial() });
+    resend.emails.send.mockResolvedValue({ error: { name: "validation_error", message: "bad" } });
+    const stats = await runTrialEndingReminders({ resend, nowMs: NOW });
+    expect(stats).toMatchObject({ emailed: 0, pushed: 0, errors: 1 });
+    expect(docs.get("subscriptions/u1")).not.toHaveProperty("trialReminderSentAt");
+  });
+
+  it("envoi en échec la veille : rattrapé le lendemain (J-2), une seule fois", async () => {
+    const docs = memoryStore({ "subscriptions/u1": trial() });
+    resend.emails.send.mockResolvedValueOnce({ error: { name: "application_error", message: "down" } });
+    const first = await runTrialEndingReminders({ resend, nowMs: NOW });
+    expect(first).toMatchObject({ emailed: 0, errors: 1 });
+    expect(docs.get("subscriptions/u1")).not.toHaveProperty("trialReminderSentAt");
+
+    const next = await runTrialEndingReminders({ resend, nowMs: NOW + DAY });
+    expect(next).toMatchObject({ due: 1, emailed: 1, errors: 0 });
+    expect(resend.emails.send.mock.calls[1][0].subject).toBe("Votre essai SuiviBaby Premium se termine le 20/12/2026");
+    expect(docs.get("subscriptions/u1").trialReminderSentAt.toMillis()).toBe(NOW + DAY);
+
+    const after = await runTrialEndingReminders({ resend, nowMs: NOW + 2 * DAY });
+    expect(after.due).toBe(0);
+  });
+
+  it("ni e-mail ni jeton push : skipped, pas de marqueur", async () => {
+    const docs = memoryStore({ "subscriptions/u1": trial() });
+    getUser.mockImplementation(async (uid) => ({ uid }));
+    const info = jest.spyOn(require("firebase-functions/logger"), "info").mockImplementation(() => {});
+    const stats = await runTrialEndingReminders({ resend, nowMs: NOW });
+    const messages = info.mock.calls.map(([m]) => m);
+    info.mockRestore();
+    expect(messages).toContain("sendTrialEndingReminders: skipped, ni e-mail ni jeton push");
+    expect(messages).not.toContain("sendTrialEndingReminders: rappel envoyé");
+    expect(stats).toMatchObject({ due: 1, skipped: 1, emailed: 0, pushed: 0, errors: 0 });
+    expect(resend.emails.send).not.toHaveBeenCalled();
+    expect(docs.get("subscriptions/u1")).not.toHaveProperty("trialReminderSentAt");
+  });
+
   it("push désactivé par l'utilisateur : e-mail seul", async () => {
     memoryStore({
       "subscriptions/u1": trial(),
@@ -220,6 +271,18 @@ describe("revenueCatWebhook — type de période et prix", () => {
     const docs = memoryStore({ "subscriptions/u1": trial({ lastEventTimestampMs: 1 }) });
     await send({ id: "e2", type: "RENEWAL", period_type: "NORMAL", entitlement_ids: ["premium"], product_id: "premium_annual", expiration_at_ms: Date.now() + 365 * DAY, price: 32.5, price_in_purchased_currency: 29.99, currency: "EUR" });
     expect(docs.get("subscriptions/u1")).toMatchObject({ periodType: "NORMAL", priceAmount: 29.99, priceCurrency: "EUR", priceProductId: "premium_annual" });
+  });
+
+  it("achat en période INTRO ou PROMOTIONAL : aucun rappel", async () => {
+    memoryStore({});
+    const exp = NOW + 3 * DAY;
+    await send({ id: "e4", app_user_id: "intro", type: "INITIAL_PURCHASE", period_type: "INTRO", entitlement_ids: ["premium"], product_id: "premium_annual", expiration_at_ms: exp });
+    await send({ id: "e5", app_user_id: "promo", type: "INITIAL_PURCHASE", period_type: "PROMOTIONAL", entitlement_ids: ["premium"], product_id: "premium_annual", expiration_at_ms: exp });
+    admin.auth.mockReturnValue({ getUser: jest.fn(async (uid) => ({ uid, email: `${uid}@exemple.fr` })) });
+    const resend = { emails: { send: jest.fn(async () => ({ data: { id: "mail" } })) } };
+    const stats = await runTrialEndingReminders({ resend, nowMs: NOW });
+    expect(stats).toMatchObject({ candidates: 2, due: 0, emailed: 0 });
+    expect(resend.emails.send).not.toHaveBeenCalled();
   });
 
   it("period_type inconnu : ignoré", async () => {
