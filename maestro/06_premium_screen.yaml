@@ -40,10 +40,9 @@ appId: com.tesfa.suivibaby
 # Verifier que les 3 plans sont visibles
 - assertVisible: "Gratuit"
 - assertVisible: "Premium"
-- assertVisible: "Famille"
 
 # Verifier les prix
-- assertVisible: "3,99"
+- assertVisible: "29,99"
 
 # Scroller vers le bas pour voir le bouton "Restaurer mes achats"
 - scrollUntilVisible:

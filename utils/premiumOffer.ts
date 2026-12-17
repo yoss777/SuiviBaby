@@ -19,35 +19,15 @@ export interface OfferProduct {
   } | null;
 }
 
-/** Launch prices (TTC, France). Only shown until the store offerings load. */
-export const FALLBACK_PRICES: Record<BillingCycle, { price: number; label: string }> = {
-  monthly: { price: 3.99, label: "3,99 €" },
-  annual: { price: 29.99, label: "29,99 €" },
-  lifetime: { price: 49.99, label: "49,99 €" },
-};
-
 /**
- * Board prix du 17/12/2026 : l'achat à vie est vendu 49,99 € « prix de lancement »
- * jusqu'au 4 avril 2027 inclus, puis 69,99 € (hausse programmée dans les stores).
- * La date ne bouge jamais : c'est une information, pas une fausse urgence.
+ * Prix TTC France (board prix du 17/12/2026, 2e passage). Affichés seulement tant
+ * que les offres du store ne sont pas chargées. Pas de prix de lancement.
  */
-export const LIFETIME_LAUNCH_END = { year: 2027, monthIndex: 3, day: 4 } as const;
-export const LIFETIME_AFTER_LAUNCH = { price: 69.99, label: "69,99 €" } as const;
-
-/** True up to and including 4 April 2027, in the user's local time. */
-export function isLifetimeLaunchPeriod(now: Date = new Date()): boolean {
-  const { year, monthIndex, day } = LIFETIME_LAUNCH_END;
-  return now < new Date(year, monthIndex, day + 1);
-}
-
-/** « prix de lancement jusqu'au 4 avril 2027 » during the launch period, null after. */
-export function lifetimeLaunchNote(now: Date = new Date()): string | null {
-  return isLifetimeLaunchPeriod(now) ? "prix de lancement jusqu'au 4 avril 2027" : null;
-}
-
-function lifetimeFallback(now: Date): { price: number; label: string } {
-  return isLifetimeLaunchPeriod(now) ? FALLBACK_PRICES.lifetime : LIFETIME_AFTER_LAUNCH;
-}
+export const FALLBACK_PRICES: Record<BillingCycle, { price: number; label: string }> = {
+  monthly: { price: 4.99, label: "4,99 €" },
+  annual: { price: 29.99, label: "29,99 €" },
+  lifetime: { price: 69.99, label: "69,99 €" },
+};
 
 export interface DisplayPrices {
   monthly: string;
@@ -104,10 +84,7 @@ export function freeTrialLabel(product: OfferProduct | undefined): string | null
   return `${n} ${unit} ${n > 1 ? "offerts" : "offert"}`;
 }
 
-export function getDisplayPrices(
-  products: Partial<Record<BillingCycle, OfferProduct>>,
-  now: Date = new Date(),
-): DisplayPrices {
+export function getDisplayPrices(products: Partial<Record<BillingCycle, OfferProduct>>): DisplayPrices {
   const { monthly, annual, lifetime } = products;
   const currency = annual?.currencyCode ?? monthly?.currencyCode ?? "EUR";
   const monthlyPrice = monthly?.price ?? FALLBACK_PRICES.monthly.price;
@@ -118,7 +95,7 @@ export function getDisplayPrices(
   const neitherFromStore = !monthly && !annual;
   const savings =
     (bothFromStore || neitherFromStore) && monthlyPrice > 0
-      ? Math.round((1 - annualPrice / (monthlyPrice * 12)) * 100)
+      ? Math.floor((1 - annualPrice / (monthlyPrice * 12)) * 100 + 1e-9) // jamais arrondi vers le haut : −49 %, pas −50 %
       : null;
 
   // Round up to the cent: 29,99 / 12 = 2,4992 → « moins de 2,50 € », never « 2,49 € ».
@@ -129,7 +106,7 @@ export function getDisplayPrices(
   return {
     monthly: monthly?.priceString ?? FALLBACK_PRICES.monthly.label,
     annual: annual?.priceString ?? FALLBACK_PRICES.annual.label,
-    lifetime: lifetime?.priceString ?? lifetimeFallback(now).label,
+    lifetime: lifetime?.priceString ?? FALLBACK_PRICES.lifetime.label,
     annualPerMonth: formatMoney(perMonthCents / 100, currency),
     annualPerMonthPhrase: perMonthExact
       ? formatMoney(perMonthCents / 100, currency)

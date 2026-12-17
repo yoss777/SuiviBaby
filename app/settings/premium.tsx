@@ -46,7 +46,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { configureLayoutAnimation } from "@/utils/motion";
 import {
   getDisplayPrices,
-  lifetimeLaunchNote,
   purchaseDisclosure,
   storeName,
   type BillingCycle,
@@ -81,7 +80,7 @@ const PLANS: PlanConfig[] = [
       "Statistiques et courbes OMS",
       "Partage illimité avec la famille",
       `${FREE_LIMITS.voiceCommandsPerDay} commandes vocales par jour`,
-      "1 export PDF",
+      "1 rapport pour le pédiatre offert par enfant (2 par compte)",
       "Sombre la nuit (22 h – 7 h)",
     ],
   },
@@ -89,9 +88,10 @@ const PLANS: PlanConfig[] = [
     tier: "premium",
     name: "Premium",
     features: [
-      "Tout le plan Gratuit",
+      // Le résultat pour le parent d'abord ; jamais le calendrier d'examens, qui est gratuit.
+      "Un rapport pour le pédiatre à jour avant chaque rendez-vous",
       `Jusqu'à ${PREMIUM_LIMITS.voiceCommandsPerDay} commandes vocales par jour`,
-      "Exports PDF illimités",
+      "Tout le plan Gratuit",
     ],
   },
 ];
@@ -154,7 +154,7 @@ export default function PremiumScreen() {
     Record<string, PurchasesPackage>
   >({});
   const [purchasing, setPurchasing] = useState(false);
-  // Prix des stores (RevenueCat) ; repli sur les prix de lancement tant qu'ils chargent.
+  // Prix des stores (RevenueCat) ; repli sur les prix TTC France tant qu'ils chargent.
   const prices = useMemo(
     () =>
       getDisplayPrices({
@@ -309,7 +309,7 @@ export default function PremiumScreen() {
           </Text>
           <Text style={[styles.subtitle, { color: nc.textLight }]}>
             {currentTier === "free"
-              ? "Sans engagement, résiliable à tout moment."
+              ? "Résiliable à tout moment ; Premium reste actif jusqu'à la fin de la période payée."
               : "Changez de plan ou de cycle à tout moment."}
           </Text>
         </View>
@@ -507,14 +507,6 @@ export default function PremiumScreen() {
                 >
                   {[
                     {
-                      key: "monthly" as BillingCycle,
-                      label: "Mensuel",
-                      price: prices.monthly,
-                      sub: "sans engagement",
-                      badge: null as string | null,
-                      spokenPrice: `${prices.monthly} par mois, sans engagement`,
-                    },
-                    {
                       key: "annual" as BillingCycle,
                       label: "Annuel",
                       price: prices.annual,
@@ -531,12 +523,20 @@ export default function PremiumScreen() {
                       spokenPrice: `${prices.annual} par an${prices.annualTrial ? `, ${prices.annualTrial}` : ""}, facturés une fois par an, soit ${prices.annualPerMonthPhrase} par mois${prices.annualSavingsPercent ? `, moins ${prices.annualSavingsPercent} % par rapport au mensuel` : ""}`,
                     },
                     {
+                      key: "monthly" as BillingCycle,
+                      label: "Mensuel",
+                      price: prices.monthly,
+                      sub: "sans engagement",
+                      badge: null as string | null,
+                      spokenPrice: `${prices.monthly} par mois, sans engagement`,
+                    },
+                    {
                       key: "lifetime" as BillingCycle,
                       label: "À vie",
                       price: prices.lifetime,
-                      sub: ["paiement unique", lifetimeLaunchNote()].filter(Boolean).join(" · "),
+                      sub: "paiement unique, sans abonnement",
                       badge: null as string | null,
-                      spokenPrice: [`${prices.lifetime}, paiement unique`, lifetimeLaunchNote()].filter(Boolean).join(", "),
+                      spokenPrice: `${prices.lifetime}, paiement unique, sans abonnement`,
                     },
                   ].map((opt) => {
                     const isCurrentBilling =
