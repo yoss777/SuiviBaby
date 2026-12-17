@@ -11,6 +11,7 @@ import { usePremium, type PremiumTier } from "@/contexts/PremiumContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import {
   getOfferings,
+  getIntroEligibility,
   purchasePackage,
   restorePurchases,
   classifyRestoreError,
@@ -23,7 +24,7 @@ import { Ionicons } from "@expo/vector-icons";
 import FontAwesome from "@expo/vector-icons/FontAwesome6";
 import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   LayoutAnimation,
@@ -45,12 +46,20 @@ import Animated, {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { configureLayoutAnimation } from "@/utils/motion";
 import {
+  canPurchase,
+  firstChargeNotice,
   getDisplayPrices,
   purchaseDisclosure,
+  showLifetimeOption,
   storeName,
+  trialShownFor,
   type BillingCycle,
+  type IntroEligibility,
   type OfferProduct,
+  type OffersStatus,
 } from "@/utils/premiumOffer";
+import { captureServiceError } from "@/utils/errorReporting";
+import { announceError } from "@/utils/a11yAnnounce";
 import { FREE_LIMITS, PREMIUM_LIMITS } from "@/services/premiumGatingService";
 
 // Enable LayoutAnimation on Android
@@ -60,6 +69,18 @@ if (
 ) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+
+/** Lien de rétractation (D1 du board), ouvert dans le navigateur. */
+const WITHDRAWAL_URL = "https://suivibaby.com/retractation";
+
+const OFFERS_ERROR_MESSAGE = "Prix indisponibles pour le moment.";
+
+/** Clé du package RevenueCat de chaque formule. */
+const PACKAGE_KEYS: Record<BillingCycle, string> = {
+  monthly: "premium_monthly",
+  annual: "premium_annual",
+  lifetime: "lifetime",
+};
 
 interface PlanConfig {
   tier: PremiumTier;
@@ -134,9 +155,22 @@ export default function PremiumScreen() {
   // la suite logique, sinon le bouton reste figé sur « Abonnement actuel ».
   // Dérivé à chaque rendu : currentBilling n'arrive qu'après le chargement.
   const [pickedCycle, setBillingCycle] = useState<BillingCycle | null>(null);
+  const [rcPackages, setRcPackages] = useState<
+    Record<string, PurchasesPackage>
+  >({});
+  const [offersStatus, setOffersStatus] = useState<OffersStatus>("loading");
+  // iOS : éligibilité à l'essai, null tant qu'elle n'est pas connue.
+  const [introEligibility, setIntroEligibility] =
+    useState<IntroEligibility | null>(null);
+  const lifetimeVisible = showLifetimeOption(offersStatus, !!rcPackages.lifetime);
   const billingCycle: BillingCycle =
-    pickedCycle ??
-    (currentBilling === "annual" ? "lifetime" : "annual");
+    pickedCycle && (pickedCycle !== "lifetime" || lifetimeVisible)
+      ? pickedCycle
+      : currentBilling === "annual"
+        ? lifetimeVisible
+          ? "lifetime"
+          : "monthly"
+        : "annual";
   const [tabsWidth, setTabsWidth] = useState(0);
   const tabIndicatorX = useSharedValue(1); // index initial = 1 (Premium)
   const PLAN_TABS = ["free", "premium"] as const;
@@ -156,19 +190,21 @@ export default function PremiumScreen() {
     width: tabWidth,
   }));
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
-  const [rcPackages, setRcPackages] = useState<
-    Record<string, PurchasesPackage>
-  >({});
   const [purchasing, setPurchasing] = useState(false);
   // Prix des stores (RevenueCat) ; repli sur les prix TTC France tant qu'ils chargent.
+  // L'essai n'est annoncé qu'aux comptes qui y ont droit (voir trialShownFor).
+  const trialEligible = trialShownFor(Platform.OS, introEligibility);
   const prices = useMemo(
     () =>
-      getDisplayPrices({
-        monthly: rcPackages.premium_monthly?.product as OfferProduct | undefined,
-        annual: rcPackages.premium_annual?.product as OfferProduct | undefined,
-        lifetime: rcPackages.lifetime?.product as OfferProduct | undefined,
-      }),
-    [rcPackages],
+      getDisplayPrices(
+        {
+          monthly: rcPackages.premium_monthly?.product as OfferProduct | undefined,
+          annual: rcPackages.premium_annual?.product as OfferProduct | undefined,
+          lifetime: rcPackages.lifetime?.product as OfferProduct | undefined,
+        },
+        { trialEligible },
+      ),
+    [rcPackages, trialEligible],
   );
   const [modalConfig, setModalConfig] = useState({
     visible: false,
@@ -176,37 +212,70 @@ export default function PremiumScreen() {
     message: "",
   });
 
-  // Charger les offerings RevenuCat (prix localisés)
-  useEffect(() => {
-    getOfferings()
-      .then((offerings) => {
-        const pkgs: Record<string, PurchasesPackage> = {};
-        if (offerings.default) {
-          for (const pkg of offerings.default.availablePackages) {
-            if (pkg.packageType === "MONTHLY") pkgs["premium_monthly"] = pkg;
-            else if (pkg.packageType === "ANNUAL") pkgs["premium_annual"] = pkg;
-            else if (pkg.packageType === "LIFETIME") pkgs["lifetime"] = pkg;
-          }
+  const mountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
+
+  // Charger les offerings RevenuCat (prix localisés). Un échec n'est plus muet :
+  // message visible, bouton « Réessayer », achat bloqué et erreur signalée.
+  // offerings.current null est signalé par getOfferings.
+  const loadOfferings = useCallback(async () => {
+    try {
+      const offerings = await getOfferings();
+      if (!mountedRef.current) return;
+      const pkgs: Record<string, PurchasesPackage> = {};
+      if (offerings.default) {
+        for (const pkg of offerings.default.availablePackages) {
+          if (pkg.packageType === "MONTHLY") pkgs["premium_monthly"] = pkg;
+          else if (pkg.packageType === "ANNUAL") pkgs["premium_annual"] = pkg;
+          else if (pkg.packageType === "LIFETIME") pkgs["lifetime"] = pkg;
         }
-        setRcPackages(pkgs);
-      })
-      .catch(() => {});
+      }
+      setRcPackages(pkgs);
+      if (!offerings.default) {
+        setOffersStatus("error");
+        announceError(OFFERS_ERROR_MESSAGE);
+        return;
+      }
+      setOffersStatus("loaded");
+      // Sur Android, RevenueCat renvoie toujours « inconnu » : inutile d'appeler,
+      // Google Play ne renvoie que les offres auxquelles le compte a droit.
+      const annualId = pkgs.premium_annual?.product.identifier;
+      if (Platform.OS === "ios" && annualId) {
+        const eligibility = await getIntroEligibility(annualId);
+        if (mountedRef.current) setIntroEligibility(eligibility);
+      }
+    } catch (error) {
+      captureServiceError(error, {
+        service: "revenueCat",
+        operation: "premiumScreen.loadOfferings",
+      });
+      if (!mountedRef.current) return;
+      setOffersStatus("error");
+      announceError(OFFERS_ERROR_MESSAGE);
+    }
   }, []);
+
+  useEffect(() => {
+    loadOfferings();
+  }, [loadOfferings]);
+
+  const handleRetryOfferings = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setOffersStatus("loading");
+    loadOfferings();
+  }, [loadOfferings]);
 
   const handleSubscribe = useCallback(
     async (plan: PlanConfig) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-      let pkgKey = "";
-      if (plan.tier === "premium") {
-        pkgKey =
-          billingCycle === "lifetime"
-            ? "lifetime"
-            : billingCycle === "monthly"
-              ? "premium_monthly"
-              : "premium_annual";
-      }
-      const pkg = rcPackages[pkgKey];
+      const pkg =
+        plan.tier === "premium" ? rcPackages[PACKAGE_KEYS[billingCycle]] : undefined;
 
       if (!pkg) {
         setModalConfig({
@@ -547,7 +616,15 @@ export default function PremiumScreen() {
                       badge: null as string | null,
                       spokenPrice: `${prices.lifetime}, paiement unique, sans abonnement`,
                     },
-                  ].map((opt) => {
+                  ]
+                    // L'acheteur à vie garde sa ligne « Actuel » même si le produit a disparu du store.
+                    .filter(
+                      (opt) =>
+                        opt.key !== "lifetime" ||
+                        lifetimeVisible ||
+                        (isCurrentPlan && currentBilling === "lifetime"),
+                    )
+                    .map((opt) => {
                     const isCurrentBilling =
                       isCurrentPlan && currentBilling === opt.key;
                     const isSelected = billingCycle === opt.key;
@@ -677,6 +754,34 @@ export default function PremiumScreen() {
                   })}
                 </View>
 
+                {/* Échec du chargement des prix : visible, annoncé, réessayable */}
+                {offersStatus === "error" && (
+                  <View
+                    style={[
+                      styles.offersError,
+                      { borderColor: nc.border, backgroundColor: nc.background },
+                    ]}
+                    accessibilityRole="alert"
+                  >
+                    <Text
+                      style={[styles.offersErrorText, { color: nc.textStrong }]}
+                      accessibilityLiveRegion="assertive"
+                    >
+                      {OFFERS_ERROR_MESSAGE}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.restoreButton}
+                      onPress={handleRetryOfferings}
+                      accessibilityRole="button"
+                      accessibilityLabel="Réessayer de charger les prix"
+                    >
+                      <Text style={[styles.restoreText, { color: nc.todayAccent }]}>
+                        Réessayer
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
                 {/* Bouton d'action */}
                 {(() => {
                   const userIsPaying =
@@ -703,24 +808,42 @@ export default function PremiumScreen() {
                     buttonLabel = `Passer à ${tierLabel}`;
                   }
 
+                  // Pas d'achat sur les prix de repli : seulement avec ceux du store.
+                  const offersReady = canPurchase(offersStatus);
+                  const buttonDisabled =
+                    isExactSameBilling || purchasing || !offersReady;
+                  // Date et montant du premier prélèvement, aux vrais prix du store.
+                  // Pas pour un changement de formule d'un abonné : le store
+                  // applique alors ses propres règles (prorata, prise d'effet).
+                  const showFirstCharge =
+                    !isExactSameBilling &&
+                    offersReady &&
+                    !!rcPackages[PACKAGE_KEYS[billingCycle]] &&
+                    (!userIsPaying || billingCycle === "lifetime");
+
                   return (
                     <>
                       <TouchableOpacity
                         style={[
                           styles.subscribeButton,
                           { backgroundColor: nc.todayAccent },
-                          (isExactSameBilling || purchasing) && { opacity: 0.5 },
+                          buttonDisabled && { opacity: 0.5 },
                         ]}
                         onPress={() => handleSubscribe(plan)}
-                        disabled={isExactSameBilling || purchasing}
+                        disabled={buttonDisabled}
                         accessibilityRole="button"
                         accessibilityLabel={buttonLabel}
+                        accessibilityHint={
+                          !offersReady && !isExactSameBilling
+                            ? "Disponible une fois les prix chargés"
+                            : undefined
+                        }
                         accessibilityState={{
-                          disabled: isExactSameBilling || purchasing,
-                          busy: purchasing,
+                          disabled: buttonDisabled,
+                          busy: purchasing || offersStatus === "loading",
                         }}
                       >
-                        {purchasing ? (
+                        {purchasing || offersStatus === "loading" ? (
                           <ActivityIndicator color={nc.onTodayAccent} />
                         ) : (
                           <Text
@@ -737,6 +860,11 @@ export default function PremiumScreen() {
                       {!isExactSameBilling && (
                         <Text style={[styles.disclosure, { color: nc.textLight }]}>
                           {purchaseDisclosure(billingCycle, prices, Platform.OS)}
+                        </Text>
+                      )}
+                      {showFirstCharge && (
+                        <Text style={[styles.firstCharge, { color: nc.textStrong }]}>
+                          {firstChargeNotice(billingCycle, prices, new Date())}
                         </Text>
                       )}
                       <View style={styles.legalLinks}>
@@ -762,6 +890,18 @@ export default function PremiumScreen() {
                           </Text>
                         </TouchableOpacity>
                       </View>
+                      <TouchableOpacity
+                        style={styles.withdrawalLink}
+                        onPress={() => Linking.openURL(WITHDRAWAL_URL)}
+                        accessibilityRole="link"
+                        accessibilityLabel="Se rétracter du contrat ici"
+                        accessibilityHint="Ouvre la page de rétractation sur suivibaby.com"
+                        hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+                      >
+                        <Text style={[styles.legalLink, { color: nc.todayAccent }]}>
+                          Se rétracter du contrat ici
+                        </Text>
+                      </TouchableOpacity>
                     </>
                   );
                 })()}
@@ -948,6 +1088,16 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   legalLink: { fontSize: 13, fontWeight: "600", paddingVertical: 4 },
+  withdrawalLink: { alignSelf: "center", marginTop: 2 },
+  firstCharge: { fontSize: 13, lineHeight: 18, fontWeight: "600", textAlign: "center", marginTop: 6 },
+  offersError: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+  },
+  offersErrorText: { fontSize: 14, fontWeight: "500", textAlign: "center" },
   header: { alignItems: "center", marginBottom: 24 },
   title: { fontSize: 24, fontWeight: "700", marginTop: 12 },
   subtitle: { fontSize: 15, marginTop: 6 },
