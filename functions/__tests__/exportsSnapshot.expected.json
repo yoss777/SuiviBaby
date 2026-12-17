@@ -583,6 +583,25 @@
       "cors": "default"
     }
   },
+  "sendTrialEndingReminders": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 300,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "every day 10:00",
+      "retryConfig": {},
+      "timeZone": "Europe/Paris"
+    }
+  },
   "sendWeeklyRecap": {
     "availableMemoryMb": 256,
     "timeoutSeconds": 300,
