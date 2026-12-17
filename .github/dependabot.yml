@@ -11,6 +11,9 @@ updates:
       - dependency-name: "expo"
       - dependency-name: "expo-*"
       - dependency-name: "react-native"
+      # Couvre aussi react-native-purchases : rester en 10.x. La 11.x dépend de
+      # PurchasesHybridCommon 20.x, absent de CocoaPods (lecture seule depuis le
+      # 2026-12-02) → build iOS EAS cassé. Voir SUIVI_ACTIONS 3.6.
       - dependency-name: "react-native-*"
       - dependency-name: "@react-native-firebase/*"
       - dependency-name: "@sentry/react-native"
