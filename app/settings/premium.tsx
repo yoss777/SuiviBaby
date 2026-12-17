@@ -80,7 +80,7 @@ const PLANS: PlanConfig[] = [
       "Statistiques et courbes OMS",
       "Partage illimité avec la famille",
       `${FREE_LIMITS.voiceCommandsPerDay} commandes vocales par jour`,
-      "1 rapport pour le pédiatre offert par enfant (2 par compte)",
+      "1 rapport pour le pédiatre offert, pour 2 enfants au plus",
       "Sombre la nuit (22 h – 7 h)",
     ],
   },
@@ -130,7 +130,13 @@ export default function PremiumScreen() {
   const [selectedPlan, setSelectedPlan] = useState<"free" | "premium">(
     "premium",
   );
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>("annual");
+  // Abonné annuel : la carte Annuel est désactivée (« Actuel ») ; présélectionner
+  // la suite logique, sinon le bouton reste figé sur « Abonnement actuel ».
+  // Dérivé à chaque rendu : currentBilling n'arrive qu'après le chargement.
+  const [pickedCycle, setBillingCycle] = useState<BillingCycle | null>(null);
+  const billingCycle: BillingCycle =
+    pickedCycle ??
+    (currentBilling === "annual" ? "lifetime" : "annual");
   const [tabsWidth, setTabsWidth] = useState(0);
   const tabIndicatorX = useSharedValue(1); // index initial = 1 (Premium)
   const PLAN_TABS = ["free", "premium"] as const;
@@ -309,7 +315,7 @@ export default function PremiumScreen() {
           </Text>
           <Text style={[styles.subtitle, { color: nc.textLight }]}>
             {currentTier === "free"
-              ? "Résiliable à tout moment ; Premium reste actif jusqu'à la fin de la période payée."
+              ? "Abonnements résiliables à tout moment, actifs jusqu'à la fin de la période payée."
               : "Changez de plan ou de cycle à tout moment."}
           </Text>
         </View>
@@ -519,7 +525,10 @@ export default function PremiumScreen() {
                         .filter(Boolean)
                         .join(" · "),
                       // « Meilleur prix » était faux : l'achat à vie revient moins cher à long terme.
-                      badge: prices.annualTrial,
+                      // Sans essai (prix de repli, essai déjà utilisé), l'économie tient lieu de badge.
+                      badge:
+                        prices.annualTrial ??
+                        (prices.annualSavingsPercent ? `-${prices.annualSavingsPercent} %` : null),
                       spokenPrice: `${prices.annual} par an${prices.annualTrial ? `, ${prices.annualTrial}` : ""}, facturés une fois par an, soit ${prices.annualPerMonthPhrase} par mois${prices.annualSavingsPercent ? `, moins ${prices.annualSavingsPercent} % par rapport au mensuel` : ""}`,
                     },
                     {

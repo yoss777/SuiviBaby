@@ -52,9 +52,24 @@ function formatMoney(amount: number, currencyCode: string): string {
   try {
     return new Intl.NumberFormat("fr-FR", { style: "currency", currency: currencyCode }).format(amount);
   } catch {
-    return `${amount.toFixed(2).replace(".", ",")} ${currencyCode}`;
+    return `${amount.toFixed(currencyDigits(currencyCode)).replace(".", ",")} ${currencyCode}`;
   }
 }
+
+/** Decimals the currency is shown with: 2 for EUR, 0 for JPY or CLP. */
+function currencyDigits(currencyCode: string): number {
+  try {
+    return (
+      new Intl.NumberFormat("fr-FR", { style: "currency", currency: currencyCode }).resolvedOptions()
+        .maximumFractionDigits ?? 2
+    );
+  } catch {
+    return 2;
+  }
+}
+
+/** Tolerance on floating-point store prices (29.99 * 100 is 2998.9999…). */
+const FLOAT_TOLERANCE = 1e-6;
 
 const UNIT_LABELS: Record<string, [string, string]> = {
   DAY: ["jour", "jours"],
@@ -86,7 +101,9 @@ export function freeTrialLabel(product: OfferProduct | undefined): string | null
 
 export function getDisplayPrices(products: Partial<Record<BillingCycle, OfferProduct>>): DisplayPrices {
   const { monthly, annual, lifetime } = products;
-  const currency = annual?.currencyCode ?? monthly?.currencyCode ?? "EUR";
+  // The per-month amount is derived from the annual price: its currency must be
+  // the annual one (fallback in euros when the annual product is missing).
+  const currency = annual?.currencyCode ?? "EUR";
   const monthlyPrice = monthly?.price ?? FALLBACK_PRICES.monthly.price;
   const annualPrice = annual?.price ?? FALLBACK_PRICES.annual.price;
   // Compare like with like: both prices from the store (same currency), or both
@@ -94,23 +111,26 @@ export function getDisplayPrices(products: Partial<Record<BillingCycle, OfferPro
   const bothFromStore = !!monthly && !!annual && monthly.currencyCode === annual.currencyCode;
   const neitherFromStore = !monthly && !annual;
   const savings =
-    (bothFromStore || neitherFromStore) && monthlyPrice > 0
-      ? Math.floor((1 - annualPrice / (monthlyPrice * 12)) * 100 + 1e-9) // jamais arrondi vers le haut : −49 %, pas −50 %
+    (bothFromStore || neitherFromStore) &&
+    Number.isFinite(monthlyPrice) && monthlyPrice > 0 &&
+    Number.isFinite(annualPrice) && annualPrice > 0
+      ? Math.floor((1 - annualPrice / (monthlyPrice * 12)) * 100 + FLOAT_TOLERANCE) // jamais arrondi vers le haut : −49 %, pas −50 %
       : null;
 
-  // Round up to the cent: 29,99 / 12 = 2,4992 → « moins de 2,50 € », never « 2,49 € ».
-  const exactCents = (annualPrice * 100) / 12;
-  const perMonthCents = Math.ceil(exactCents - 1e-6);
-  const perMonthExact = Math.abs(perMonthCents - exactCents) < 1e-6;
+  // Round up to the smallest shown unit: 29,99 / 12 = 2,4992 → « moins de 2,50 € »,
+  // never « 2,49 € » ; 2 990 JPY / 12 = 249,17 → « moins de 250 ¥ », never « 249 ¥ ».
+  const scale = 10 ** currencyDigits(currency);
+  const exactUnits = (annualPrice * scale) / 12;
+  const perMonthUnits = Math.ceil(exactUnits - FLOAT_TOLERANCE);
+  const perMonthExact = Math.abs(perMonthUnits - exactUnits) < FLOAT_TOLERANCE;
+  const perMonth = formatMoney(perMonthUnits / scale, currency);
 
   return {
     monthly: monthly?.priceString ?? FALLBACK_PRICES.monthly.label,
     annual: annual?.priceString ?? FALLBACK_PRICES.annual.label,
     lifetime: lifetime?.priceString ?? FALLBACK_PRICES.lifetime.label,
-    annualPerMonth: formatMoney(perMonthCents / 100, currency),
-    annualPerMonthPhrase: perMonthExact
-      ? formatMoney(perMonthCents / 100, currency)
-      : `moins de ${formatMoney(perMonthCents / 100, currency)}`,
+    annualPerMonth: perMonth,
+    annualPerMonthPhrase: perMonthExact ? perMonth : `moins de ${perMonth}`,
     annualSavingsPercent: savings !== null && savings > 0 ? savings : null,
     annualTrial: freeTrialLabel(annual),
     fromStore: !!(monthly && annual && lifetime),

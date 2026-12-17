@@ -21,7 +21,7 @@ describe("premiumOffer", () => {
     expect(p.annualSavingsPercent).toBe(35);
   });
 
-  it("falls back to the launch prices and never rounds the monthly cost down", () => {
+  it("falls back to the France prices and never rounds the monthly cost down", () => {
     const p = getDisplayPrices({});
     expect(p.monthly).toBe("4,99 €");
     expect(p.annual).toBe("29,99 €");
@@ -33,6 +33,29 @@ describe("premiumOffer", () => {
     expect(p.annualSavingsPercent).toBe(49);
     expect(p.fromStore).toBe(false);
     expect(p.annualTrial).toBeNull();
+  });
+
+  it("rounds up to the currency's smallest unit (JPY has no decimals)", () => {
+    const jpy = (price: number, label: string): OfferProduct => ({ price, priceString: label, currencyCode: "JPY", introPrice: null });
+    const p = getDisplayPrices({ monthly: jpy(500, "¥500"), annual: jpy(2990, "¥2,990") });
+    // 2 990 / 12 = 249,17 : « moins de 250 ¥ », jamais « 249 ¥ ».
+    expect(p.annualPerMonthPhrase.replace(/\s/g, " ")).toMatch(/^moins de 250 (¥|JPY)$/);
+  });
+
+  it("never pairs the euro fallback annual price with a store currency", () => {
+    const p = getDisplayPrices({ monthly: { price: 4.99, priceString: "$4.99", currencyCode: "USD", introPrice: null } });
+    expect(p.annualPerMonthPhrase.replace(/\s/g, " ")).toBe("moins de 2,50 €");
+    expect(p.annualSavingsPercent).toBeNull();
+  });
+
+  it("gives no saving for a zero or exact-half price", () => {
+    expect(getDisplayPrices({ monthly: product(4, "4,00 €"), annual: product(0, "0,00 €") }).annualSavingsPercent).toBeNull();
+    expect(getDisplayPrices({ monthly: product(4, "4,00 €"), annual: product(24, "24,00 €") }).annualSavingsPercent).toBe(50);
+    expect(getDisplayPrices({ monthly: product(4.99, "4,99 €"), annual: product(59.88, "59,88 €") }).annualSavingsPercent).toBeNull();
+  });
+
+  it("an exact 2,49 € per month stays « 2,49 € »", () => {
+    expect(getDisplayPrices({ monthly: product(4.99, "4,99 €"), annual: product(29.88, "29,88 €") }).annualPerMonthPhrase.replace(/\s/g, " ")).toBe("2,49 €");
   });
 
   it("says « moins de » only when the division by 12 is not exact", () => {

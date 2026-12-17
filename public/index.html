@@ -424,7 +424,7 @@
         <div class="billing-wrap reveal">
           <div class="billing" role="group" aria-label="Période de facturation">
             <button type="button" data-period="monthly" aria-pressed="false">Mensuel</button>
-            <button type="button" data-period="annual" aria-pressed="true">Annuel <em>−49 % vs mensuel</em></button>
+            <button type="button" data-period="annual" aria-pressed="true">Annuel <em><span aria-hidden="true">−49 % vs mensuel</span><span class="sr-only">, 49 % moins cher que le mensuel</span></em></button>
           </div>
         </div>
         <div class="plans">
@@ -443,7 +443,8 @@
           </article>
           <article class="plan plan--hl reveal" data-delay="1">
             <h3>Premium</h3>
-            <p class="plan__price" aria-live="polite" aria-atomic="true"><span data-price-monthly="4,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
+            <p class="sr-only" aria-live="polite" data-billing-status></p>
+            <p class="plan__price"><span data-price-monthly="4,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
             <p class="plan__sub" data-sub-monthly="Sans engagement" data-sub-annual="facturés une fois par an, soit moins de 2,50 € par mois">facturés une fois par an, soit moins de 2,50 € par mois</p>
             <ul class="checks">
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Tout le plan Gratuit</li>
