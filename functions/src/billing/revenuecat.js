@@ -149,6 +149,44 @@ function oldestConversionFirsts(datas) {
   return out;
 }
 
+/** Types de période RevenueCat (period_type) gardés dans subscriptions/{uid}. */
+const PERIOD_TYPES = ["TRIAL", "INTRO", "NORMAL", "PROMOTIONAL", "PREPAID"];
+
+/**
+ * Type de période (TRIAL, NORMAL…) et dernier prix payé, pour le rappel J-3
+ * de fin d'essai. Le prix est celui de la devise d'achat
+ * (price_in_purchased_currency), pas event.price qui est en dollars ; il n'est
+ * gardé que s'il est positif (un essai coûte 0) et avec son produit, pour ne
+ * pas l'annoncer sur un autre abonnement.
+ */
+function pricingFields(event) {
+  const out = {};
+  if (PERIOD_TYPES.includes(event.period_type)) out.periodType = event.period_type;
+  const amount = event.price_in_purchased_currency;
+  const currency = event.currency;
+  if (Number.isFinite(amount) && amount > 0 && typeof currency === "string" && /^[A-Z]{3}$/.test(currency)) {
+    out.priceAmount = amount;
+    out.priceCurrency = currency;
+    if (typeof event.product_id === "string" && event.product_id) out.priceProductId = event.product_id;
+  }
+  return out;
+}
+
+/** Champs du rappel de fin d'essai qui suivent un droit transféré. */
+const TRANSFER_TRIAL_FIELDS = ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt"];
+
+/**
+ * Champs du rappel de fin d'essai à écrire sur la destination d'un TRANSFER :
+ * la valeur de la source, sinon un effacement explicite. Sans cela, le merge
+ * garderait un ancien « TRIAL », un ancien prix ou un ancien marqueur de la
+ * destination (rappel envoyé à tort, ou jamais).
+ */
+function carriedTrialFields(source) {
+  return Object.fromEntries(
+    TRANSFER_TRIAL_FIELDS.map((f) => [f, source[f] !== undefined ? source[f] : admin.firestore.FieldValue.delete()]),
+  );
+}
+
 async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
   const fromIds = [...new Set((Array.isArray(event.transferred_from) ? event.transferred_from : []).filter(isRevenueCatUid))].slice(0, 20);
   const toIds = [...new Set((Array.isArray(event.transferred_to) ? event.transferred_to : []).filter(isRevenueCatUid))].slice(0, 20);
@@ -218,7 +256,8 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
       let moved = null;
       if (entitled.length > 0) {
         const { tier, status, billingPeriod, expiresAt, productId } = entitled[0].data;
-        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }) };
+        // Le type de période, le prix et le marqueur du rappel suivent le droit.
+        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }), ...carriedTrialFields(entitled[0].data) };
       } else if (Array.isArray(event.entitlement_ids) && event.entitlement_ids.length > 0) {
         const ids = event.entitlement_ids;
         const tier = ids.includes("family") ? "family" : ids.includes("premium") ? "premium" : null;
@@ -231,6 +270,7 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
             billingPeriod: productId.includes("lifetime") ? "lifetime" : productId.includes("annual") ? "annual" : productId.includes("monthly") ? "monthly" : "unknown",
             ...(Number.isFinite(expiryMs) && expiryMs > 0 && { expiresAt: new Date(expiryMs).toISOString() }),
             ...(productId && { productId }),
+            ...carriedTrialFields(pricingFields(event)),
           };
         }
       }
@@ -263,7 +303,9 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
           if (Object.keys(firstsPatch).length > 0) tx.set(db.doc(`subscriptions/${uid}`), firstsPatch, { merge: true });
           continue;
         }
-        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
+        // Droit sans date de fin : l'ancienne date de la destination est effacée.
+        const expiryPatch = moved.expiresAt ? {} : { expiresAt: admin.firestore.FieldValue.delete() };
+        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...expiryPatch, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
       }
     });
   } catch (err) {
@@ -474,13 +516,33 @@ const revenueCatWebhook = onRequest(
     // du premier essai et du premier paiement. Seule une date plus ancienne
     // remplace la valeur gardée (événements livrés dans le désordre).
     const firstsFor = (existingData) => conversionFirsts(event, eventTs, existingData);
+    const pricing = pricingFields(event);
+
+    // Date de fin absente de l'événement. Elle n'est effacée que pour un droit
+    // sans fin par nature (achat non renouvelable, produit à vie, droit
+    // promotionnel) : gardée par le merge, cleanupExpiredSubscriptions la lirait
+    // comme expirée et couperait l'accès. Pour les autres (CANCELLATION,
+    // BILLING_ISSUE, EXPIRATION…), la date connue est gardée telle quelle.
+    // TEMPORARY_ENTITLEMENT_GRANT (panne du store) n'efface jamais : un droit
+    // temporaire ne doit pas devenir permanent si l'achat n'est pas confirmé.
+    const endlessByNature =
+      status === "active" &&
+      eventType !== "TEMPORARY_ENTITLEMENT_GRANT" &&
+      (eventType === "NON_RENEWING_PURCHASE" ||
+        billingPeriod === "lifetime" ||
+        event.period_type === "PROMOTIONAL" ||
+        event.store === "PROMOTIONAL");
+    const expiryPatch = expiresAt
+      ? { expiresAt }
+      : endlessByNature ? { expiresAt: admin.firestore.FieldValue.delete() } : {};
 
     const subscriptionData = {
       tier,
       status,
       billingPeriod,
-      ...(expiresAt && { expiresAt }),
+      ...expiryPatch,
       ...(productId && { productId }),
+      ...pricing,
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
       updatedAt: admin.firestore.Timestamp.now(),
       lastEvent: eventType,
@@ -565,4 +627,5 @@ module.exports = {
   revenueCatWebhook,
   conversionFirsts,
   oldestConversionFirsts,
+  pricingFields,
 };

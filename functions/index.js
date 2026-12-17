@@ -48,6 +48,10 @@ const billingRevenuecat = require("./src/billing/revenuecat");
 exports.cleanupExpiredSubscriptions = billingRevenuecat.cleanupExpiredSubscriptions;
 exports.revenueCatWebhook = billingRevenuecat.revenueCatWebhook;
 
+// Rappel J-3 avant la fin de l'essai (D1 du board) : e-mail et push, une fois.
+const billingTrialReminder = require("./src/billing/trialReminder");
+exports.sendTrialEndingReminders = billingTrialReminder.sendTrialEndingReminders;
+
 const billingConversion = require("./src/billing/conversionMetrics");
 exports.computeConversionMetricsWeekly = billingConversion.computeConversionMetricsWeekly;
 

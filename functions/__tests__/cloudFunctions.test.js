@@ -2093,7 +2093,7 @@ describe("revenueCatWebhook — mesure O3 (premier essai, premier paiement)", ()
     const txSet = await send({ id: "o3-1", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: NOW - 5000, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
     expect(txSet).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ firstTrialStartedAt: NOW - 5000 }), { merge: true });
     expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
-    expect(txSet.mock.calls[0][1]).not.toHaveProperty("periodType");
+    expect(txSet.mock.calls[0][1]).toMatchObject({ periodType: "TRIAL" });
   });
 
   it("achat de test (SANDBOX) : champs à part, la mesure réelle n'est pas touchée", async () => {
