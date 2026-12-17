@@ -120,3 +120,4 @@ exports.revokeDeviceToken = notificationsDeviceToken.revokeDeviceToken;
 // https://suivibaby.com/retractation, réécriture Hosting /api/retractation.
 const legalWithdrawal = require("./src/legal/withdrawal");
 exports.withdrawalRequest = legalWithdrawal.withdrawalRequest;
+exports.retryWithdrawalAcknowledgements = legalWithdrawal.retryWithdrawalAcknowledgements;
