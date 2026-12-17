@@ -475,16 +475,13 @@ describe("revenueCatService", () => {
     });
 
     it("returns null, without calling the SDK, when RevenueCat is not configured", async () => {
-      const g = globalThis as unknown as { __DEV__: boolean };
-      const previousDev = g.__DEV__;
-      g.__DEV__ = false; // release build: the placeholder key is refused
-      try {
-        const result = await revenueCatService.restorePurchases();
-        expect(result).toBeNull();
-        expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
-      } finally {
-        g.__DEV__ = previousDev;
-      }
+      // Les vraies clés publiques sont en place : on simule un SDK qui refuse de se configurer.
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("configure failed");
+      });
+      const result = await revenueCatService.restorePurchases();
+      expect(result).toBeNull();
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
     });
   });
 
