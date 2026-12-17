@@ -43,3 +43,24 @@ export function msUntilEntitlementEnds(sub: SubscriptionSnapshot, nowMs: number 
   const expiresMs = Date.parse(sub.expiresAt as string);
   return Math.max(0, expiresMs - nowMs);
 }
+
+export interface SourceSnapshot extends SubscriptionSnapshot {
+  billingPeriod: "monthly" | "annual" | "lifetime" | "unknown";
+}
+
+/**
+ * Fusion RevenueCat + Firestore. RevenueCat ne connaît que les achats faits
+ * dans les stores ; Firestore porte aussi les droits accordés hors store
+ * (parrainage, attribution manuelle, comptes historiques). Un « free »
+ * RevenueCat ne doit donc jamais effacer un droit Firestore encore ouvert :
+ * on retient la source qui accorde le droit, RevenueCat d'abord.
+ */
+export function mergeSubscriptionSources(
+  rc: SourceSnapshot | null,
+  fs: SourceSnapshot | null,
+  nowMs: number = Date.now(),
+): SourceSnapshot | null {
+  if (rc && isEntitledSubscription(rc, nowMs)) return rc;
+  if (fs && isEntitledSubscription(fs, nowMs)) return fs;
+  return rc ?? fs;
+}

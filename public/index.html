@@ -87,7 +87,7 @@
         ],
         "offers": [
           { "@type": "Offer", "name": "Gratuit", "price": "0", "priceCurrency": "EUR" },
-          { "@type": "Offer", "name": "Premium mensuel", "price": "3.99", "priceCurrency": "EUR" },
+          { "@type": "Offer", "name": "Premium mensuel", "price": "4.99", "priceCurrency": "EUR" },
           { "@type": "Offer", "name": "Premium annuel", "price": "29.99", "priceCurrency": "EUR" }
         ],
         "publisher": { "@id": "https://suivibaby.com/#org" }
@@ -300,7 +300,7 @@
             <ul class="checks">
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Courbes OMS</b> de poids, de taille et de périmètre crânien, incluses dans l'offre gratuite.</span></li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Conseils adaptés à l'âge</b> et repères pour chaque étape.</span></li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Rapport PDF</b> des tendances à montrer à un professionnel (1 rapport en gratuit, illimité en Premium).</span></li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Rapport PDF</b> des tendances à montrer à un professionnel (1 rapport offert par enfant en gratuit, illimité en Premium).</span></li>
             </ul>
           </div>
           <div class="feature__visual tint-violet reveal" data-delay="1">
@@ -424,7 +424,7 @@
         <div class="billing-wrap reveal">
           <div class="billing" role="group" aria-label="Période de facturation">
             <button type="button" data-period="monthly" aria-pressed="false">Mensuel</button>
-            <button type="button" data-period="annual" aria-pressed="true">Annuel <em>−37 %</em></button>
+            <button type="button" data-period="annual" aria-pressed="true">Annuel <em><span aria-hidden="true">−49 % vs mensuel</span><span class="sr-only">, 49 % moins cher que le mensuel</span></em></button>
           </div>
         </div>
         <div class="plans">
@@ -437,22 +437,23 @@
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Statistiques et courbes de croissance OMS</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Partage illimité avec la famille</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>3 commandes vocales par jour</li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>1 rapport PDF</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>1 rapport pour le pédiatre offert par enfant</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rappels, récap hebdo, sombre la nuit</li>
             </ul>
           </article>
           <article class="plan plan--hl reveal" data-delay="1">
             <h3>Premium</h3>
-            <p class="plan__price" aria-live="polite" aria-atomic="true"><span data-price-monthly="3,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
-            <p class="plan__sub" data-sub-monthly="Sans engagement" data-sub-annual="soit 2,49 € par mois">soit 2,49 € par mois</p>
+            <p class="sr-only" aria-live="polite" data-billing-status></p>
+            <p class="plan__price"><span data-price-monthly="4,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
+            <p class="plan__sub" data-sub-monthly="Sans engagement" data-sub-annual="facturés une fois par an, soit moins de 2,50 € par mois">facturés une fois par an, soit moins de 2,50 € par mois</p>
             <ul class="checks">
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Tout le plan Gratuit</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Jusqu’à 50 commandes vocales par jour</li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rapports PDF illimités</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rapports pour le pédiatre illimités</li>
             </ul>
           </article>
         </div>
-        <p class="pricing-note">Prix TTC indicatifs pour la France, facturés par l'App Store ou Google Play ; le prix affiché dans votre store fait foi. Une option « à vie » est également proposée dans l'application. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
+        <p class="pricing-note">Prix TTC en France, facturés par l'App Store ou Google Play. Dans les autres pays, le prix en monnaie locale est affiché par votre store avant l'achat. Formule annuelle : 14 jours offerts pour un premier abonnement, puis 29,99 €/an ; le montant et la date du premier prélèvement sont indiqués par votre store avant l'achat. Un achat unique « à vie », sans abonnement, est aussi proposé dans l'application : 69,99 €. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
       </div>
     </section>
 
@@ -466,7 +467,7 @@
         <div class="faq reveal">
           <details>
             <summary>SuiviBaby est-elle vraiment gratuite ?</summary>
-            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. L’abonnement Premium, seule offre payante, donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports PDF illimités (1 en gratuit).</p></div>
+            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. L’abonnement Premium, seule offre payante, donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports pour le pédiatre illimités (1 offert par enfant en gratuit).</p></div>
           </details>
           <details>
             <summary>Fonctionne-t-elle sur iPhone et Android ?</summary>
@@ -544,6 +545,7 @@
           <ul>
             <li><a href="/privacy">Confidentialité</a></li>
             <li><a href="/terms">Conditions d'utilisation</a></li>
+            <li><a href="/retractation">Se rétracter du contrat</a></li>
             <li><a href="/mentions-legales">Mentions légales</a></li>
             <li><a href="/delete-account">Supprimer mon compte</a></li>
           </ul>

@@ -9,6 +9,7 @@ const mockPurchases = {
   isAnonymous: jest.fn(),
   getCustomerInfo: jest.fn(),
   getOfferings: jest.fn(),
+  checkTrialOrIntroductoryPriceEligibility: jest.fn(),
   purchasePackage: jest.fn(),
   restorePurchases: jest.fn(),
   addCustomerInfoUpdateListener: jest.fn(),
@@ -19,6 +20,12 @@ jest.mock("react-native-purchases", () => ({
   __esModule: true,
   default: mockPurchases,
   LOG_LEVEL: { DEBUG: 4 },
+  INTRO_ELIGIBILITY_STATUS: {
+    INTRO_ELIGIBILITY_STATUS_UNKNOWN: 0,
+    INTRO_ELIGIBILITY_STATUS_INELIGIBLE: 1,
+    INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2,
+    INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS: 3,
+  },
 }));
 
 // Mock config/firebase
@@ -82,6 +89,35 @@ describe("revenueCatService", () => {
           appUserID: "user-123",
         }),
       );
+    });
+
+    it.each([
+      ["ios", /^appl_/],
+      ["android", /^goog_/],
+    ])("release build on %s uses its own public SDK key, never a secret one", async (os, prefix) => {
+      const g = global as unknown as { __DEV__: boolean };
+      const prevDev = g.__DEV__;
+      const prevOs = Platform.OS;
+      g.__DEV__ = false;
+      Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+      try {
+        await revenueCatService.initRevenueCat();
+        const { apiKey } = mockPurchases.configure.mock.calls[0][0];
+        expect(apiKey).toMatch(prefix);
+        expect(apiKey).not.toMatch(/PLACEHOLDER|^sk_/);
+      } finally {
+        g.__DEV__ = prevDev;
+        Object.defineProperty(Platform, "OS", { value: prevOs, configurable: true });
+      }
+    });
+
+    it("retries the init after a failure", async () => {
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("SDK init failed");
+      });
+      await revenueCatService.initRevenueCat();
+      await revenueCatService.initRevenueCat();
+      expect(mockPurchases.configure).toHaveBeenCalledTimes(2);
     });
 
     it("should be a singleton — second call does nothing", async () => {
@@ -475,16 +511,13 @@ describe("revenueCatService", () => {
     });
 
     it("returns null, without calling the SDK, when RevenueCat is not configured", async () => {
-      const g = globalThis as unknown as { __DEV__: boolean };
-      const previousDev = g.__DEV__;
-      g.__DEV__ = false; // release build: the placeholder key is refused
-      try {
-        const result = await revenueCatService.restorePurchases();
-        expect(result).toBeNull();
-        expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
-      } finally {
-        g.__DEV__ = previousDev;
-      }
+      // Les vraies clés publiques sont en place : on simule un SDK qui refuse de se configurer.
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("configure failed");
+      });
+      const result = await revenueCatService.restorePurchases();
+      expect(result).toBeNull();
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
     });
   });
 
@@ -520,6 +553,57 @@ describe("revenueCatService", () => {
       expect(
         mockPurchases.removeCustomerInfoUpdateListener,
       ).toHaveBeenCalledWith(callback);
+    });
+  });
+
+  // ============================================
+  // PAYWALL « CONFIANCE » (D1)
+  // ============================================
+
+  describe("getOfferings (offre courante absente)", () => {
+    it("signale une offre courante nulle au lieu de rester muet", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      mockPurchases.getOfferings.mockResolvedValueOnce({ current: null, all: {} });
+      const result = await revenueCatService.getOfferings();
+      expect(result.default).toBeNull();
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getOfferings", extra: { reason: "current-null" } }),
+      );
+    });
+  });
+
+  describe("getIntroEligibility", () => {
+    const productId = "suivibaby_premium_annual";
+
+    it.each([
+      [2, "eligible"],
+      [1, "ineligible"],
+      [3, "ineligible"],
+      [0, "unknown"],
+    ])("statut RevenueCat %s → %s", async (status, expected) => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({
+        [productId]: { status, description: "" },
+      });
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe(expected);
+      expect(mockPurchases.checkTrialOrIntroductoryPriceEligibility).toHaveBeenCalledWith([productId]);
+    });
+
+    it("produit absent de la réponse → unknown", async () => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({});
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+    });
+
+    it("erreur du SDK → unknown, signalée, jamais levée", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockRejectedValueOnce(new Error("boom"));
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getIntroEligibility" }),
+      );
+      spy.mockRestore();
     });
   });
 

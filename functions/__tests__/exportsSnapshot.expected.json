@@ -537,6 +537,25 @@
       "retryConfig": {}
     }
   },
+  "retryWithdrawalAcknowledgements": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 120,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "every 15 minutes",
+      "retryConfig": {},
+      "timeZone": "Europe/Paris"
+    }
+  },
   "revenueCatWebhook": {
     "platform": "gcfv2",
     "region": [
@@ -797,5 +816,25 @@
       "consumeAppCheckToken": false,
       "cors": "default"
     }
+  },
+  "withdrawalRequest": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 30,
+    "maxInstances": 5,
+    "concurrency": 20,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      },
+      {
+        "key": "RECAP_UNSUBSCRIBE_SECRET"
+      }
+    ],
+    "labels": {},
+    "httpsTrigger": {}
   }
 }
