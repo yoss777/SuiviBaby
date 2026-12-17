@@ -9,6 +9,7 @@ const mockPurchases = {
   isAnonymous: jest.fn(),
   getCustomerInfo: jest.fn(),
   getOfferings: jest.fn(),
+  checkTrialOrIntroductoryPriceEligibility: jest.fn(),
   purchasePackage: jest.fn(),
   restorePurchases: jest.fn(),
   addCustomerInfoUpdateListener: jest.fn(),
@@ -19,6 +20,12 @@ jest.mock("react-native-purchases", () => ({
   __esModule: true,
   default: mockPurchases,
   LOG_LEVEL: { DEBUG: 4 },
+  INTRO_ELIGIBILITY_STATUS: {
+    INTRO_ELIGIBILITY_STATUS_UNKNOWN: 0,
+    INTRO_ELIGIBILITY_STATUS_INELIGIBLE: 1,
+    INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2,
+    INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS: 3,
+  },
 }));
 
 // Mock config/firebase
@@ -546,6 +553,57 @@ describe("revenueCatService", () => {
       expect(
         mockPurchases.removeCustomerInfoUpdateListener,
       ).toHaveBeenCalledWith(callback);
+    });
+  });
+
+  // ============================================
+  // PAYWALL « CONFIANCE » (D1)
+  // ============================================
+
+  describe("getOfferings (offre courante absente)", () => {
+    it("signale une offre courante nulle au lieu de rester muet", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      mockPurchases.getOfferings.mockResolvedValueOnce({ current: null, all: {} });
+      const result = await revenueCatService.getOfferings();
+      expect(result.default).toBeNull();
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getOfferings", extra: { reason: "current-null" } }),
+      );
+    });
+  });
+
+  describe("getIntroEligibility", () => {
+    const productId = "suivibaby_premium_annual";
+
+    it.each([
+      [2, "eligible"],
+      [1, "ineligible"],
+      [3, "ineligible"],
+      [0, "unknown"],
+    ])("statut RevenueCat %s → %s", async (status, expected) => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({
+        [productId]: { status, description: "" },
+      });
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe(expected);
+      expect(mockPurchases.checkTrialOrIntroductoryPriceEligibility).toHaveBeenCalledWith([productId]);
+    });
+
+    it("produit absent de la réponse → unknown", async () => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({});
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+    });
+
+    it("erreur du SDK → unknown, signalée, jamais levée", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockRejectedValueOnce(new Error("boom"));
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getIntroEligibility" }),
+      );
+      spy.mockRestore();
     });
   });
 
