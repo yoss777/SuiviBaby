@@ -57,6 +57,83 @@ describe("revenueCatWebhook — date de fin et type de période", () => {
     expect(docs.get("subscriptions/u1").expiresAt).toBe(new Date(exp).toISOString());
   });
 
+  it("produit à vie acheté sans expiration_at_ms (INITIAL_PURCHASE) : date de fin effacée", async () => {
+    const docs = memoryStore({ "subscriptions/u1": { tier: "free", status: "expired", expiresAt: new Date(NOW - DAY).toISOString() } });
+    await send({ id: "life-1", type: "INITIAL_PURCHASE", entitlement_ids: ["premium"], product_id: "premium_lifetime" });
+    expect(docs.get("subscriptions/u1")).not.toHaveProperty("expiresAt");
+  });
+
+  it("droit promotionnel (store PROMOTIONAL) sans date : date de fin effacée", async () => {
+    const docs = memoryStore({ "subscriptions/u1": { tier: "free", status: "expired", expiresAt: new Date(NOW - DAY).toISOString() } });
+    await send({ id: "promo-3", type: "INITIAL_PURCHASE", entitlement_ids: ["premium"], product_id: "rc_promo_premium", store: "PROMOTIONAL" });
+    expect(docs.get("subscriptions/u1")).not.toHaveProperty("expiresAt");
+  });
+
+  it.each([
+    ["CANCELLATION", { cancel_reason: "UNSUBSCRIBE" }, "cancelled"],
+    ["BILLING_ISSUE", {}, "billing_issue"],
+    ["EXPIRATION", {}, "expired"],
+    ["UNCANCELLATION", {}, "active"],
+    ["RENEWAL", {}, "active"],
+    ["PRODUCT_CHANGE", {}, "active"],
+  ])("%s sans expiration_at_ms : la date de fin connue est gardée", async (type, extra, status) => {
+    const known = new Date(NOW + 10 * DAY).toISOString();
+    const docs = memoryStore({ "subscriptions/u1": { tier: "premium", status: "active", billingPeriod: "annual", expiresAt: known, lastEventTimestampMs: NOW - DAY } });
+    await send({ id: `keep-${type}`, type, entitlement_ids: ["premium"], product_id: "premium_annual", ...extra });
+    expect(docs.get("subscriptions/u1")).toMatchObject({ status, expiresAt: known });
+  });
+
+  it("TEMPORARY_ENTITLEMENT_GRANT sans date, même sur un produit à vie : la date connue est gardée", async () => {
+    const known = new Date(NOW - DAY).toISOString();
+    const docs = memoryStore({ "subscriptions/u1": { tier: "free", status: "expired", expiresAt: known } });
+    await send({ id: "tmp-1", type: "TEMPORARY_ENTITLEMENT_GRANT", entitlement_ids: ["premium"], product_id: "premium_lifetime" });
+    expect(docs.get("subscriptions/u1")).toMatchObject({ status: "active", expiresAt: known });
+  });
+
+  it("TEMPORARY_ENTITLEMENT_GRANT avec expiration_at_ms : la date est écrite", async () => {
+    const docs = memoryStore({});
+    const exp = NOW + DAY;
+    await send({ id: "tmp-2", type: "TEMPORARY_ENTITLEMENT_GRANT", entitlement_ids: ["premium"], product_id: "premium_annual", expiration_at_ms: exp });
+    expect(docs.get("subscriptions/u1").expiresAt).toBe(new Date(exp).toISOString());
+  });
+
+  it("TRANSFER vers une destination en TRIAL : type de période, prix et marqueur effacés", async () => {
+    const docs = memoryStore({
+      "subscriptions/src": { tier: "premium", status: "active", billingPeriod: "lifetime", productId: "premium_lifetime" },
+      "subscriptions/dst": {
+        tier: "premium",
+        status: "active",
+        billingPeriod: "monthly",
+        productId: "premium_monthly",
+        periodType: "TRIAL",
+        expiresAt: new Date(NOW + 3 * DAY).toISOString(),
+        priceAmount: 4.99,
+        priceCurrency: "EUR",
+        priceProductId: "premium_monthly",
+        trialReminderSentAt: { toMillis: () => NOW },
+      },
+    });
+    await send({ id: "tr-2", type: "TRANSFER", app_user_id: undefined, transferred_from: ["src"], transferred_to: ["dst"] });
+    const dst = docs.get("subscriptions/dst");
+    expect(dst).toMatchObject({ tier: "premium", status: "active", billingPeriod: "lifetime", productId: "premium_lifetime" });
+    for (const f of ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt", "expiresAt"]) {
+      expect(dst).not.toHaveProperty(f);
+    }
+  });
+
+  it("TRANSFER d'un essai : type de période et marqueur de la source suivent le droit", async () => {
+    const exp = new Date(NOW + 3 * DAY).toISOString();
+    const sentAt = { toMillis: () => NOW - DAY };
+    const docs = memoryStore({
+      "subscriptions/src": { tier: "premium", status: "active", billingPeriod: "annual", productId: "premium_annual", periodType: "TRIAL", expiresAt: exp, trialReminderSentAt: sentAt },
+      "subscriptions/dst": { tier: "free", status: "expired", priceAmount: 4.99, priceCurrency: "EUR", priceProductId: "premium_monthly" },
+    });
+    await send({ id: "tr-3", type: "TRANSFER", app_user_id: undefined, transferred_from: ["src"], transferred_to: ["dst"] });
+    const dst = docs.get("subscriptions/dst");
+    expect(dst).toMatchObject({ periodType: "TRIAL", expiresAt: exp, trialReminderSentAt: sentAt });
+    expect(dst).not.toHaveProperty("priceAmount");
+  });
+
   it("TRANSFER d'un droit sans date de fin : la date de fin de la destination est effacée", async () => {
     const docs = memoryStore({
       "subscriptions/src": { tier: "premium", status: "active", billingPeriod: "lifetime", productId: "premium_lifetime" },

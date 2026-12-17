@@ -172,6 +172,21 @@ function pricingFields(event) {
   return out;
 }
 
+/** Champs du rappel de fin d'essai qui suivent un droit transféré. */
+const TRANSFER_TRIAL_FIELDS = ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt"];
+
+/**
+ * Champs du rappel de fin d'essai à écrire sur la destination d'un TRANSFER :
+ * la valeur de la source, sinon un effacement explicite. Sans cela, le merge
+ * garderait un ancien « TRIAL », un ancien prix ou un ancien marqueur de la
+ * destination (rappel envoyé à tort, ou jamais).
+ */
+function carriedTrialFields(source) {
+  return Object.fromEntries(
+    TRANSFER_TRIAL_FIELDS.map((f) => [f, source[f] !== undefined ? source[f] : admin.firestore.FieldValue.delete()]),
+  );
+}
+
 async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
   const fromIds = [...new Set((Array.isArray(event.transferred_from) ? event.transferred_from : []).filter(isRevenueCatUid))].slice(0, 20);
   const toIds = [...new Set((Array.isArray(event.transferred_to) ? event.transferred_to : []).filter(isRevenueCatUid))].slice(0, 20);
@@ -241,13 +256,8 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
       let moved = null;
       if (entitled.length > 0) {
         const { tier, status, billingPeriod, expiresAt, productId } = entitled[0].data;
-        // Le type de période et le prix suivent le droit (rappel de fin d'essai).
-        const carried = Object.fromEntries(
-          ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt"]
-            .filter((f) => entitled[0].data[f] !== undefined)
-            .map((f) => [f, entitled[0].data[f]]),
-        );
-        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }), ...carried };
+        // Le type de période, le prix et le marqueur du rappel suivent le droit.
+        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }), ...carriedTrialFields(entitled[0].data) };
       } else if (Array.isArray(event.entitlement_ids) && event.entitlement_ids.length > 0) {
         const ids = event.entitlement_ids;
         const tier = ids.includes("family") ? "family" : ids.includes("premium") ? "premium" : null;
@@ -260,7 +270,7 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
             billingPeriod: productId.includes("lifetime") ? "lifetime" : productId.includes("annual") ? "annual" : productId.includes("monthly") ? "monthly" : "unknown",
             ...(Number.isFinite(expiryMs) && expiryMs > 0 && { expiresAt: new Date(expiryMs).toISOString() }),
             ...(productId && { productId }),
-            ...pricingFields(event),
+            ...carriedTrialFields(pricingFields(event)),
           };
         }
       }
@@ -508,14 +518,29 @@ const revenueCatWebhook = onRequest(
     const firstsFor = (existingData) => conversionFirsts(event, eventTs, existingData);
     const pricing = pricingFields(event);
 
+    // Date de fin absente de l'événement. Elle n'est effacée que pour un droit
+    // sans fin par nature (achat non renouvelable, produit à vie, droit
+    // promotionnel) : gardée par le merge, cleanupExpiredSubscriptions la lirait
+    // comme expirée et couperait l'accès. Pour les autres (CANCELLATION,
+    // BILLING_ISSUE, EXPIRATION…), la date connue est gardée telle quelle.
+    // TEMPORARY_ENTITLEMENT_GRANT (panne du store) n'efface jamais : un droit
+    // temporaire ne doit pas devenir permanent si l'achat n'est pas confirmé.
+    const endlessByNature =
+      status === "active" &&
+      eventType !== "TEMPORARY_ENTITLEMENT_GRANT" &&
+      (eventType === "NON_RENEWING_PURCHASE" ||
+        billingPeriod === "lifetime" ||
+        event.period_type === "PROMOTIONAL" ||
+        event.store === "PROMOTIONAL");
+    const expiryPatch = expiresAt
+      ? { expiresAt }
+      : endlessByNature ? { expiresAt: admin.firestore.FieldValue.delete() } : {};
+
     const subscriptionData = {
       tier,
       status,
       billingPeriod,
-      // Sans date de fin (droit à vie, promotionnel ou non), l'ancienne date est
-      // effacée : gardée par le merge, cleanupExpiredSubscriptions la lirait
-      // comme expirée et couperait l'accès.
-      expiresAt: expiresAt ?? admin.firestore.FieldValue.delete(),
+      ...expiryPatch,
       ...(productId && { productId }),
       ...pricing,
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
