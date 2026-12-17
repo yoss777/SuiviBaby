@@ -263,7 +263,9 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
           if (Object.keys(firstsPatch).length > 0) tx.set(db.doc(`subscriptions/${uid}`), firstsPatch, { merge: true });
           continue;
         }
-        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
+        // Droit sans date de fin : l'ancienne date de la destination est effacée.
+        const expiryPatch = moved.expiresAt ? {} : { expiresAt: admin.firestore.FieldValue.delete() };
+        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...expiryPatch, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
       }
     });
   } catch (err) {
@@ -479,7 +481,10 @@ const revenueCatWebhook = onRequest(
       tier,
       status,
       billingPeriod,
-      ...(expiresAt && { expiresAt }),
+      // Sans date de fin (droit à vie, promotionnel ou non), l'ancienne date est
+      // effacée : gardée par le merge, cleanupExpiredSubscriptions la lirait
+      // comme expirée et couperait l'accès.
+      expiresAt: expiresAt ?? admin.firestore.FieldValue.delete(),
       ...(productId && { productId }),
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
       updatedAt: admin.firestore.Timestamp.now(),
