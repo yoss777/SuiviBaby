@@ -674,6 +674,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Demandes de rétractation du site (fonction withdrawalRequest, Admin SDK) :
+    // nom, e-mail et achat d'un consommateur, sans compte. Aucun accès client.
+    match /withdrawalRequests/{requestId} {
+      allow read, write: if false;
+    }
+
     // Usage quotas (géré côté serveur, lecture autorisée pour l'utilisateur)
     match /usage_limits/{userId} {
       allow get: if isSignedIn() && request.auth.uid == userId;
