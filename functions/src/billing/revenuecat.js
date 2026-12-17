@@ -149,6 +149,29 @@ function oldestConversionFirsts(datas) {
   return out;
 }
 
+/** Types de période RevenueCat (period_type) gardés dans subscriptions/{uid}. */
+const PERIOD_TYPES = ["TRIAL", "INTRO", "NORMAL", "PROMOTIONAL", "PREPAID"];
+
+/**
+ * Type de période (TRIAL, NORMAL…) et dernier prix payé, pour le rappel J-3
+ * de fin d'essai. Le prix est celui de la devise d'achat
+ * (price_in_purchased_currency), pas event.price qui est en dollars ; il n'est
+ * gardé que s'il est positif (un essai coûte 0) et avec son produit, pour ne
+ * pas l'annoncer sur un autre abonnement.
+ */
+function pricingFields(event) {
+  const out = {};
+  if (PERIOD_TYPES.includes(event.period_type)) out.periodType = event.period_type;
+  const amount = event.price_in_purchased_currency;
+  const currency = event.currency;
+  if (Number.isFinite(amount) && amount > 0 && typeof currency === "string" && /^[A-Z]{3}$/.test(currency)) {
+    out.priceAmount = amount;
+    out.priceCurrency = currency;
+    if (typeof event.product_id === "string" && event.product_id) out.priceProductId = event.product_id;
+  }
+  return out;
+}
+
 async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
   const fromIds = [...new Set((Array.isArray(event.transferred_from) ? event.transferred_from : []).filter(isRevenueCatUid))].slice(0, 20);
   const toIds = [...new Set((Array.isArray(event.transferred_to) ? event.transferred_to : []).filter(isRevenueCatUid))].slice(0, 20);
@@ -218,7 +241,13 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
       let moved = null;
       if (entitled.length > 0) {
         const { tier, status, billingPeriod, expiresAt, productId } = entitled[0].data;
-        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }) };
+        // Le type de période et le prix suivent le droit (rappel de fin d'essai).
+        const carried = Object.fromEntries(
+          ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt"]
+            .filter((f) => entitled[0].data[f] !== undefined)
+            .map((f) => [f, entitled[0].data[f]]),
+        );
+        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }), ...carried };
       } else if (Array.isArray(event.entitlement_ids) && event.entitlement_ids.length > 0) {
         const ids = event.entitlement_ids;
         const tier = ids.includes("family") ? "family" : ids.includes("premium") ? "premium" : null;
@@ -231,6 +260,7 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
             billingPeriod: productId.includes("lifetime") ? "lifetime" : productId.includes("annual") ? "annual" : productId.includes("monthly") ? "monthly" : "unknown",
             ...(Number.isFinite(expiryMs) && expiryMs > 0 && { expiresAt: new Date(expiryMs).toISOString() }),
             ...(productId && { productId }),
+            ...pricingFields(event),
           };
         }
       }
@@ -476,6 +506,7 @@ const revenueCatWebhook = onRequest(
     // du premier essai et du premier paiement. Seule une date plus ancienne
     // remplace la valeur gardée (événements livrés dans le désordre).
     const firstsFor = (existingData) => conversionFirsts(event, eventTs, existingData);
+    const pricing = pricingFields(event);
 
     const subscriptionData = {
       tier,
@@ -486,6 +517,7 @@ const revenueCatWebhook = onRequest(
       // comme expirée et couperait l'accès.
       expiresAt: expiresAt ?? admin.firestore.FieldValue.delete(),
       ...(productId && { productId }),
+      ...pricing,
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
       updatedAt: admin.firestore.Timestamp.now(),
       lastEvent: eventType,
@@ -570,4 +602,5 @@ module.exports = {
   revenueCatWebhook,
   conversionFirsts,
   oldestConversionFirsts,
+  pricingFields,
 };
