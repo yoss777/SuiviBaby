@@ -6,9 +6,11 @@ import Purchases, {
   type CustomerInfo,
   type PurchasesOffering,
   type PurchasesPackage,
+  INTRO_ELIGIBILITY_STATUS,
   LOG_LEVEL,
 } from "react-native-purchases";
 import { captureServiceError } from "@/utils/errorReporting";
+import type { IntroEligibility } from "@/utils/premiumOffer";
 
 // ============================================
 // CONFIG
@@ -231,6 +233,15 @@ export async function getOfferings(): Promise<{
     await initRevenueCat();
     if (!isInitialized) return { default: null, family: null };
     const offerings = await Purchases.getOfferings();
+    if (!offerings.current) {
+      // Pas d'erreur levée, mais l'écran Premium n'a aucun prix à afficher :
+      // offre courante absente du tableau de bord ou produits non récupérés.
+      captureServiceError(new Error("RevenueCat : offerings.current est null"), {
+        service: "revenueCat",
+        operation: "getOfferings",
+        extra: { reason: "current-null" },
+      });
+    }
     return {
       default: offerings.current,
       family: offerings.all["family"] ?? null,
@@ -239,6 +250,33 @@ export async function getOfferings(): Promise<{
     console.error("[RevenueCat] getOfferings failed:", error);
     captureServiceError(error, { service: "revenueCat", operation: "getOfferings" });
     return { default: null, family: null };
+  }
+}
+
+/**
+ * Éligibilité du compte à l'essai gratuit (offre d'introduction) d'un produit.
+ * Ne lève jamais : en cas d'erreur, renvoie « unknown », et l'écran affiche
+ * alors le prix normal, sans essai.
+ * Sur Android, RevenueCat renvoie toujours « unknown » : voir `trialShownFor`.
+ */
+export async function getIntroEligibility(productId: string): Promise<IntroEligibility> {
+  try {
+    await initRevenueCat();
+    if (!isInitialized) return "unknown";
+    const result = await Purchases.checkTrialOrIntroductoryPriceEligibility([productId]);
+    switch (result[productId]?.status) {
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE:
+        return "eligible";
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_INELIGIBLE:
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS:
+        return "ineligible";
+      default:
+        return "unknown";
+    }
+  } catch (error) {
+    console.error("[RevenueCat] checkTrialOrIntroductoryPriceEligibility failed:", error);
+    captureServiceError(error, { service: "revenueCat", operation: "getIntroEligibility" });
+    return "unknown";
   }
 }
 

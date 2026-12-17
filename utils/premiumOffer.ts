@@ -42,8 +42,13 @@ export interface DisplayPrices {
   annualPerMonthPhrase: string;
   /** Saving of the annual plan versus 12 monthly payments, in % (rounded). */
   annualSavingsPercent: number | null;
-  /** « 14 jours offerts », only when the annual store product has a free trial. */
+  /**
+   * « 14 jours offerts », only when the annual store product has a free trial
+   * and the account is eligible to it (see `trialShownFor`).
+   */
   annualTrial: string | null;
+  /** Length of that trial, to date the first charge; null without a trial. */
+  annualTrialPeriod: TrialPeriod | null;
   /** True when every price comes from the store. */
   fromStore: boolean;
 }
@@ -78,17 +83,50 @@ const UNIT_LABELS: Record<string, [string, string]> = {
   YEAR: ["an", "ans"],
 };
 
+export interface TrialPeriod {
+  units: number;
+  unit: string; // "DAY" | "WEEK" | "MONTH" | "YEAR"
+}
+
+/** Éligibilité du compte à l'essai gratuit, telle que RevenueCat la renvoie. */
+export type IntroEligibility = "eligible" | "ineligible" | "unknown";
+
 /**
- * « 14 jours offerts » for a free introductory period, null otherwise.
+ * Faut-il annoncer l'essai gratuit ?
+ * - iOS : seulement si l'App Store confirme que le compte y a droit. Un compte
+ *   qui a déjà eu un essai ou un abonnement dans le groupe n'y a plus droit ;
+ *   avec un statut inconnu, une erreur ou pendant la vérification, on affiche le
+ *   prix normal plutôt qu'un essai qui ne serait pas accordé.
+ * - Android : RevenueCat renvoie toujours « inconnu », mais Google Play ne
+ *   renvoie dans le produit que les offres auxquelles le compte a droit :
+ *   l'essai présent dans le produit suffit.
+ */
+export function trialShownFor(os: string, eligibility: IntroEligibility | null): boolean {
+  if (os !== "ios") return true;
+  return eligibility === "eligible";
+}
+
+/** Free introductory period of the product, null when there is none. */
+function freeTrialPeriod(product: OfferProduct | undefined): TrialPeriod | null {
+  const intro = product?.introPrice;
+  if (!intro || intro.price !== 0 || intro.periodNumberOfUnits <= 0) return null;
+  if (!UNIT_LABELS[intro.periodUnit]) return null;
+  return { units: intro.periodNumberOfUnits, unit: intro.periodUnit };
+}
+
+/**
+ * « 14 jours offerts » for a free introductory period the account is eligible
+ * to (`trialEligible`), null otherwise.
  * Weeks are given in days: the App Store reports the 14-day trial as 2 WEEK,
  * Google Play as 14 DAY, and both must read the same. « offert » also avoids
  * the feminine agreement that « semaines » would need.
  */
-export function freeTrialLabel(product: OfferProduct | undefined): string | null {
-  const intro = product?.introPrice;
-  if (!intro || intro.price !== 0 || intro.periodNumberOfUnits <= 0) return null;
-  let n = intro.periodNumberOfUnits;
-  let unitKey = intro.periodUnit;
+export function freeTrialLabel(product: OfferProduct | undefined, trialEligible: boolean): string | null {
+  if (!trialEligible) return null;
+  const period = freeTrialPeriod(product);
+  if (!period) return null;
+  let n = period.units;
+  let unitKey = period.unit;
   if (unitKey === "WEEK") {
     n *= 7;
     unitKey = "DAY";
@@ -99,7 +137,10 @@ export function freeTrialLabel(product: OfferProduct | undefined): string | null
   return `${n} ${unit} ${n > 1 ? "offerts" : "offert"}`;
 }
 
-export function getDisplayPrices(products: Partial<Record<BillingCycle, OfferProduct>>): DisplayPrices {
+export function getDisplayPrices(
+  products: Partial<Record<BillingCycle, OfferProduct>>,
+  options: { trialEligible: boolean },
+): DisplayPrices {
   const { monthly, annual, lifetime } = products;
   // The per-month amount is derived from the annual price: its currency must be
   // the annual one (fallback in euros when the annual product is missing).
@@ -132,7 +173,8 @@ export function getDisplayPrices(products: Partial<Record<BillingCycle, OfferPro
     annualPerMonth: perMonth,
     annualPerMonthPhrase: perMonthExact ? perMonth : `moins de ${perMonth}`,
     annualSavingsPercent: savings !== null && savings > 0 ? savings : null,
-    annualTrial: freeTrialLabel(annual),
+    annualTrial: freeTrialLabel(annual, options.trialEligible),
+    annualTrialPeriod: options.trialEligible ? freeTrialPeriod(annual) : null,
     fromStore: !!(monthly && annual && lifetime),
   };
 }
@@ -150,6 +192,69 @@ export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, o
   const amount = cycle === "annual" ? `${prices.annual}/an` : `${prices.monthly}/mois`;
   const start = cycle === "annual" && prices.annualTrial ? `${capitalize(prices.annualTrial)}, puis ${amount}.` : `${amount}.`;
   return `${start} Renouvellement automatique, résiliable à tout moment dans ${storeName(os)} au moins 24 h avant l'échéance.`;
+}
+
+/** Date of the end of a trial started at `now` (local calendar). */
+export function trialEndDate(now: Date, period: TrialPeriod): Date {
+  const end = new Date(now.getTime());
+  switch (period.unit) {
+    case "DAY":
+      end.setDate(end.getDate() + period.units);
+      break;
+    case "WEEK":
+      end.setDate(end.getDate() + period.units * 7);
+      break;
+    case "MONTH":
+      end.setMonth(end.getMonth() + period.units);
+      break;
+    case "YEAR":
+      end.setFullYear(end.getFullYear() + period.units);
+      break;
+  }
+  return end;
+}
+
+/** JJ/MM/AAAA, sans dépendre de la locale de l'appareil. */
+export function formatDateFr(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}/${date.getFullYear()}`;
+}
+
+/**
+ * Date et montant du premier prélèvement, sous le bouton d'achat (D1 du board) :
+ * - annuel avec essai : le jour de la fin de l'essai ;
+ * - annuel sans essai, mensuel : aujourd'hui ;
+ * - à vie : paiement unique aujourd'hui.
+ * `now` est passé en paramètre pour les tests.
+ */
+export function firstChargeNotice(cycle: BillingCycle, prices: DisplayPrices, now: Date): string {
+  if (cycle === "lifetime") {
+    return `Prélevé aujourd'hui : ${prices.lifetime}, en une seule fois.`;
+  }
+  if (cycle === "annual" && prices.annualTrialPeriod) {
+    const date = formatDateFr(trialEndDate(now, prices.annualTrialPeriod));
+    return `Premier prélèvement de ${prices.annual} le ${date}, sauf résiliation avant.`;
+  }
+  return `Prélevé aujourd'hui : ${cycle === "annual" ? prices.annual : prices.monthly}.`;
+}
+
+/**
+ * La ligne « À vie » ne s'affiche pas quand les offres du store sont chargées
+ * sans achat à vie : on ne propose pas un produit qui n'existe pas. Pendant le
+ * chargement ou après un échec, elle reste visible (prix de repli) mais le
+ * bouton d'achat est désactivé.
+ */
+export function showLifetimeOption(offersStatus: OffersStatus, hasLifetimePackage: boolean): boolean {
+  return offersStatus !== "loaded" || hasLifetimePackage;
+}
+
+/** Chargement des offres RevenueCat sur l'écran Premium. */
+export type OffersStatus = "loading" | "loaded" | "error";
+
+/** Achat possible seulement avec les vrais prix du store. */
+export function canPurchase(offersStatus: OffersStatus): boolean {
+  return offersStatus === "loaded";
 }
 
 function capitalize(s: string): string {
