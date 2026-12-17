@@ -89,6 +89,6 @@ describe("premiumOffer", () => {
     expect(monthly).not.toMatch(/offert|gratuit/); // no trial on the monthly plan
     expect(monthly).toMatch(/Google Play/);
 
-    expect(purchaseDisclosure("lifetime", prices, "ios")).toBe("Paiement unique de 49,99 €, sans renouvellement. Accès Premium pour la durée d'exploitation de SuiviBaby (CGU §9.6).");
+    expect(purchaseDisclosure("lifetime", prices, "ios")).toBe("Paiement unique de 49,99 €, sans renouvellement. Accès Premium pour la durée d'exploitation de SuiviBaby (CGU §9.7).");
   });
 });

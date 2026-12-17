@@ -148,7 +148,7 @@ export function storeName(os: string): string {
 /** One-line disclosure shown right under the purchase button. */
 export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, os: string): string {
   if (cycle === "lifetime") {
-    return `Paiement unique de ${prices.lifetime}, sans renouvellement. Accès Premium pour la durée d'exploitation de SuiviBaby (CGU §9.6).`;
+    return `Paiement unique de ${prices.lifetime}, sans renouvellement. Accès Premium pour la durée d'exploitation de SuiviBaby (CGU §9.7).`;
   }
   const amount = cycle === "annual" ? `${prices.annual}/an` : `${prices.monthly}/mois`;
   const start = cycle === "annual" && prices.annualTrial ? `${capitalize(prices.annualTrial)}, puis ${amount}.` : `${amount}.`;
