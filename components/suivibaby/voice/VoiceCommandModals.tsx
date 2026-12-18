@@ -5,9 +5,11 @@
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { InfoModal } from "@/components/ui/InfoModal";
 import { PromptModal } from "@/components/ui/PromptModal";
+import { VoiceConfirmList } from "@/components/suivibaby/voice/VoiceConfirmList";
 import { VOICE_NOTICE_MESSAGE, VOICE_NOTICE_TITLE } from "@/services/voiceNoticeService";
 import { getBackgroundTint, getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
+import { minTouchTarget } from "@/constants/tokens";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { VoiceInput, VoiceLimitKind } from "@/hooks/useVoiceInput";
 import { FREE_LIMITS, PAYWALL_MESSAGES, PREMIUM_LIMITS } from "@/services/premiumGatingService";
@@ -77,16 +79,14 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
       ? "Pipi"
       : excretionSelection.popo
       ? "Popo"
-      : "Pipi/Popo (à sélectionner)";
-  const coucheMessage =
-    typeof confirmModal.message === "string"
-      ? confirmModal.message.replace(
-          /💧 Type:.*$/m,
-          `💧 Type: ${excretionSelectionLabel}`
-        )
-      : confirmModal.message;
+      : "À choisir : Pipi et/ou Popo";
 
-  const choiceButton = (active: boolean, label: string, onPress: () => void) => (
+  const choiceButton = (
+    active: boolean,
+    label: string,
+    onPress: () => void,
+    role: "checkbox" | "radio" = "radio",
+  ) => (
     <Pressable
       style={[
         styles.choiceButton,
@@ -94,10 +94,15 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
         active && { borderColor: choiceAccent, backgroundColor: getBackgroundTint(choiceAccent, 0.12) },
       ]}
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
+      accessibilityRole={role}
+      accessibilityState={{ checked: active }}
     >
-      <Text style={[styles.choiceButtonText, { color: active ? choiceAccent : choiceTextColor }]}>{label}</Text>
+      <Text
+        style={[styles.choiceButtonText, { color: active ? choiceAccent : choiceTextColor }]}
+        maxFontSizeMultiplier={2}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 
@@ -128,40 +133,63 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
         visible={confirmModal.visible}
         title={confirmModal.title}
         message={
-          pendingCommand?.type === "couche" ? (
-            <View style={styles.choiceContainer}>
-              <Text style={[styles.choiceTitle, { color: choiceTextColor }]}>
-                {coucheMessage}
-              </Text>
-              <View style={styles.choiceRow}>
-                {choiceButton(excretionSelection.pipi, "Pipi", () =>
-                  setExcretionSelection({
-                    pipi: !excretionSelection.pipi,
-                    popo: excretionSelection.popo,
-                  })
-                )}
-                {choiceButton(excretionSelection.popo, "Popo", () =>
-                  setExcretionSelection({
-                    pipi: excretionSelection.pipi,
-                    popo: !excretionSelection.popo,
-                  })
-                )}
-              </View>
-            </View>
-          ) : pendingCommand?.type === "miction" ||
-            pendingCommand?.type === "selle" ? (
-            <View style={styles.choiceContainer}>
-              <Text style={[styles.choiceTitle, { color: choiceTextColor }]}>
-                {confirmModal.message}
-              </Text>
-              <Text style={[styles.choiceSubtitle, { color: choiceTextColor }]}>
-                Dans une couche ?
-              </Text>
-              <View style={styles.choiceRow}>
-                {choiceButton(!diaperChoice, "Sans couche", () => setDiaperChoice(false))}
-                {choiceButton(diaperChoice, "Avec couche", () => setDiaperChoice(true))}
-              </View>
-            </View>
+          confirmModal.items?.length ? (
+            <VoiceConfirmList
+              items={confirmModal.items}
+              notice={confirmModal.notice}
+              colorScheme={colorScheme}
+              detailsFor={(item) =>
+                pendingCommand && item.needsExcretionChoice ? excretionSelectionLabel : item.details
+              }
+              renderChoices={(item) => {
+                // Choix proposés pour une commande seule (pendingCommand), comme avant.
+                if (!pendingCommand) return null;
+                if (item.needsExcretionChoice) {
+                  return (
+                    <>
+                      <Text
+                        style={[styles.choiceSubtitle, { color: nc.textLight }]}
+                        maxFontSizeMultiplier={2}
+                      >
+                        Pipi, popo ou les deux ?
+                      </Text>
+                      <View style={styles.choiceRow}>
+                      {choiceButton(excretionSelection.pipi, "Pipi", () =>
+                        setExcretionSelection({
+                          pipi: !excretionSelection.pipi,
+                          popo: excretionSelection.popo,
+                        }), "checkbox")}
+                      {choiceButton(excretionSelection.popo, "Popo", () =>
+                        setExcretionSelection({
+                          pipi: excretionSelection.pipi,
+                          popo: !excretionSelection.popo,
+                        }), "checkbox")}
+                      </View>
+                    </>
+                  );
+                }
+                if (item.needsDiaperChoice) {
+                  return (
+                    <>
+                      <Text
+                        style={[styles.choiceSubtitle, { color: nc.textLight }]}
+                        maxFontSizeMultiplier={2}
+                        // Lu comme nom du groupe de boutons ci-dessous.
+                        accessibilityElementsHidden
+                        importantForAccessibility="no"
+                      >
+                        Dans une couche ?
+                      </Text>
+                      <View style={styles.choiceRow} accessibilityRole="radiogroup" accessibilityLabel="Dans une couche ?">
+                        {choiceButton(!diaperChoice, "Sans couche", () => setDiaperChoice(false))}
+                        {choiceButton(diaperChoice, "Avec couche", () => setDiaperChoice(true))}
+                      </View>
+                    </>
+                  );
+                }
+                return null;
+              }}
+            />
           ) : (
             confirmModal.message
           )
@@ -183,7 +211,8 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
             return;
           }
           const onConfirm = confirmModal.onConfirm;
-          setConfirmModal({ visible: false, title: "", message: "", onConfirm: null });
+          // On garde le contenu pendant le fondu de sortie.
+          setConfirmModal((prev) => ({ ...prev, visible: false, onConfirm: null }));
           if (onConfirm) {
             const didSucceed = await onConfirm();
             if (didSucceed === true) {
@@ -193,7 +222,7 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
           clearPendingCommand();
         }}
         onCancel={() => {
-          setConfirmModal({ visible: false, title: "", message: "", onConfirm: null });
+          setConfirmModal((prev) => ({ ...prev, visible: false, onConfirm: null }));
           clearPendingCommand();
         }}
       />
@@ -261,18 +290,9 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
 }
 
 const styles = StyleSheet.create({
-  choiceContainer: {
-    gap: 12,
-  },
-  choiceTitle: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: "center",
-  },
   choiceSubtitle: {
     fontSize: 13,
-    textAlign: "center",
-    opacity: 0.7,
+    lineHeight: 18,
   },
   choiceRow: {
     flexDirection: "row",
@@ -280,7 +300,7 @@ const styles = StyleSheet.create({
   },
   choiceButton: {
     flex: 1,
-    minHeight: 44,
+    minHeight: minTouchTarget,
     justifyContent: "center",
     paddingVertical: 10,
     borderRadius: 10,
@@ -288,7 +308,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   choiceButtonText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
+    textAlign: "center",
   },
 });
