@@ -1,10 +1,13 @@
 import {
+  cancelSubscriptionUrl,
   canPurchase,
+  defaultSubscriptionPage,
   firstChargeNotice,
   formatDateFr,
   freeTrialLabel,
   getDisplayPrices as getDisplayPricesWith,
   purchaseDisclosure,
+  showCancelSubscriptionLink,
   showLifetimeOption,
   storeName,
   trialEndDate,
@@ -246,5 +249,31 @@ describe("ownsLifetime", () => {
     expect(ownsLifetime("free", "lifetime")).toBe(false);
     expect(ownsLifetime("premium", "annual")).toBe(false);
     expect(ownsLifetime(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("lien « Résilier mon abonnement »", () => {
+  it("abonné (pas « À vie ») : toujours affiché, même sans abonnement vu par RevenueCat", () => {
+    expect(showCancelSubscriptionLink("premium", false, { hasActiveSubscription: false })).toBe(true);
+    expect(showCancelSubscriptionLink("premium", false, null)).toBe(true);
+  });
+  it("« À vie » : masqué seulement si RevenueCat confirme qu'aucun abonnement ne court", () => {
+    expect(showCancelSubscriptionLink("premium", true, { hasActiveSubscription: false })).toBe(false);
+    // « À vie » + annuel pas encore résilié (cas de la PR #182).
+    expect(showCancelSubscriptionLink("premium", true, { hasActiveSubscription: true })).toBe(true);
+    // RevenueCat muet : affiché.
+    expect(showCancelSubscriptionLink("premium", true, null)).toBe(true);
+  });
+  it("compte gratuit : pas de lien", () => {
+    expect(showCancelSubscriptionLink("free", false, { hasActiveSubscription: true })).toBe(false);
+  });
+  it("page du store : celle de RevenueCat si Apple ou Google en https, sinon celle de l'appareil", () => {
+    expect(cancelSubscriptionUrl("https://apps.apple.com/account/subscriptions", "android")).toBe("https://apps.apple.com/account/subscriptions");
+    expect(cancelSubscriptionUrl("https://play.google.com/store/account/subscriptions?sku=premium", "ios")).toBe("https://play.google.com/store/account/subscriptions?sku=premium");
+    expect(cancelSubscriptionUrl("https://billing.stripe.com/p/x", "android")).toBe("https://play.google.com/store/account/subscriptions");
+    expect(cancelSubscriptionUrl("http://play.google.com/x", "android")).toBe("https://play.google.com/store/account/subscriptions");
+    expect(cancelSubscriptionUrl("pas une url", "ios")).toBe("https://apps.apple.com/account/subscriptions");
+    expect(cancelSubscriptionUrl(null, "android")).toBe("https://play.google.com/store/account/subscriptions");
+    expect(defaultSubscriptionPage("ios")).toBe("https://apps.apple.com/account/subscriptions");
   });
 });

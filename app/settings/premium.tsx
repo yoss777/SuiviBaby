@@ -47,12 +47,16 @@ import Animated, {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { configureLayoutAnimation } from "@/utils/motion";
 import {
+  cancelSubscriptionUrl,
   canPurchase,
+  defaultSubscriptionPage,
   firstChargeNotice,
   getDisplayPrices,
   lifetimeOverSubscriptionNotice,
+  LIFETIME_NOTHING_TO_CANCEL,
   ownsLifetime,
   purchaseDisclosure,
+  showCancelSubscriptionLink,
   showLifetimeOption,
   storeName,
   trialShownFor,
@@ -125,7 +129,11 @@ function faqItems(os: string) {
   return [
     {
       q: "Puis-je résilier à tout moment ?",
-      a: `Oui, depuis les réglages d'abonnement de ${store}, ou avec « Résilier mon abonnement » sur cet écran. Vous gardez Premium jusqu'à la fin de la période payée.`,
+      a: `Oui, depuis les réglages d'abonnement de ${store}, ou avec « Résilier mon abonnement » sur cet écran. Vous gardez Premium jusqu'à la fin de la période payée. L'achat « À vie » n'est pas un abonnement : il n'y a rien à résilier.`,
+    },
+    {
+      q: "Puis-je être remboursé ?",
+      a: `Pour un achat effectué à partir du 2 janvier 2027, vous avez 14 jours après l'achat (après la souscription, si un essai gratuit l'a précédée) pour vous rétracter, sans motif, avec le lien « Se rétracter du contrat ici » : l'achat « À vie » est alors remboursé intégralement ; pour un abonnement, seule la part du service déjà fournie reste due si vous avez demandé qu'il commence pendant ce délai. Vous pouvez aussi passer par la page de remboursement de ${store} ou écrire à support@suivibaby.com.`,
     },
     {
       q: "Y a-t-il un essai gratuit ?",
@@ -150,6 +158,7 @@ export default function PremiumScreen() {
     devOverrideTier,
     devOverrideBilling,
     isLoading: isPremiumLoading,
+    storeSubscription,
   } = usePremium();
   const [selectedPlan, setSelectedPlan] = useState<"free" | "premium">(
     "premium",
@@ -989,15 +998,16 @@ export default function PremiumScreen() {
               Restaurer mes achats
             </Text>
           </TouchableOpacity>
-          {currentTier !== "free" && (
+          {showCancelSubscriptionLink(currentTier, holdsLifetime, storeSubscription) ? (
             <TouchableOpacity
               style={styles.restoreButton}
               onPress={() => {
-                Linking.openURL(
-                  Platform.OS === "ios"
-                    ? "https://apps.apple.com/account/subscriptions"
-                    : "https://play.google.com/store/account/subscriptions",
-                );
+                const url = cancelSubscriptionUrl(storeSubscription?.managementURL, Platform.OS);
+                Linking.openURL(url).catch((error) => {
+                  captureServiceError(error, { service: "premium", operation: "openManageSubscriptions" });
+                  const fallback = defaultSubscriptionPage(Platform.OS);
+                  if (fallback !== url) Linking.openURL(fallback).catch(() => {});
+                });
               }}
               accessibilityRole="button"
               accessibilityLabel="Résilier mon abonnement"
@@ -1007,6 +1017,13 @@ export default function PremiumScreen() {
                 Résilier mon abonnement
               </Text>
             </TouchableOpacity>
+          ) : (
+            // Seulement quand RevenueCat a confirmé qu'il n'y a rien à résilier.
+            holdsLifetime && storeSubscription && (
+              <Text style={[styles.disclosure, styles.lifetimeNotice, { color: nc.textLight }]}>
+                {LIFETIME_NOTHING_TO_CANCEL}
+              </Text>
+            )
           )}
         </View>
 
@@ -1148,6 +1165,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: { padding: 20, paddingBottom: 40 },
   disclosure: { fontSize: 13, lineHeight: 18, textAlign: "center", marginTop: 10 },
+  lifetimeNotice: { paddingHorizontal: 16 },
   legalLinks: {
     flexDirection: "row",
     justifyContent: "center",

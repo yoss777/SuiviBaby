@@ -24,7 +24,9 @@ import {
   getStatusFromCustomerInfo,
   getBillingPeriodFromCustomerInfo,
   getExpiresAtFromCustomerInfo,
+  getStoreSubscriptionInfo,
   addCustomerInfoListener,
+  type StoreSubscriptionInfo,
 } from "@/services/revenueCatService";
 import { captureServiceError } from "@/utils/errorReporting";
 import {
@@ -86,6 +88,11 @@ interface PremiumContextValue {
   devOverrideTier: (tier: PremiumTier | null) => void;
   devOverrideBilling: (period: BillingPeriod | null) => void;
   isLoading: boolean;
+  /**
+   * Abonnement du store en cours, d'après RevenueCat. null tant que RevenueCat
+   * n'a pas répondu (hors connexion, compte pas encore identifié).
+   */
+  storeSubscription: StoreSubscriptionInfo | null;
 }
 
 // ============================================
@@ -177,6 +184,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
   // un « free » RevenueCat ne doit pas effacer un droit Firestore ouvert
   // (parrainage, attribution manuelle).
   const [rcSnap, setRcSnap] = useState<SourceSnapshot | null>(null);
+  const [storeSubscription, setStoreSubscription] = useState<StoreSubscriptionInfo | null>(null);
   const [fsSnap, setFsSnap] = useState<SourceSnapshot | null>(null);
   const [cachedSnap, setCachedSnap] = useState<SourceSnapshot | null>(null);
   const [grandfathered, setGrandfathered] = useState(false);
@@ -195,6 +203,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
   // Step 2: When user changes, listen to RevenueCat and Firestore together
   useEffect(() => {
     setRcSnap(null);
+    setStoreSubscription(null);
     setFsSnap(null);
     setCachedSnap(null);
     setGrandfathered(false);
@@ -221,6 +230,8 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       setGrandfathered(cached.grandfathered);
     });
 
+    // Compte RevenueCat identifié par logIn(uid) (voir tryLogin).
+    let rcIdentified = false;
     const applyRc = (info: Parameters<typeof getTierFromCustomerInfo>[0]) => {
       liveResolved = true;
       setRcSnap({
@@ -229,13 +240,25 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         billingPeriod: getBillingPeriodFromCustomerInfo(info),
         expiresAt: getExpiresAtFromCustomerInfo(info),
       });
+      // Abonnement du store : seulement une fois le compte identifié. Une info
+      // émise avant logIn (identifiant anonyme ou compte précédent) masquerait
+      // à tort le lien de résiliation d'un abonné.
+      if (rcIdentified) {
+        const next = getStoreSubscriptionInfo(info);
+        setStoreSubscription((prev) =>
+          prev &&
+          prev.hasActiveSubscription === next.hasActiveSubscription &&
+          prev.managementURL === next.managementURL
+            ? prev
+            : next,
+        );
+      }
     };
 
     // Connexion RevenueCat avec le uid Firebase. null : SDK absent ou échec
     // (hors connexion au démarrage) ; Firestore décide seul en attendant.
     // Retentée à chaque retour au premier plan jusqu'à réussir ; l'achat, lui,
     // refait l'identification (ensureIdentified) et ne part jamais en anonyme.
-    let rcIdentified = false;
     let loginInFlight = false;
     const tryLogin = async () => {
       if (rcIdentified || loginInFlight) return;
@@ -410,8 +433,9 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       devOverrideTier,
       devOverrideBilling,
       isLoading,
+      storeSubscription,
     }),
-    [effectiveTier, status, effectiveBilling, isPremium, isFamily, grandfathered, isTrial, hasBillingIssue, checkFeatureAccess, devOverrideTier, devOverrideBilling, isLoading]
+    [effectiveTier, status, effectiveBilling, isPremium, isFamily, grandfathered, isTrial, hasBillingIssue, checkFeatureAccess, devOverrideTier, devOverrideBilling, isLoading, storeSubscription]
   );
 
   return (

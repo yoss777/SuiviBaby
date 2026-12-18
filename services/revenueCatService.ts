@@ -165,6 +165,25 @@ export async function getCustomerInfo(): Promise<CustomerInfo | null> {
   }
 }
 
+/** Abonnement du store encore en cours (à résilier) et page pour le gérer. */
+export interface StoreSubscriptionInfo {
+  hasActiveSubscription: boolean;
+  /** Page de gestion du store où l'abonnement a été pris (null si inconnue). */
+  managementURL: string | null;
+}
+
+/**
+ * Abonnement renouvelable encore actif, quel que soit le droit affiché : un
+ * achat « À vie » peut cohabiter avec un annuel pas encore résilié. Un
+ * abonnement résilié mais pas échu compte encore (le store l'affiche).
+ */
+export function getStoreSubscriptionInfo(customerInfo: CustomerInfo): StoreSubscriptionInfo {
+  return {
+    hasActiveSubscription: (customerInfo.activeSubscriptions ?? []).length > 0,
+    managementURL: customerInfo.managementURL ?? null,
+  };
+}
+
 /**
  * Vérifie si l'utilisateur a un entitlement actif.
  */

@@ -195,6 +195,54 @@ export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, o
 }
 
 /**
+ * Lien « Résilier mon abonnement » : masqué seulement pour un détenteur de
+ * « À vie » dont RevenueCat (compte identifié) confirme qu'aucun abonnement
+ * ne court. Dans tous les autres cas (abonné, période de grâce, RevenueCat
+ * muet), il reste affiché : cacher une résiliation possible serait pire
+ * qu'un lien inutile.
+ */
+export function showCancelSubscriptionLink(
+  tier: string | null | undefined,
+  holdsLifetime: boolean,
+  storeSubscription: { hasActiveSubscription: boolean } | null,
+): boolean {
+  if (!tier || tier === "free") return false;
+  if (!holdsLifetime || !storeSubscription) return true;
+  return storeSubscription.hasActiveSubscription;
+}
+
+const STORE_SUBSCRIPTION_PAGES: Record<"ios" | "android", string> = {
+  ios: "https://apps.apple.com/account/subscriptions",
+  android: "https://play.google.com/store/account/subscriptions",
+};
+
+/**
+ * Page du store où résilier : celle donnée par RevenueCat si c'est bien une
+ * page Apple ou Google en https, sinon celle de l'appareil.
+ */
+export function cancelSubscriptionUrl(managementURL: string | null | undefined, os: string): string {
+  const fallback = os === "ios" ? STORE_SUBSCRIPTION_PAGES.ios : STORE_SUBSCRIPTION_PAGES.android;
+  if (!managementURL) return fallback;
+  try {
+    const url = new URL(managementURL);
+    const trusted = url.protocol === "https:" &&
+      ["apps.apple.com", "play.google.com"].includes(url.hostname);
+    return trusted ? managementURL : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Page générique du store de l'appareil (repli si la page donnée ne s'ouvre pas). */
+export function defaultSubscriptionPage(os: string): string {
+  return os === "ios" ? STORE_SUBSCRIPTION_PAGES.ios : STORE_SUBSCRIPTION_PAGES.android;
+}
+
+/** Détenteur de « À vie » sans abonnement à résilier : où demander un remboursement. */
+export const LIFETIME_NOTHING_TO_CANCEL =
+  "Aucun abonnement à résilier : l'achat « À vie » ne se renouvelle pas. Pour un achat effectué à partir du 2 janvier 2027, vous pouvez, dans les 14 jours suivant l'achat, vous rétracter avec le lien « Se rétracter du contrat ici » ou sur suivibaby.com/retractation ; ensuite, écrivez à support@suivibaby.com.";
+
+/**
  * Détenteur de « À vie » : plus aucune formule à lui vendre (un abonnement
  * en plus serait prélevé pour rien).
  */
