@@ -88,7 +88,8 @@
         "offers": [
           { "@type": "Offer", "name": "Gratuit", "price": "0", "priceCurrency": "EUR" },
           { "@type": "Offer", "name": "Premium mensuel", "price": "4.99", "priceCurrency": "EUR" },
-          { "@type": "Offer", "name": "Premium annuel", "price": "29.99", "priceCurrency": "EUR" }
+          { "@type": "Offer", "name": "Premium annuel", "price": "29.99", "priceCurrency": "EUR" },
+          { "@type": "Offer", "name": "Premium à vie (paiement unique)", "price": "69.99", "priceCurrency": "EUR" }
         ],
         "publisher": { "@id": "https://suivibaby.com/#org" }
       }
@@ -419,7 +420,7 @@
         <div class="section-head section-head--center reveal">
           <span class="eyebrow">Tarifs</span>
           <h2 id="pricing-title">L'essentiel est gratuit. Pour toujours.</h2>
-          <p>Passez à Premium seulement si vous en avez besoin. Sans engagement, résiliable à tout moment depuis votre store.</p>
+          <p>Passez à Premium seulement si vous en avez besoin : en abonnement sans engagement, résiliable à tout moment depuis votre store, ou en achat unique «&nbsp;à&nbsp;vie&nbsp;», sans renouvellement.</p>
         </div>
         <div class="billing-wrap reveal">
           <div class="billing" role="group" aria-label="Période de facturation">
@@ -427,7 +428,7 @@
             <button type="button" data-period="annual" aria-pressed="true">Annuel <em><span aria-hidden="true">−49 % vs mensuel</span><span class="sr-only">, 49 % moins cher que le mensuel</span></em></button>
           </div>
         </div>
-        <div class="plans">
+        <div class="plans plans--3">
           <article class="plan reveal">
             <h3>Gratuit</h3>
             <p class="plan__price">0 €</p>
@@ -452,8 +453,18 @@
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rapports pour le pédiatre illimités</li>
             </ul>
           </article>
+          <article class="plan reveal" data-delay="2">
+            <h3>Premium à vie</h3>
+            <p class="plan__price">69,99 €</p>
+            <p class="plan__sub">Paiement unique, sans abonnement ni renouvellement</p>
+            <ul class="checks">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Tout le plan Premium</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rien à résilier, aucun prélèvement ensuite</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span>Pour toute la durée d’exploitation de SuiviBaby (<a href="/terms#abonnements">CGU&nbsp;§9.7</a>)</span></li>
+            </ul>
+          </article>
         </div>
-        <p class="pricing-note">Prix TTC en France, facturés par l'App Store ou Google Play. Dans les autres pays, le prix en monnaie locale est affiché par votre store avant l'achat. Formule annuelle : 14 jours offerts pour un premier abonnement, puis 29,99 €/an ; le montant et la date du premier prélèvement sont indiqués par votre store avant l'achat. Un achat unique « à vie », sans abonnement, est aussi proposé dans l'application : 69,99 €. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
+        <p class="pricing-note">Prix TTC en France, facturés par l'App Store ou Google Play. Dans les autres pays, le prix en monnaie locale est affiché par votre store avant l'achat. Formule annuelle : 14 jours offerts pour un premier abonnement, puis 29,99 €/an ; le montant et la date du premier prélèvement sont indiqués par votre store avant l'achat. L'achat unique «&nbsp;à&nbsp;vie&nbsp;» se fait dans l'application. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
       </div>
     </section>
 
@@ -467,7 +478,7 @@
         <div class="faq reveal">
           <details>
             <summary>SuiviBaby est-elle vraiment gratuite ?</summary>
-            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. L’abonnement Premium, seule offre payante, donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports pour le pédiatre illimités (1 offert par enfant en gratuit).</p></div>
+            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. Premium, seule offre payante (en abonnement mensuel ou annuel, ou en achat unique « à vie »), donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports pour le pédiatre illimités (1 offert par enfant en gratuit).</p></div>
           </details>
           <details>
             <summary>Fonctionne-t-elle sur iPhone et Android ?</summary>

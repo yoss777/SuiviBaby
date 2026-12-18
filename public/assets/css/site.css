@@ -417,7 +417,8 @@ button { font: inherit; color: inherit; }
 .plan__sub { color: var(--text-3); font-size: 13.5px; min-height: 1.6em; margin-bottom: 18px; }
 .plan .checks { gap: 10px; font-size: 15px; }
 .pricing-note { margin-top: 22px; text-align: center; color: var(--text-3); font-size: 13.5px; max-width: 720px; margin-inline: auto; }
-@media (max-width: 920px) { .plans { grid-template-columns: 1fr; max-width: 460px; margin-inline: auto; } }
+.plans--3 { grid-template-columns: repeat(3, 1fr); max-width: 1120px; }
+@media (max-width: 920px) { .plans, .plans--3 { grid-template-columns: 1fr; max-width: 460px; margin-inline: auto; } }
 
 /* ---------- FAQ ---------- */
 .faq { max-width: 780px; margin-inline: auto; display: grid; gap: 10px; }
