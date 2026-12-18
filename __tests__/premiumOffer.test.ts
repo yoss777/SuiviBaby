@@ -221,3 +221,30 @@ describe("premiumOffer", () => {
     });
   });
 });
+
+describe("lifetimeOverSubscriptionNotice", () => {
+  const { lifetimeOverSubscriptionNotice } = require("@/utils/premiumOffer");
+  it("abonné annuel ou mensuel : rappel de résilier dans le bon store", () => {
+    expect(lifetimeOverSubscriptionNotice("annual", "android")).toBe(
+      "Votre abonnement annuel continuera d'être facturé : résiliez-le dans Google Play après l'achat pour ne pas payer deux fois.",
+    );
+    expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("mensuel");
+    expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("l'App Store");
+  });
+  it("pas d'abonnement store en cours : rien", () => {
+    for (const b of ["lifetime", "unknown", null, undefined]) {
+      expect(lifetimeOverSubscriptionNotice(b, "android")).toBeNull();
+    }
+  });
+});
+
+describe("ownsLifetime", () => {
+  const { ownsLifetime } = require("@/utils/premiumOffer");
+  it("vrai seulement pour un compte payant à vie", () => {
+    expect(ownsLifetime("premium", "lifetime")).toBe(true);
+    expect(ownsLifetime("family", "lifetime")).toBe(true);
+    expect(ownsLifetime("free", "lifetime")).toBe(false);
+    expect(ownsLifetime("premium", "annual")).toBe(false);
+    expect(ownsLifetime(undefined, undefined)).toBe(false);
+  });
+});

@@ -50,6 +50,8 @@ import {
   canPurchase,
   firstChargeNotice,
   getDisplayPrices,
+  lifetimeOverSubscriptionNotice,
+  ownsLifetime,
   purchaseDisclosure,
   showLifetimeOption,
   storeName,
@@ -164,8 +166,11 @@ export default function PremiumScreen() {
   const [introEligibility, setIntroEligibility] =
     useState<IntroEligibility | null>(null);
   const lifetimeVisible = showLifetimeOption(offersStatus, !!rcPackages.lifetime);
-  const billingCycle: BillingCycle =
-    pickedCycle && (pickedCycle !== "lifetime" || lifetimeVisible)
+  // Détenteur de « À vie » : rien d'autre à acheter, la carte « À vie » reste choisie.
+  const holdsLifetime = ownsLifetime(currentTier, currentBilling);
+  const billingCycle: BillingCycle = holdsLifetime
+    ? "lifetime"
+    : pickedCycle && (pickedCycle !== "lifetime" || lifetimeVisible)
       ? pickedCycle
       : currentBilling === "annual"
         ? lifetimeVisible
@@ -305,6 +310,11 @@ export default function PremiumScreen() {
         return;
       }
 
+      // Formule avant l'achat : le contexte passe à « lifetime » juste après.
+      const subscriptionNotice =
+        billingCycle === "lifetime"
+          ? lifetimeOverSubscriptionNotice(currentBilling, Platform.OS)
+          : null;
       setPurchasing(true);
       try {
         const result = await purchasePackage(pkg);
@@ -314,7 +324,7 @@ export default function PremiumScreen() {
             title: "Bienvenue dans Premium !",
             message:
               billingCycle === "lifetime"
-                ? "Votre achat est confirmé. Premium est actif sans limite de durée."
+                ? `Votre achat est confirmé. Premium est actif sans limite de durée.${subscriptionNotice ? `\n\n${subscriptionNotice}` : ""}`
                 : "Votre abonnement est actif. Profitez de toutes les fonctionnalités Premium.",
           });
         }
@@ -337,7 +347,7 @@ export default function PremiumScreen() {
         setPurchasing(false);
       }
     },
-    [billingCycle, rcPackages],
+    [billingCycle, rcPackages, currentBilling],
   );
 
   const handleRestore = useCallback(async () => {
@@ -656,6 +666,8 @@ export default function PremiumScreen() {
                     const isCurrentBilling =
                       isCurrentPlan && currentBilling === opt.key;
                     const isSelected = billingCycle === opt.key;
+                    // Formules qu'un détenteur de « À vie » n'a plus à prendre.
+                    const lockedByLifetime = holdsLifetime && !isCurrentBilling;
                     return (
                       <TouchableOpacity
                         key={opt.key}
@@ -671,16 +683,17 @@ export default function PremiumScreen() {
                               backgroundColor: nc.todayAccent + "10",
                             },
                           isCurrentBilling && { borderColor: nc.success },
+                          lockedByLifetime && { opacity: 0.5 },
                         ]}
                         onPress={() => setBillingCycle(opt.key)}
-                        disabled={isCurrentBilling}
-                        activeOpacity={isCurrentBilling ? 1 : 0.7}
+                        disabled={isCurrentBilling || lockedByLifetime}
+                        activeOpacity={isCurrentBilling || lockedByLifetime ? 1 : 0.7}
                         accessibilityRole="radio"
                         // Libellé = tout le contenu visible (prix, équivalent mensuel, remise)
                         accessibilityLabel={`${opt.label}, ${opt.spokenPrice}${isCurrentBilling ? ", abonnement actuel" : ""}`}
                         accessibilityState={{
                           checked: isSelected,
-                          disabled: isCurrentBilling,
+                          disabled: isCurrentBilling || lockedByLifetime,
                         }}
                       >
                         <View
@@ -821,7 +834,9 @@ export default function PremiumScreen() {
 
                   let buttonLabel: string;
 
-                  if (isExactSameBilling) {
+                  if (isExactSameBilling && currentBilling === "lifetime") {
+                    buttonLabel = "Vous avez Premium à vie";
+                  } else if (isExactSameBilling) {
                     buttonLabel = "Abonnement actuel";
                   } else if (billingCycle === "lifetime") {
                     buttonLabel = `Acheter ${tierLabel} à vie`;
@@ -840,7 +855,7 @@ export default function PremiumScreen() {
                   const offersReady = canPurchase(offersStatus);
                   const packageAvailable = !!rcPackages[PACKAGE_KEYS[billingCycle]];
                   const buttonDisabled =
-                    isExactSameBilling || purchasing || !offersReady || !packageAvailable;
+                    isExactSameBilling || holdsLifetime || purchasing || !offersReady || !packageAvailable;
                   // Date et montant du premier prélèvement, aux vrais prix du store.
                   // Pas pour un changement de formule d'un abonné : le store
                   // applique alors ses propres règles (prorata, prise d'effet).
@@ -849,6 +864,12 @@ export default function PremiumScreen() {
                     offersReady &&
                     !!rcPackages[PACKAGE_KEYS[billingCycle]] &&
                     (!userIsPaying || billingCycle === "lifetime");
+                  // Abonné qui achète « À vie » : son abonnement continue d'être
+                  // facturé tant qu'il ne le résilie pas dans le store.
+                  const lifetimeNotice =
+                    billingCycle === "lifetime" && !buttonDisabled
+                      ? lifetimeOverSubscriptionNotice(currentBilling, Platform.OS)
+                      : null;
 
                   return (
                     <>
@@ -894,6 +915,11 @@ export default function PremiumScreen() {
                       {showFirstCharge && (
                         <Text style={[styles.firstCharge, { color: nc.textStrong }]}>
                           {firstChargeNotice(billingCycle, prices, new Date())}
+                        </Text>
+                      )}
+                      {lifetimeNotice && (
+                        <Text style={[styles.firstCharge, { color: nc.textStrong }]}>
+                          {lifetimeNotice}
                         </Text>
                       )}
                       <View style={styles.legalLinks}>
