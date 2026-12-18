@@ -41,6 +41,83 @@ describe("revenueCatWebhook — date de fin et type de période", () => {
     expect(sub).toMatchObject({ tier: "premium", status: "active", billingPeriod: "lifetime" });
   });
 
+  it("achat Google Play fait en anonyme : rattaché au uid Firebase trouvé en alias, période lue dans le forfait de base", async () => {
+    const docs = memoryStore({});
+    const res = await send({
+      id: "anon-1",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "$RCAnonymousID:87774ae4",
+      original_app_user_id: "$RCAnonymousID:87774ae4",
+      aliases: ["$RCAnonymousID:87774ae4", "$RCAnonymousID:39e49074", "u1"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:annual",
+      period_type: "TRIAL",
+      store: "PLAY_STORE",
+      expiration_at_ms: NOW + 14 * DAY,
+    });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium", status: "active", billingPeriod: "annual" });
+  });
+
+  it("achat anonyme sans aucun uid Firebase : ignoré, rien n'est écrit", async () => {
+    const docs = memoryStore({});
+    const res = await send({
+      id: "anon-2",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "$RCAnonymousID:aaa",
+      aliases: ["$RCAnonymousID:aaa"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:monthly",
+    });
+    expect(res.send).toHaveBeenCalledWith("OK - skipped anonymous");
+    expect(docs.size).toBe(0);
+  });
+
+  it("alias malformé (chemin Firestore) : écarté, l'alias valide suivant est retenu", async () => {
+    const docs = memoryStore({});
+    await send({
+      id: "anon-3",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "$RCAnonymousID:aaa",
+      aliases: ["a/b", "u1"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:monthly",
+    });
+    expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium", billingPeriod: "monthly" });
+    expect(docs.has("subscriptions/a/b")).toBe(false);
+  });
+
+  it("deux uid Firebase en alias : aucun choix, rien n'est écrit", async () => {
+    const docs = memoryStore({});
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    const res = await send({
+      id: "anon-4",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "$RCAnonymousID:aaa",
+      aliases: ["$RCAnonymousID:aaa", "u1", "u2"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:annual",
+    });
+    expect(res.send).toHaveBeenCalledWith("OK - ambiguous user");
+    expect(docs.size).toBe(0);
+    expect(error.mock.calls[0][0]).toMatch(/UNATTRIBUTED PURCHASE .*event=anon-4 product=premium:annual/);
+    error.mockRestore();
+  });
+
+  it("app_user_id réel : prioritaire sur les alias", async () => {
+    const docs = memoryStore({});
+    await send({
+      id: "real-1",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "u1",
+      aliases: ["u2"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:annual",
+    });
+    expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium" });
+    expect(docs.has("subscriptions/u2")).toBe(false);
+  });
+
   it("sans date de fin, cleanupExpiredSubscriptions ne coupe plus l'accès", async () => {
     const docs = memoryStore({
       "subscriptions/u1": { tier: "premium", status: "active", expiresAt: new Date(NOW - DAY).toISOString() },

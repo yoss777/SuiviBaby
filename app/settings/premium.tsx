@@ -13,6 +13,7 @@ import {
   getOfferings,
   getIntroEligibility,
   purchasePackage,
+  isRevenueCatIdentityError,
   restorePurchases,
   classifyRestoreError,
   restoreFailureMessage,
@@ -317,12 +318,21 @@ export default function PremiumScreen() {
                 : "Votre abonnement est actif. Profitez de toutes les fonctionnalités Premium.",
           });
         }
-      } catch {
-        setModalConfig({
-          visible: true,
-          title: "Erreur",
-          message: "L'achat a échoué. Veuillez réessayer.",
-        });
+      } catch (error) {
+        setModalConfig(
+          isRevenueCatIdentityError(error)
+            ? {
+                visible: true,
+                title: "Connexion indisponible",
+                message:
+                  "Impossible de relier l'achat à votre compte SuiviBaby. Vérifiez votre connexion internet puis réessayez. Aucun paiement n'a été demandé.",
+              }
+            : {
+                visible: true,
+                title: "Erreur",
+                message: "L'achat a échoué. Veuillez réessayer.",
+              },
+        );
       } finally {
         setPurchasing(false);
       }
