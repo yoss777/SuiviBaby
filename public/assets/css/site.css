@@ -271,7 +271,6 @@ button { font: inherit; color: inherit; }
 }
 .app__bar .ic { font-size: 16px; }
 .app__bar b { text-align: center; font-size: 14.5px; }
-.app__bar .app__chev { font-size: 10px; margin-left: 3px; vertical-align: 1px; }
 .app__body { flex: 1; overflow: hidden; padding: 12px 12px 112px; }
 .app__hello { font-size: 19px; font-weight: 700; margin: 0; }
 .app__date { font-size: 12px; color: #6b7280; margin: 2px 0 10px; }
