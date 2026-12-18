@@ -240,7 +240,7 @@ export function defaultSubscriptionPage(os: string): string {
 
 /** Détenteur de « À vie » sans abonnement à résilier : où demander un remboursement. */
 export const LIFETIME_NOTHING_TO_CANCEL =
-  "Aucun abonnement à résilier : l'achat « À vie » ne se renouvelle pas. Dans les 14 jours suivant l'achat, vous pouvez vous rétracter avec le lien « Se rétracter du contrat ici » ou sur suivibaby.com/retractation ; ensuite, écrivez à support@suivibaby.com.";
+  "Aucun abonnement à résilier : l'achat « À vie » ne se renouvelle pas. Pour un achat effectué à partir du 2 janvier 2027, vous pouvez, dans les 14 jours suivant l'achat, vous rétracter avec le lien « Se rétracter du contrat ici » ou sur suivibaby.com/retractation ; ensuite, écrivez à support@suivibaby.com.";
 
 /**
  * Détenteur de « À vie » : plus aucune formule à lui vendre (un abonnement

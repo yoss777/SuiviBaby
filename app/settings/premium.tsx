@@ -133,7 +133,7 @@ function faqItems(os: string) {
     },
     {
       q: "Puis-je être remboursé ?",
-      a: `Vous avez 14 jours après l'achat (après la souscription, si un essai gratuit l'a précédée) pour vous rétracter, sans motif, avec le lien « Se rétracter du contrat ici » : l'achat « À vie » est alors remboursé intégralement ; pour un abonnement, seule la part du service déjà fournie reste due si vous avez demandé qu'il commence pendant ce délai. Vous pouvez aussi passer par la page de remboursement de ${store} ou écrire à support@suivibaby.com.`,
+      a: `Pour un achat effectué à partir du 2 janvier 2027, vous avez 14 jours après l'achat (après la souscription, si un essai gratuit l'a précédée) pour vous rétracter, sans motif, avec le lien « Se rétracter du contrat ici » : l'achat « À vie » est alors remboursé intégralement ; pour un abonnement, seule la part du service déjà fournie reste due si vous avez demandé qu'il commence pendant ce délai. Vous pouvez aussi passer par la page de remboursement de ${store} ou écrire à support@suivibaby.com.`,
     },
     {
       q: "Y a-t-il un essai gratuit ?",
