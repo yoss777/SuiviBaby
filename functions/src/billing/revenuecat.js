@@ -7,6 +7,26 @@ const { isEntitledStatus, subscriptionStateFrom } = require("./subscription");
 const { BATCH_LIMIT } = require("../shared/batch");
 const { logExpireAt } = require("../shared/logging");
 
+
+const isAnonymousId = (id) => typeof id === "string" && id.startsWith("$RCAnonymous");
+
+/**
+ * uid Firebase de l'événement. Un achat fait avant que l'app ait pu appeler
+ * Purchases.logIn (hors connexion) porte un app_user_id anonyme ; le uid
+ * arrive ensuite en alias (aliases / original_app_user_id).
+ */
+function resolveAppUserId(event) {
+  const candidates = [
+    event.app_user_id,
+    ...(Array.isArray(event.aliases) ? event.aliases : []),
+    event.original_app_user_id,
+  ];
+  for (const id of candidates) {
+    if (typeof id === "string" && id && !isAnonymousId(id)) return id;
+  }
+  return null;
+}
+
 /**
  * cleanupExpiredSubscriptions — B4.S5.
  *
@@ -410,9 +430,12 @@ const revenueCatWebhook = onRequest(
       return;
     }
 
-    const appUserId = event.app_user_id;
-    if (!appUserId || (typeof appUserId === "string" && appUserId.startsWith("$RCAnonymous"))) {
-      // Ignorer les utilisateurs anonymes
+    const appUserId = resolveAppUserId(event);
+    if (!appUserId) {
+      // Aucun uid Firebase, ni en app_user_id ni en alias : achat d'un
+      // utilisateur anonyme, rien à rattacher. Tracé, pour ne plus le perdre
+      // sans le voir (achat anonyme constaté en 1.0.35).
+      console.warn(`revenueCatWebhook: anonymous ${event.type} without Firebase alias, skipping`);
       res.status(200).send("OK - skipped anonymous");
       return;
     }

@@ -206,6 +206,31 @@ describe("PremiumContext avec RevenueCat actif", () => {
     await waitFor(() => expect(ctx.isPremium).toBe(true));
   });
 
+  it("logIn échoué au démarrage (hors connexion) : retenté au retour au premier plan", async () => {
+    const { AppState } = require("react-native");
+    let onChange: ((s: string) => void) | undefined;
+    jest.spyOn(AppState, "addEventListener").mockImplementation((_e: unknown, cb: unknown) => {
+      onChange = cb as (s: string) => void;
+      return { remove: jest.fn() } as never;
+    });
+    rc.getTierFromCustomerInfo.mockReturnValue("premium");
+    mockSubDoc = null;
+    rc.loginRevenueCat.mockClear();
+    rc.loginRevenueCat.mockImplementationOnce(() => Promise.resolve(null));
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await waitFor(() => expect(rc.loginRevenueCat).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(ctx.isPremium).toBe(false);
+
+    await act(async () => onChange?.("active"));
+    await waitFor(() => expect(ctx.isPremium).toBe(true));
+    expect(rc.loginRevenueCat).toHaveBeenCalledTimes(2);
+
+    // Identifié : plus de nouvelle tentative.
+    await act(async () => onChange?.("active"));
+    expect(rc.loginRevenueCat).toHaveBeenCalledTimes(2);
+  });
+
   it("compte historique : la copie locale garde grandfathered", async () => {
     rc.getTierFromCustomerInfo.mockReturnValue("free");
     mockSubDoc = { tier: "free", status: "grandfathered", grandfathered: true };

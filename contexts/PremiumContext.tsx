@@ -4,6 +4,7 @@
 // et fusionne RevenueCat (achats en store) avec Firestore (droits hors store).
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AppState } from "react-native";
 import { listenToSubscriptionDoc } from "@/services/userRepository";
 import React, {
   createContext,
@@ -230,20 +231,32 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    (async () => {
+    // Login to RevenuCat with Firebase UID; null: SDK absent or login
+    // failed (offline at startup), Firestore alone then decides. Retried each
+    // time the app comes back to the foreground until it succeeds.
+    let rcIdentified = false;
+    let loginInFlight = false;
+    const tryLogin = async () => {
+      if (rcIdentified || loginInFlight) return;
+      loginInFlight = true;
       try {
-        // Login to RevenuCat with Firebase UID; null: SDK absent or login
-        // failed, Firestore alone then decides.
         const customerInfo = await loginRevenueCat(uid);
         if (cancelled) return;
         if (customerInfo) {
+          rcIdentified = true;
           applyRc(customerInfo);
           setIsLoading(false);
         }
       } catch (error) {
         captureServiceError(error, { service: "premium", operation: "revenueCatLogin" });
+      } finally {
+        loginInFlight = false;
       }
-    })();
+    };
+    tryLogin();
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") tryLogin();
+    });
 
     // RevenuCat real-time listener
     const removeRCListener = addCustomerInfoListener((info) => {
@@ -292,6 +305,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       cancelled = true;
+      appStateSub.remove();
       removeRCListener();
       unsubFirestore();
     };

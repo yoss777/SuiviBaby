@@ -7,6 +7,7 @@ const mockPurchases = {
   logIn: jest.fn(),
   logOut: jest.fn(),
   isAnonymous: jest.fn(),
+  getAppUserID: jest.fn(),
   getCustomerInfo: jest.fn(),
   getOfferings: jest.fn(),
   checkTrialOrIntroductoryPriceEligibility: jest.fn(),
@@ -451,6 +452,80 @@ describe("revenueCatService", () => {
   // ============================================
   // PURCHASES
   // ============================================
+
+  describe("identification avant achat et restauration", () => {
+    const pkg = {} as any;
+
+    it("refait le logIn avant l'achat quand le logIn du démarrage a échoué (hors connexion)", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValueOnce(new Error("offline"));
+      expect(await revenueCatService.loginRevenueCat("uid-1")).toBeNull();
+
+      mockPurchases.getAppUserID.mockResolvedValueOnce("$RCAnonymousID:abc");
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.logIn).toHaveBeenLastCalledWith("uid-1");
+      expect(mockPurchases.logIn.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+        mockPurchases.purchasePackage.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("bloque l'achat sans ouvrir le store si l'identification échoue encore", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValue(new Error("offline"));
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValueOnce("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.purchasePackage(pkg).catch((e) => e);
+
+      expect(revenueCatService.isRevenueCatIdentityError(error)).toBe(true);
+      expect(mockPurchases.purchasePackage).not.toHaveBeenCalled();
+      mockPurchases.logIn.mockReset();
+    });
+
+    it("n'appelle pas logIn quand le compte est déjà identifié", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.logIn.mockClear();
+      mockPurchases.getAppUserID.mockResolvedValueOnce("uid-1");
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.logIn).not.toHaveBeenCalled();
+      expect(mockPurchases.purchasePackage).toHaveBeenCalled();
+    });
+
+    it("restauration : échec d'identification classé « réseau », store non appelé", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValue(new Error("offline"));
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValueOnce("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.restorePurchases().catch((e) => e);
+
+      expect(revenueCatService.classifyRestoreError(error)).toBe("network");
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
+      mockPurchases.logIn.mockReset();
+    });
+
+    it("après déconnexion, plus d'identification forcée", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.isAnonymous.mockResolvedValueOnce(true);
+      await revenueCatService.logoutRevenueCat();
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.getAppUserID).not.toHaveBeenCalled();
+    });
+  });
 
   describe("purchasePackage", () => {
     it("should return success with customerInfo", async () => {
