@@ -195,6 +195,14 @@ export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, o
 }
 
 /**
+ * Détenteur de « À vie » : plus aucune formule à lui vendre (un abonnement
+ * en plus serait prélevé pour rien).
+ */
+export function ownsLifetime(tier: string | null | undefined, billing: string | null | undefined): boolean {
+  return !!tier && tier !== "free" && billing === "lifetime";
+}
+
+/**
  * Abonné (annuel ou mensuel) qui achète « À vie » : le store ne résilie pas
  * l'abonnement en cours, il continuerait d'être prélevé. Null sinon.
  */

@@ -237,3 +237,14 @@ describe("lifetimeOverSubscriptionNotice", () => {
     }
   });
 });
+
+describe("ownsLifetime", () => {
+  const { ownsLifetime } = require("@/utils/premiumOffer");
+  it("vrai seulement pour un compte payant à vie", () => {
+    expect(ownsLifetime("premium", "lifetime")).toBe(true);
+    expect(ownsLifetime("family", "lifetime")).toBe(true);
+    expect(ownsLifetime("free", "lifetime")).toBe(false);
+    expect(ownsLifetime("premium", "annual")).toBe(false);
+    expect(ownsLifetime(undefined, undefined)).toBe(false);
+  });
+});

@@ -49,8 +49,9 @@ import { configureLayoutAnimation } from "@/utils/motion";
 import {
   canPurchase,
   firstChargeNotice,
-  lifetimeOverSubscriptionNotice,
   getDisplayPrices,
+  lifetimeOverSubscriptionNotice,
+  ownsLifetime,
   purchaseDisclosure,
   showLifetimeOption,
   storeName,
@@ -165,8 +166,11 @@ export default function PremiumScreen() {
   const [introEligibility, setIntroEligibility] =
     useState<IntroEligibility | null>(null);
   const lifetimeVisible = showLifetimeOption(offersStatus, !!rcPackages.lifetime);
-  const billingCycle: BillingCycle =
-    pickedCycle && (pickedCycle !== "lifetime" || lifetimeVisible)
+  // Détenteur de « À vie » : rien d'autre à acheter, la carte « À vie » reste choisie.
+  const holdsLifetime = ownsLifetime(currentTier, currentBilling);
+  const billingCycle: BillingCycle = holdsLifetime
+    ? "lifetime"
+    : pickedCycle && (pickedCycle !== "lifetime" || lifetimeVisible)
       ? pickedCycle
       : currentBilling === "annual"
         ? lifetimeVisible
@@ -662,6 +666,8 @@ export default function PremiumScreen() {
                     const isCurrentBilling =
                       isCurrentPlan && currentBilling === opt.key;
                     const isSelected = billingCycle === opt.key;
+                    // Formules qu'un détenteur de « À vie » n'a plus à prendre.
+                    const lockedByLifetime = holdsLifetime && !isCurrentBilling;
                     return (
                       <TouchableOpacity
                         key={opt.key}
@@ -677,16 +683,17 @@ export default function PremiumScreen() {
                               backgroundColor: nc.todayAccent + "10",
                             },
                           isCurrentBilling && { borderColor: nc.success },
+                          lockedByLifetime && { opacity: 0.5 },
                         ]}
                         onPress={() => setBillingCycle(opt.key)}
-                        disabled={isCurrentBilling}
-                        activeOpacity={isCurrentBilling ? 1 : 0.7}
+                        disabled={isCurrentBilling || lockedByLifetime}
+                        activeOpacity={isCurrentBilling || lockedByLifetime ? 1 : 0.7}
                         accessibilityRole="radio"
                         // Libellé = tout le contenu visible (prix, équivalent mensuel, remise)
                         accessibilityLabel={`${opt.label}, ${opt.spokenPrice}${isCurrentBilling ? ", abonnement actuel" : ""}`}
                         accessibilityState={{
                           checked: isSelected,
-                          disabled: isCurrentBilling,
+                          disabled: isCurrentBilling || lockedByLifetime,
                         }}
                       >
                         <View
@@ -827,7 +834,9 @@ export default function PremiumScreen() {
 
                   let buttonLabel: string;
 
-                  if (isExactSameBilling) {
+                  if (isExactSameBilling && currentBilling === "lifetime") {
+                    buttonLabel = "Vous avez Premium à vie";
+                  } else if (isExactSameBilling) {
                     buttonLabel = "Abonnement actuel";
                   } else if (billingCycle === "lifetime") {
                     buttonLabel = `Acheter ${tierLabel} à vie`;
@@ -846,7 +855,7 @@ export default function PremiumScreen() {
                   const offersReady = canPurchase(offersStatus);
                   const packageAvailable = !!rcPackages[PACKAGE_KEYS[billingCycle]];
                   const buttonDisabled =
-                    isExactSameBilling || purchasing || !offersReady || !packageAvailable;
+                    isExactSameBilling || holdsLifetime || purchasing || !offersReady || !packageAvailable;
                   // Date et montant du premier prélèvement, aux vrais prix du store.
                   // Pas pour un changement de formule d'un abonné : le store
                   // applique alors ses propres règles (prorata, prise d'effet).
