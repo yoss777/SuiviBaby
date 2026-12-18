@@ -109,7 +109,7 @@ export default function TermsScreen() {
     {
       title: "17. Droit applicable et litiges",
       content:
-        "Ces conditions sont soumises au droit français. En cas de difficulté, contactez d'abord support@suivibaby.com. À défaut de solution amiable, vous pouvez recourir gratuitement au médiateur de la consommation indiqué sur suivibaby.com/terms. Si vous êtes consommateur, vous pouvez saisir la juridiction de votre domicile. La version complète de ces conditions est disponible sur suivibaby.com/terms.",
+        "Ces conditions sont soumises au droit français. En cas de difficulté, contactez d'abord support@suivibaby.com. À défaut de solution amiable, vous pouvez recourir gratuitement au médiateur de la consommation CM2C (49 rue de Ponthieu, 75008 Paris ; litiges@cm2c.net ; cm2c.net). Si vous êtes consommateur, vous pouvez saisir la juridiction de votre domicile. La version complète de ces conditions est disponible sur suivibaby.com/terms.",
     },
   ];
 
