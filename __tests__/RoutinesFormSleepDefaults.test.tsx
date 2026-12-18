@@ -53,6 +53,7 @@ const sleep = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => jest.clearAllMocks());
+afterEach(() => jest.useRealTimers());
 
 describe("nouveau sommeil", () => {
   it("lit présélectionné, aucune qualité", () => {
@@ -75,12 +76,16 @@ describe("nouveau sommeil", () => {
   });
 
   it("enregistré avec le lieu lit et sans qualité", async () => {
+    // Heure fixe : après 20 h, une sieste « maintenant » demande d'abord
+    // « Plutôt une nuit ? » et le test échouait chaque soir.
+    jest.useFakeTimers({ now: new Date(2026, 11, 10, 14, 0) });
     renderForm({ initialType: "sommeil", initialSleepMode: "nap" });
     fireEvent.press(screen.getByLabelText("Ajouter"));
     await waitFor(() => expect(add).toHaveBeenCalled());
     const data = add.mock.calls[0][1];
     expect(data.location).toBe("lit");
     expect(data).not.toHaveProperty("quality");
+    jest.useRealTimers();
   });
 });
 
