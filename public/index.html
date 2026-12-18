@@ -161,35 +161,59 @@
 
         <div class="hero__visual">
           <div class="float-card float-card--a" aria-hidden="true">
-            <span class="dot bg-violet">🌙</span>
-            <span>Nuit de 9 h 10<small>Record de la semaine</small></span>
+            <span class="dot dot--sleep"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-moon"/></svg></span>
+            <span>Une nuit de 6 h ou plus !<small>Votre bébé a dormi plus de 6 heures d'affilée.</small></span>
           </div>
           <div class="float-card float-card--b" aria-hidden="true">
-            <span class="dot bg-teal">👥</span>
-            <span>Papa a ajouté un biberon<small>il y a 2 min</small></span>
+            <span class="dot dot--share"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-share-nodes"/></svg></span>
+            <span>Invitez un proche<small>à suivre votre enfant</small></span>
           </div>
-          <figure class="phone" id="live-demo" role="img" aria-label="Démonstration : des événements dictés à la voix s'ajoutent au journal du jour">
+          <figure class="phone" id="live-demo" role="img" aria-label="Démonstration de l'application : une phrase dictée est proposée dans une fenêtre « Confirmer l'ajout », puis l'événement validé s'ajoute aux événements récents de l'écran d'accueil">
             <div class="phone__screen">
               <span class="phone__notch" aria-hidden="true"></span>
-              <div class="demo" aria-hidden="true">
-                <div class="demo__top">
-                  <span class="demo__baby"><span class="demo__avatar">👶</span>Léo · 4 mois</span>
-                  <span class="demo__date">Aujourd'hui</span>
+              <div class="app" aria-hidden="true">
+                <div class="app__bar"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-bars"/></svg><b>Léo</b><span></span></div>
+                <div class="app__body">
+                  <p class="app__hello">Bonjour</p>
+                  <p class="app__date" data-demo-date>Aujourd'hui</p>
+                  <p class="app__h">Résumé d'aujourd'hui</p>
+                  <div class="sum sum--food">
+                    <span class="sum__ic"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-utensils"/></svg></span>
+                    <span class="sum__txt"><small>Alimentation</small><b data-sum="food">0 repas</b><span data-sum="food-ago">Aucun repas</span></span>
+                    <svg class="ic sum__chev" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-chevron-down"/></svg>
+                  </div>
+                  <div class="sum sum--care">
+                    <span class="sum__ic"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-heart-pulse"/></svg></span>
+                    <span class="sum__txt"><small>Santé &amp; Hygiène</small><b data-sum="care">0 change</b><span data-sum="care-ago">Aucun change</span></span>
+                    <svg class="ic sum__chev" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-chevron-down"/></svg>
+                  </div>
+                  <div class="app__row"><p class="app__h">Évènements récents</p><span class="app__link">Voir tout</span></div>
+                  <ol class="tl"></ol>
                 </div>
-                <div class="demo__stats">
-                  <div class="demo__stat"><b data-stat="feeds">0</b><span>repas</span></div>
-                  <div class="demo__stat"><b data-stat="sleep">9 h 10</b><span>sommeil</span></div>
-                  <div class="demo__stat"><b data-stat="changes">0</b><span>changes</span></div>
+                <div class="vbar">
+                  <span class="vbar__mic"><svg class="ic vbar__ic-mic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg><svg class="ic vbar__ic-stop" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-stop"/></svg></span>
+                  <span class="vbar__txt"><b data-vbar="title">Maintenez pour parler</b><span data-vbar="sub">« Biberon de 150 ml à 6 h 40 »</span></span>
                 </div>
-                <p class="demo__label">Journal</p>
-                <ol class="demo__list"></ol>
-                <div class="demo__voice">
-                  <span class="demo__mic"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
-                  <span class="demo__transcript">Maintenez pour parler…</span>
+                <span class="fab"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-plus"/></svg></span>
+                <div class="app__tabs">
+                  <span class="is-on"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-house"/></svg>Accueil</span>
+                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6r-clock"/></svg>Journal</span>
+                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6r-heart"/></svg>Moments</span>
+                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-seedling"/></svg>Croissance</span>
+                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-ellipsis"/></svg>Plus</span>
+                </div>
+                <div class="dlg">
+                  <div class="dlg__card">
+                    <p class="dlg__title">Confirmer l'ajout</p>
+                    <p class="dlg__sub">Vérifiez avant d'enregistrer</p>
+                    <div class="dlg__cells"></div>
+                    <div class="dlg__btns"><span class="dbtn dbtn--ghost">Annuler</span><span class="dbtn dbtn--ok">Confirmer</span></div>
+                  </div>
                 </div>
               </div>
             </div>
           </figure>
+          <p class="demo-say" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg><span data-say>Vous dites : « Biberon de 150 ml à 6 h 40 »</span></p>
           <p class="demo-toggle-wrap">
             <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button">Mettre la démo en pause</button>
           </p>
@@ -258,7 +282,7 @@
             <div class="phone-duo">
               <div class="phone">
                 <div class="phone__screen" data-screen="accueil">
-                  <img src="/assets/img/screens/accueil.webp" width="720" height="1455" alt="Écran d'accueil de SuiviBaby : dernier repas, durée de sommeil et dernière couche du jour" loading="lazy" decoding="async">
+                  <img src="/assets/img/screens/accueil.webp" width="720" height="1455" alt="Écran d'accueil de SuiviBaby : résumé du jour (repas, quantité bue, changes, vitamines) et lancement d'une sieste ou d'une balade" loading="lazy" decoding="async">
                 </div>
               </div>
               <div class="phone phone--back">
@@ -286,7 +310,7 @@
           <div class="feature__visual tint-teal reveal" data-delay="1">
             <div class="phone">
               <div class="phone__screen" data-screen="voix">
-                <img src="/assets/img/screens/voix.webp" width="720" height="1455" alt="Commande vocale : la phrase dictée est transcrite et l'événement proposé attend votre validation" loading="lazy" decoding="async">
+                <img src="/assets/img/screens/voix.webp" width="720" height="1455" alt="Commande vocale : une seule phrase donne deux événements, un biberon de 150 ml et une miction avec couche, présentés pour validation avant tout enregistrement" loading="lazy" decoding="async">
               </div>
             </div>
           </div>
@@ -329,7 +353,7 @@
           <div class="feature__visual tint-gold reveal" data-delay="1">
             <div class="phone">
               <div class="phone__screen" data-screen="partage">
-                <img src="/assets/img/screens/partage.webp" width="720" height="1455" alt="Écran de partage : invitation d'un proche par e-mail ou par code et droits de chaque personne" loading="lazy" decoding="async">
+                <img src="/assets/img/screens/partage.webp" width="720" height="1455" alt="Écran de partage : invitation d'un proche par code de partage ou par e-mail" loading="lazy" decoding="async">
               </div>
             </div>
           </div>
