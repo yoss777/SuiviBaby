@@ -61,6 +61,7 @@ jest.mock("@/services/revenueCatService", () => ({
   getStatusFromCustomerInfo: jest.fn(),
   getBillingPeriodFromCustomerInfo: jest.fn(),
   getExpiresAtFromCustomerInfo: jest.fn(),
+  getStoreSubscriptionInfo: jest.fn(() => ({ hasActiveSubscription: false, managementURL: null })),
   addCustomerInfoListener: jest.fn(() => () => {}),
 }));
 const mockUser = { uid: "u1" };
@@ -197,6 +198,19 @@ describe("PremiumContext avec RevenueCat actif", () => {
     await waitFor(() => expect(rc.loginRevenueCat).toHaveBeenCalled());
     await act(async () => {});
     expect(ctx.isPremium).toBe(true);
+  });
+
+  it("abonnement du store : null sans RevenueCat, puis celui de RevenueCat", async () => {
+    rc.getTierFromCustomerInfo.mockReturnValue("premium");
+    rc.getStoreSubscriptionInfo.mockReturnValueOnce({ hasActiveSubscription: true, managementURL: "https://play.google.com/x" });
+    let resolveLogin: (v: unknown) => void = () => {};
+    rc.loginRevenueCat.mockImplementationOnce(() => new Promise((r) => { resolveLogin = r; }));
+    mockSubDoc = null;
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await act(async () => {});
+    expect(ctx.storeSubscription).toBeNull();
+    await act(async () => resolveLogin({ fake: true }));
+    await waitFor(() => expect(ctx.storeSubscription).toEqual({ hasActiveSubscription: true, managementURL: "https://play.google.com/x" }));
   });
 
   it("achat en store, document Firestore pas encore écrit : Premium", async () => {

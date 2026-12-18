@@ -195,6 +195,31 @@ export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, o
 }
 
 /**
+ * Lien « Résilier mon abonnement » : seulement s'il reste un abonnement du
+ * store à résilier. Sans réponse de RevenueCat (null), il reste affiché :
+ * cacher une résiliation possible serait pire qu'un lien inutile.
+ */
+export function showCancelSubscriptionLink(
+  tier: string | null | undefined,
+  storeSubscription: { hasActiveSubscription: boolean } | null,
+): boolean {
+  if (!tier || tier === "free") return false;
+  return storeSubscription ? storeSubscription.hasActiveSubscription : true;
+}
+
+/** Page du store où résilier : celle donnée par RevenueCat, sinon celle de l'appareil. */
+export function cancelSubscriptionUrl(managementURL: string | null | undefined, os: string): string {
+  if (managementURL) return managementURL;
+  return os === "ios"
+    ? "https://apps.apple.com/account/subscriptions"
+    : "https://play.google.com/store/account/subscriptions";
+}
+
+/** Détenteur de « À vie » sans abonnement à résilier : où demander un remboursement. */
+export const LIFETIME_NOTHING_TO_CANCEL =
+  "Aucun abonnement à résilier : l'achat « À vie » ne se renouvelle pas. Dans les 14 jours suivant l'achat, vous pouvez vous rétracter avec le lien « Se rétracter du contrat ici » ou sur suivibaby.com/retractation ; ensuite, écrivez à support@suivibaby.com.";
+
+/**
  * Détenteur de « À vie » : plus aucune formule à lui vendre (un abonnement
  * en plus serait prélevé pour rien).
  */

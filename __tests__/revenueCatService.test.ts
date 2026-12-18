@@ -390,6 +390,20 @@ describe("revenueCatService", () => {
   // BILLING PERIOD
   // ============================================
 
+  describe("getStoreSubscriptionInfo", () => {
+    it("abonnement actif et page de gestion du store", () => {
+      const info = { activeSubscriptions: ["premium:annual"], managementURL: "https://play.google.com/store/account/subscriptions?sku=premium" } as never;
+      expect(revenueCatService.getStoreSubscriptionInfo(info)).toEqual({
+        hasActiveSubscription: true,
+        managementURL: "https://play.google.com/store/account/subscriptions?sku=premium",
+      });
+    });
+    it("achat à vie seul : aucun abonnement à résilier", () => {
+      const info = { activeSubscriptions: [], managementURL: null } as never;
+      expect(revenueCatService.getStoreSubscriptionInfo(info)).toEqual({ hasActiveSubscription: false, managementURL: null });
+    });
+  });
+
   describe("getBillingPeriodFromCustomerInfo", () => {
     it("should return 'unknown' when no entitlements", () => {
       const info = mockCustomerInfo({});

@@ -248,3 +248,21 @@ describe("ownsLifetime", () => {
     expect(ownsLifetime(undefined, undefined)).toBe(false);
   });
 });
+
+describe("lien « Résilier mon abonnement »", () => {
+  const { showCancelSubscriptionLink, cancelSubscriptionUrl } = require("@/utils/premiumOffer");
+  it("affiché seulement s'il reste un abonnement du store", () => {
+    expect(showCancelSubscriptionLink("premium", { hasActiveSubscription: true })).toBe(true);
+    // À vie seul : rien à résilier.
+    expect(showCancelSubscriptionLink("premium", { hasActiveSubscription: false })).toBe(false);
+    expect(showCancelSubscriptionLink("free", { hasActiveSubscription: true })).toBe(false);
+  });
+  it("RevenueCat sans réponse : le lien reste affiché", () => {
+    expect(showCancelSubscriptionLink("premium", null)).toBe(true);
+  });
+  it("page du store donnée par RevenueCat, sinon celle de l'appareil", () => {
+    expect(cancelSubscriptionUrl("https://apps.apple.com/account/subscriptions", "android")).toBe("https://apps.apple.com/account/subscriptions");
+    expect(cancelSubscriptionUrl(null, "android")).toBe("https://play.google.com/store/account/subscriptions");
+    expect(cancelSubscriptionUrl(undefined, "ios")).toBe("https://apps.apple.com/account/subscriptions");
+  });
+});

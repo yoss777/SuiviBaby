@@ -313,6 +313,21 @@ Puis retirer l'étape « Write service account key (fallback) » de
 
 ---
 
+## 6 bis. Rétractation et remboursement d'un achat
+
+Une demande arrive par le formulaire suivibaby.com/retractation (document `withdrawalRequests/{RET-…}`, copie au support), par la page de remboursement du store, ou par e-mail à support@suivibaby.com. Délai légal : remboursement au plus tard 14 jours après la réception de la rétractation (CGU §10, achats à partir du 02/01/2027).
+
+**Achat Google Play** (TESFA rembourse) :
+1. Retrouver l'achat : fiche client RevenueCat (App User ID = uid Firebase, ou recherche par e-mail/numéro de commande `GPA.…`).
+2. Rembourser **depuis la fiche RevenueCat** (historique des transactions → Refund) : RevenueCat rembourse et retire l'accès en une seule action. Vérifier sur la première utilisation que le bouton existe bien pour Google Play et que le droit disparaît.
+3. À défaut, Play Console → Gestion des commandes → la commande → Rembourser, **en cochant le retrait du droit d'accès** (« Retirer le droit d'accès » / revoke). Sans cette case, le client est remboursé mais garde Premium : aucun événement n'atteint RevenueCat ni le webhook.
+4. Contrôler quelques minutes après : événement CANCELLATION/EXPIRATION dans RevenueCat, puis `subscriptions/{uid}` repassé à `tier: free` (ou à l'abonnement gardé à part dans `otherSubscription` s'il court encore, voir PR #182).
+5. Répondre au client en rappelant le numéro de demande.
+
+**Achat App Store** (Apple rembourse) : TESFA ne peut pas rembourser. Indiquer au client reportaproblem.apple.com. Apple retire l'accès automatiquement s'il rembourse (événement REFUND/CANCELLATION). S'il n'a pas remboursé dans les 14 jours suivant la rétractation, TESFA rembourse par virement et retire l'accès Premium à la main (fiche RevenueCat → révoquer, ou `subscriptions/{uid}` en `free`).
+
+**Abonnement rétracté après avoir commencé** : seule la part du service déjà fournie reste due (remboursement partiel au prorata ; Play Console permet un montant partiel).
+
 ## 7. Maintenance et scripts
 
 Les scripts de backfill (`backfillLastEventAt.js`, `backfillRetention.js`) font une
