@@ -8,25 +8,6 @@ const { BATCH_LIMIT } = require("../shared/batch");
 const { logExpireAt } = require("../shared/logging");
 
 
-const isAnonymousId = (id) => typeof id === "string" && id.startsWith("$RCAnonymous");
-
-/**
- * uid Firebase de l'événement. Un achat fait avant que l'app ait pu appeler
- * Purchases.logIn (hors connexion) porte un app_user_id anonyme ; le uid
- * arrive ensuite en alias (aliases / original_app_user_id).
- */
-function resolveAppUserId(event) {
-  const candidates = [
-    event.app_user_id,
-    ...(Array.isArray(event.aliases) ? event.aliases : []),
-    event.original_app_user_id,
-  ];
-  for (const id of candidates) {
-    if (typeof id === "string" && id && !isAnonymousId(id)) return id;
-  }
-  return null;
-}
-
 /**
  * cleanupExpiredSubscriptions — B4.S5.
  *
@@ -110,6 +91,29 @@ const cleanupExpiredSubscriptions = onSchedule(
 /** RevenueCat app_user_id that can be a Firestore doc id (uid): no anonymous ids, no path separators. */
 function isRevenueCatUid(value) {
   return typeof value === "string" && !value.startsWith("$RCAnonymous") && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
+/**
+ * uid Firebase de l'événement. Un achat fait avant que l'app ait pu appeler
+ * Purchases.logIn (hors connexion) porte un app_user_id anonyme ; le uid peut
+ * alors figurer en alias (aliases / original_app_user_id). On ne devine
+ * jamais : plusieurs uid possibles → aucun choix (droit au mauvais compte).
+ * @returns {{ uid: string } | { reason: "anonymous" | "ambiguous" }}
+ */
+function resolveAppUserId(event) {
+  const direct = event.app_user_id;
+  if (typeof direct === "string" && direct && !direct.startsWith("$RCAnonymous")) {
+    return { uid: direct }; // format contrôlé ensuite, comme avant
+  }
+  const candidates = [
+    ...new Set(
+      [...(Array.isArray(event.aliases) ? event.aliases.slice(0, 50) : []), event.original_app_user_id].filter(
+        isRevenueCatUid,
+      ),
+    ),
+  ];
+  if (candidates.length === 1) return { uid: candidates[0] };
+  return { reason: candidates.length === 0 ? "anonymous" : "ambiguous" };
 }
 
 /**
@@ -430,19 +434,22 @@ const revenueCatWebhook = onRequest(
       return;
     }
 
-    const appUserId = resolveAppUserId(event);
-    if (!appUserId) {
-      // Aucun uid Firebase, ni en app_user_id ni en alias : achat d'un
-      // utilisateur anonyme, rien à rattacher. Tracé, pour ne plus le perdre
-      // sans le voir (achat anonyme constaté en 1.0.35).
-      console.warn(`revenueCatWebhook: anonymous ${event.type} without Firebase alias, skipping`);
-      res.status(200).send("OK - skipped anonymous");
+    const resolved = resolveAppUserId(event);
+    if (!resolved.uid) {
+      // Achat impossible à rattacher : tracé avec de quoi le retrouver dans
+      // RevenueCat et le rattacher à la main (achat anonyme constaté en 1.0.35).
+      const grantsAccess = ["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE", "PRODUCT_CHANGE", "UNCANCELLATION"].includes(event.type);
+      const detail = `${resolved.reason} ${event.type} event=${eventId ?? "?"} product=${event.product_id ?? "?"} store=${event.store ?? "?"} env=${event.environment ?? "?"} app_user_id=${event.app_user_id ?? "?"}`;
+      if (grantsAccess) console.error(`revenueCatWebhook: UNATTRIBUTED PURCHASE (${detail}), skipping`);
+      else console.warn(`revenueCatWebhook: unattributed event (${detail}), skipping`);
+      res.status(200).send(resolved.reason === "ambiguous" ? "OK - ambiguous user" : "OK - skipped anonymous");
       return;
     }
+    const appUserId = resolved.uid;
     // app_user_id = uid Firebase : refuser tout ce qui pourrait former un
     // autre chemin Firestore (ex. "a/b") dans subscriptions/{appUserId}.
     if (typeof appUserId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(appUserId)) {
-      console.warn("revenueCatWebhook: invalid app_user_id, skipping");
+      console.warn(`revenueCatWebhook: invalid app_user_id (event=${eventId ?? "?"}, type=${event.type}), skipping`);
       res.status(200).send("OK - invalid user id");
       return;
     }

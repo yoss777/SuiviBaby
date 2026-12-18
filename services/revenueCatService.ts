@@ -9,6 +9,7 @@ import Purchases, {
   INTRO_ELIGIBILITY_STATUS,
   LOG_LEVEL,
 } from "react-native-purchases";
+import { auth } from "@/config/firebase";
 import { captureServiceError } from "@/utils/errorReporting";
 import type { IntroEligibility } from "@/utils/premiumOffer";
 
@@ -54,15 +55,18 @@ let expectedAppUserId: string | null = null;
 
 /** Achat ou restauration refusés : RevenueCat n'a pas pu identifier le compte. */
 export class RevenueCatIdentityError extends Error {
+  readonly isRevenueCatIdentityError = true;
+  readonly cause: unknown;
   constructor(cause?: unknown) {
     super("RevenueCat : compte non identifié, achat bloqué");
     this.name = "RevenueCatIdentityError";
-    (this as { cause?: unknown }).cause = cause;
+    this.cause = cause;
   }
 }
 
-export function isRevenueCatIdentityError(error: unknown): boolean {
-  return error instanceof RevenueCatIdentityError;
+/** Sans instanceof : fiable même si la sous-classe d'Error est mal transpilée. */
+export function isRevenueCatIdentityError(error: unknown): error is RevenueCatIdentityError {
+  return (error as { isRevenueCatIdentityError?: unknown } | null)?.isRevenueCatIdentityError === true;
 }
 
 /**
@@ -116,6 +120,8 @@ export async function loginRevenueCat(userId: string): Promise<CustomerInfo | nu
   if (!isInitialized) return null;
   try {
     const { customerInfo } = await Purchases.logIn(userId);
+    // Compte changé pendant l'appel : cette réponse ne concerne plus personne.
+    if (expectedAppUserId !== userId) return null;
     return customerInfo;
   } catch (error) {
     console.error("[RevenueCat] Login failed:", error);
@@ -307,10 +313,16 @@ export async function getIntroEligibility(productId: string): Promise<IntroEligi
  * (constaté en 1.0.35 après un démarrage hors connexion).
  */
 async function ensureIdentified(): Promise<void> {
-  if (!expectedAppUserId) return;
+  // Repli sur la session Firebase : un achat ne part jamais en anonyme si un
+  // compte est connecté, même avant le premier loginRevenueCat.
+  const userId = expectedAppUserId ?? auth.currentUser?.uid ?? null;
+  if (!userId) return;
   try {
-    if ((await Purchases.getAppUserID()) === expectedAppUserId) return;
-    await Purchases.logIn(expectedAppUserId);
+    if ((await Purchases.getAppUserID()) === userId) return;
+    await Purchases.logIn(userId);
+    if ((await Purchases.getAppUserID()) !== userId) {
+      throw new Error("RevenueCat : logIn sans effet");
+    }
   } catch (error) {
     captureServiceError(error, { service: "revenueCat", operation: "ensureIdentified" });
     throw new RevenueCatIdentityError(error);
@@ -369,7 +381,10 @@ const CONFIGURATION_CODES = new Set(["11", "14", "23"]);
 /** Cause d'un échec de « Restaurer mes achats » (codes RevenueCat). */
 export function classifyRestoreError(error: unknown): RestoreFailureKind {
   // L'identification se refait en ligne : son échec est presque toujours réseau.
-  if (isRevenueCatIdentityError(error)) return "network";
+  if (isRevenueCatIdentityError(error)) {
+    const kind = classifyRestoreError(error.cause);
+    return kind === "other" ? "network" : kind;
+  }
   const raw = (error as { code?: string | number } | null | undefined)?.code;
   const code = raw === undefined || raw === null ? "" : String(raw);
   const readable = String(

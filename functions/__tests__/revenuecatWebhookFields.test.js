@@ -73,18 +73,49 @@ describe("revenueCatWebhook — date de fin et type de période", () => {
     expect(docs.size).toBe(0);
   });
 
-  it("alias malformé (chemin Firestore) : refusé", async () => {
+  it("alias malformé (chemin Firestore) : écarté, l'alias valide suivant est retenu", async () => {
     const docs = memoryStore({});
-    const res = await send({
+    await send({
       id: "anon-3",
       type: "INITIAL_PURCHASE",
       app_user_id: "$RCAnonymousID:aaa",
-      aliases: ["a/b"],
+      aliases: ["a/b", "u1"],
       entitlement_ids: ["premium"],
       product_id: "premium:monthly",
     });
-    expect(res.send).toHaveBeenCalledWith("OK - invalid user id");
+    expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium", billingPeriod: "monthly" });
+    expect(docs.has("subscriptions/a/b")).toBe(false);
+  });
+
+  it("deux uid Firebase en alias : aucun choix, rien n'est écrit", async () => {
+    const docs = memoryStore({});
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    const res = await send({
+      id: "anon-4",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "$RCAnonymousID:aaa",
+      aliases: ["$RCAnonymousID:aaa", "u1", "u2"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:annual",
+    });
+    expect(res.send).toHaveBeenCalledWith("OK - ambiguous user");
     expect(docs.size).toBe(0);
+    expect(error.mock.calls[0][0]).toMatch(/UNATTRIBUTED PURCHASE .*event=anon-4 product=premium:annual/);
+    error.mockRestore();
+  });
+
+  it("app_user_id réel : prioritaire sur les alias", async () => {
+    const docs = memoryStore({});
+    await send({
+      id: "real-1",
+      type: "INITIAL_PURCHASE",
+      app_user_id: "u1",
+      aliases: ["u2"],
+      entitlement_ids: ["premium"],
+      product_id: "premium:annual",
+    });
+    expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium" });
+    expect(docs.has("subscriptions/u2")).toBe(false);
   });
 
   it("sans date de fin, cleanupExpiredSubscriptions ne coupe plus l'accès", async () => {

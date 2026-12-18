@@ -231,9 +231,10 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    // Login to RevenuCat with Firebase UID; null: SDK absent or login
-    // failed (offline at startup), Firestore alone then decides. Retried each
-    // time the app comes back to the foreground until it succeeds.
+    // Connexion RevenueCat avec le uid Firebase. null : SDK absent ou échec
+    // (hors connexion au démarrage) ; Firestore décide seul en attendant.
+    // Retentée à chaque retour au premier plan jusqu'à réussir ; l'achat, lui,
+    // refait l'identification (ensureIdentified) et ne part jamais en anonyme.
     let rcIdentified = false;
     let loginInFlight = false;
     const tryLogin = async () => {
