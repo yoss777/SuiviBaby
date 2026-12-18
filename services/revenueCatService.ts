@@ -208,7 +208,15 @@ export function getBillingPeriodFromCustomerInfo(
 
   if (!entitlement) return "unknown";
 
-  const productId = entitlement.productIdentifier;
+  // Sur Google Play, productIdentifier est l'ID de l'abonnement ("premium") :
+  // la période est dans le forfait de base (productPlanIdentifier, ex. "annual").
+  const productId = [
+    entitlement.productIdentifier,
+    entitlement.productPlanIdentifier,
+  ]
+    .filter(Boolean)
+    .join(":")
+    .toLowerCase();
   if (productId.includes("lifetime")) return "lifetime";
   if (productId.includes("annual")) return "annual";
   if (productId.includes("monthly")) return "monthly";

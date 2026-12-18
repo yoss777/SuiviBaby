@@ -47,6 +47,7 @@ function mockCustomerInfo(
     periodType?: string;
     willRenew?: boolean;
     productIdentifier?: string;
+    productPlanIdentifier?: string | null;
     expirationDate?: string | null;
   }> = {},
 ) {
@@ -431,6 +432,40 @@ describe("revenueCatService", () => {
 
       expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
         "lifetime",
+      );
+    });
+
+    it.each([
+      ["annual", "annual"],
+      ["monthly", "monthly"],
+    ])(
+      "should detect %s from the Google Play base plan (abonnement « premium »)",
+      (basePlan, expected) => {
+        const info = mockCustomerInfo({
+          premium: {
+            isActive: true,
+            productIdentifier: "premium",
+            productPlanIdentifier: basePlan,
+          },
+        });
+
+        expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+          expected,
+        );
+      },
+    );
+
+    it("should return 'unknown' for the Google Play subscription without base plan", () => {
+      const info = mockCustomerInfo({
+        premium: {
+          isActive: true,
+          productIdentifier: "premium",
+          productPlanIdentifier: null,
+        },
+      });
+
+      expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+        "unknown",
       );
     });
 
