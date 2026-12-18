@@ -15,10 +15,10 @@ import {
   JALON_TYPE_LABELS,
   MOMENT_REPAS_LABELS,
   MOOD_LABELS,
-  SOLIDE_TYPE_LABELS,
 } from "@/constants/dashboardConfig";
 import type { CommandAction, ParsedCommandResult } from "@/services/voice/types";
-import { formatEventClock } from "@/utils/date";
+import { formatEventClock, isValidDate } from "@/utils/date";
+import { BIBERON_TYPE_LABELS } from "@/utils/eventDisplay";
 
 export interface VoiceEventSummary {
   key: string;
@@ -26,8 +26,11 @@ export interface VoiceEventSummary {
   type: string;
   action: CommandAction;
   title: string;
-  /** « Maintenant », « Il y a 10 min », « Dans 30 min », « À 17h45 »… */
-  timeLabel: string;
+  /**
+   * Ajout : « Maintenant », « Il y a 10 min », « Dans 30 min », « À 17h45 ».
+   * Modifier / supprimer : heure de l'événement retrouvé, sinon rien.
+   */
+  timeLabel?: string;
   /** « 150 ml », « Gauche + Droit · 12 min »… */
   details?: string;
   /** Modifier / supprimer : « Le dernier enregistré », « Celui de 14h05 ». */
@@ -50,6 +53,16 @@ const IGNORED_FIELD_LABELS: Record<string, string> = {
   perimetreCranienCm: "périmètre crânien",
   humeur: "humeur",
   dureeMin: "durée",
+};
+
+// Mêmes libellés que le journal (buildEventDetails).
+const SOLIDE_JOURNAL_LABELS: Record<string, string> = {
+  puree: "Purée",
+  compote: "Compote",
+  cereales: "Céréales",
+  yaourt: "Yaourt",
+  morceaux: "Morceaux",
+  autre: "Autre",
 };
 
 const QUANTITE_SOLIDE_LABELS: Record<string, string> = {
@@ -110,7 +123,13 @@ function commandTitle(c: ParsedCommandResult): string {
 function commandDetails(c: ParsedCommandResult): string | undefined {
   switch (c.type) {
     case "biberon":
-      return c.quantite ? `${c.quantite} ml` : undefined;
+      return join([
+        !!c.typeBiberon && BIBERON_TYPE_LABELS[c.typeBiberon],
+        !!c.quantite && `${c.quantite} ml`,
+      ]);
+    case "couche":
+      // Liste de plusieurs événements : enregistré tel que dit (pas de choix).
+      return c.pipi && c.popo ? "Pipi + Popo" : c.pipi ? "Pipi" : c.popo ? "Popo" : undefined;
     case "tetee": {
       // Même format que le journal (buildEventDetails) : la durée dite est
       // répartie entre les côtés, comme à l'enregistrement (voiceEventCreator).
@@ -136,7 +155,7 @@ function commandDetails(c: ParsedCommandResult): string | undefined {
     case "activite":
       return c.duree ? formatDurationMinutes(c.duree) : undefined;
     case "jalon":
-      return c.humeur && c.humeur >= 1 && c.humeur <= 5
+      return c.typeJalon === "humeur" && c.humeur && c.humeur >= 1 && c.humeur <= 5
         ? `Humeur : ${MOOD_LABELS[c.humeur as 1 | 2 | 3 | 4 | 5]}`
         : undefined;
     case "croissance":
@@ -148,13 +167,16 @@ function commandDetails(c: ParsedCommandResult): string | undefined {
         ]) ?? "Mesures à compléter"
       );
     case "solide":
+      // Ordre et libellés du journal : moment · type · « Qté : … ».
       return join([
-        SOLIDE_TYPE_LABELS[c.typeSolide || "autre"] ?? "Autre",
         !!c.momentRepas && MOMENT_REPAS_LABELS[c.momentRepas],
-        !!c.quantiteSolide && (QUANTITE_SOLIDE_LABELS[c.quantiteSolide] ?? c.quantiteSolide),
+        !!c.typeSolide && SOLIDE_JOURNAL_LABELS[c.typeSolide],
+        !!c.quantiteSolide &&
+          !!QUANTITE_SOLIDE_LABELS[c.quantiteSolide] &&
+          `Qté : ${QUANTITE_SOLIDE_LABELS[c.quantiteSolide]}`,
       ]);
     case "bain":
-      return c.duree ? formatDurationMinutes(c.duree) : undefined;
+      return c.duree ? `${c.duree} min` : undefined;
     case "temperature":
       return c.valeurTemperature ? `${c.valeurTemperature}°C` : "À compléter";
     case "medicament":
@@ -168,29 +190,75 @@ function commandDetails(c: ParsedCommandResult): string | undefined {
   }
 }
 
+/**
+ * Modifier : seuls les champs que executeModify (voiceEventCreator) écrit
+ * vraiment. Rien d'autre n'est montré, pour ne pas promettre un changement
+ * qui ne sera pas enregistré.
+ */
+function modificationDetails(c: ParsedCommandResult): string | undefined {
+  const m = c.modifications ?? {};
+  const isDuration = c.type === "tetee" || c.type === "sommeil" || c.type === "activite" || c.type === "bain";
+  return join([
+    !!m.typeBiberon && BIBERON_TYPE_LABELS[m.typeBiberon],
+    m.quantite !== undefined && (isDuration ? `${m.quantite} min` : `${m.quantite} ml`),
+    m.quantiteGauche !== undefined && `G ${m.quantiteGauche} ml`,
+    m.quantiteDroite !== undefined && `D ${m.quantiteDroite} ml`,
+    m.duree !== undefined && (c.type === "bain" ? `${m.duree} min` : formatDurationMinutes(m.duree)),
+    m.valeurTemperature !== undefined && `${m.valeurTemperature}°C`,
+    !!m.consistance && m.consistance,
+    !!m.couleur && m.couleur,
+    !!m.dosage && m.dosage,
+  ]);
+}
+
+export interface BuildVoiceSummaryOptions {
+  now?: Date;
+  /**
+   * Plusieurs événements dans la phrase : aucun choix n'est proposé, la
+   * couche est enregistrée telle que dite et pipi / popo « avec couche »
+   * (executeMultipleCommands).
+   */
+  multi?: boolean;
+}
+
 export function buildVoiceSummary(
   command: ParsedCommandResult,
   index = 0,
-  now: Date = new Date(),
+  { now = new Date(), multi = false }: BuildVoiceSummaryOptions = {},
 ): VoiceEventSummary {
   const action: CommandAction = command.action ?? "add";
-  const warning = command.ignoredFields?.length
-    ? `Valeur ignorée (hors limites) : ${command.ignoredFields
-        .map((f) => IGNORED_FIELD_LABELS[f] ?? f)
-        .join(", ")}`
-    : undefined;
+  const modifyDetails = action === "modify" ? modificationDetails(command) : undefined;
+  const warnings = [
+    command.ignoredFields?.length
+      ? `Valeur ignorée (hors limites) : ${command.ignoredFields
+          .map((f) => IGNORED_FIELD_LABELS[f] ?? f)
+          .join(", ")}`
+      : undefined,
+    action === "modify" && !modifyDetails ? "Aucune valeur modifiable n'a été comprise" : undefined,
+  ].filter(Boolean);
+  const warning = warnings.length > 0 ? warnings.join("\n") : undefined;
+  let details: string | undefined;
+  if (action === "modify") details = modifyDetails;
+  else if (action === "add") details = commandDetails(command);
+  if (multi && action === "add" && (command.type === "miction" || command.type === "selle")) {
+    details = join([details, "Avec couche"]);
+  }
   return {
     key: `${index}-${command.type}`,
     type: command.type,
     action,
     title: commandTitle(command),
-    timeLabel: voiceTimeLabel(command, now),
-    details: commandDetails(command),
+    // Modifier / supprimer : l'heure dite n'est pas celle de l'événement ;
+    // withTargetEvent la remplace par l'heure de l'événement retrouvé.
+    timeLabel: action === "add" ? voiceTimeLabel(command, now) : undefined,
+    details,
     target: action === "add" ? undefined : targetLabel(command),
     warning,
-    needsExcretionChoice: action === "add" && command.type === "couche" ? true : undefined,
+    needsExcretionChoice: !multi && action === "add" && command.type === "couche" ? true : undefined,
     needsDiaperChoice:
-      action === "add" && (command.type === "miction" || command.type === "selle") ? true : undefined,
+      !multi && action === "add" && (command.type === "miction" || command.type === "selle")
+        ? true
+        : undefined,
   };
 }
 
@@ -205,8 +273,9 @@ export function summaryAccessibilityLabel(s: VoiceEventSummary, details = s.deta
   return [
     `${ACTION_WORDS[s.action]} : ${s.title}`,
     s.target,
-    details,
-    s.timeLabel.toLowerCase(),
+    details?.replace(/\n/g, ". "),
+    s.timeLabel &&
+      (s.action === "add" ? s.timeLabel.toLowerCase() : `enregistré ${s.timeLabel.toLowerCase()}`),
     s.warning,
   ]
     .filter(Boolean)
@@ -215,7 +284,7 @@ export function summaryAccessibilityLabel(s: VoiceEventSummary, details = s.deta
 
 /**
  * Modifier / supprimer : l'événement retrouvé est décrit avec le même format
- * que le journal. Suppression : son détail remplace celui de la commande.
+ * que le journal, avec son heure. Suppression : son détail est affiché.
  * Modification : « Actuel : … » puis « Nouveau : … ».
  */
 export function withTargetEvent(
@@ -224,9 +293,12 @@ export function withTargetEvent(
   eventDetails: string | undefined,
   now: Date = new Date(),
 ): VoiceEventSummary {
-  const when = `Enregistré ${formatEventClock(eventDate, now).replace(/^À /, "à ").replace(/^Hier/, "hier").replace(/^Le /, "le ")}`;
+  // L'heure de l'événement retrouvé remplace « Le dernier enregistré ».
+  const located = isValidDate(eventDate)
+    ? { timeLabel: formatEventClock(eventDate, now), target: undefined }
+    : {};
   if (summary.action === "delete") {
-    return { ...summary, target: when, details: eventDetails };
+    return { ...summary, ...located, details: eventDetails };
   }
   const details = [
     eventDetails && `Actuel : ${eventDetails}`,
@@ -234,7 +306,7 @@ export function withTargetEvent(
   ]
     .filter(Boolean)
     .join("\n");
-  return { ...summary, target: when, details: details || summary.details };
+  return { ...summary, ...located, details: details || summary.details };
 }
 
 export function voiceSummarySubtitle(count: number): string {

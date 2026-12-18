@@ -160,7 +160,7 @@ export function useVoiceCommand(childId: string, useTestMode: boolean = false) {
       visible: true,
       title: "Confirmer les ajouts",
       message: confirmMessage,
-      items: commands.map((cmd, index) => buildVoiceSummary(cmd, index)),
+      items: commands.map((cmd, index) => buildVoiceSummary(cmd, index, { multi: true })),
       notice: truncated
         ? `Phrase trop longue : seuls les ${commands.length} premiers événements ont été retenus.`
         : undefined,

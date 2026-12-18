@@ -29,7 +29,7 @@ const BADGE_TEXT: Record<EventCellBadge, string> = {
 interface EventSummaryCellProps {
   type: string;
   title: string;
-  timeLabel: string;
+  timeLabel?: string;
   details?: string;
   /** Ligne au-dessus du détail : cible d'une modification / suppression. */
   target?: string;
@@ -58,8 +58,11 @@ export function EventSummaryCell({
   // Texte agrandi : l'heure passe sous le titre au lieu de l'écraser.
   const timeBelow = fontScale > 1.3;
   const badgeColor = badge === "delete" ? nc.destructive : nc.todayAccent;
+  // Texte du badge ≥ 4.5:1 sur sa teinte, en clair comme en sombre.
+  const badgeTextColor =
+    badge === "delete" ? nc.errorText : colorScheme === "dark" ? nc.textStrong : nc.todayAccent;
 
-  const time = (
+  const time = !!timeLabel && (
     <Text
       style={[styles.time, { color: nc.textLight }, timeBelow && styles.timeBelow]}
       maxFontSizeMultiplier={2}
@@ -84,9 +87,9 @@ export function EventSummaryCell({
             <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
               <EventIcon config={config} size={16} />
             </View>
-            {badge && (
+            {!!badge && (
               <View style={[styles.badge, { backgroundColor: getBackgroundTint(badgeColor, 0.12) }]}>
-                <Text style={[styles.badgeText, { color: badgeColor }]} maxFontSizeMultiplier={2}>
+                <Text style={[styles.badgeText, { color: badgeTextColor }]} maxFontSizeMultiplier={2}>
                   {BADGE_TEXT[badge]}
                 </Text>
               </View>
@@ -98,20 +101,20 @@ export function EventSummaryCell({
           {!timeBelow && time}
         </View>
         {timeBelow && time}
-        {target && (
+        {!!target && (
           <Text style={[styles.details, { color: nc.textNormal }]} maxFontSizeMultiplier={2}>
             {target}
           </Text>
         )}
-        {details && (
+        {!!details && (
           <Text style={[styles.details, { color: nc.textNormal }]} maxFontSizeMultiplier={2}>
             {details}
           </Text>
         )}
-        {warning && (
+        {!!warning && (
           <View style={styles.warningRow}>
             <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-              <FontAwesome name="triangle-exclamation" size={12} color={nc.warning} />
+              <FontAwesome name="triangle-exclamation" size={12} color={nc.warningText} />
             </View>
             <Text style={[styles.warningText, { color: nc.textNormal }]} maxFontSizeMultiplier={2}>
               {warning}

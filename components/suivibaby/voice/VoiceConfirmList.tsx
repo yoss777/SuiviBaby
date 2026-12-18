@@ -39,20 +39,20 @@ export function VoiceConfirmList({
     <View style={styles.container}>
       <Text
         style={[styles.subtitle, { color: nc.textLight }]}
-        accessibilityRole="header"
         maxFontSizeMultiplier={2}
       >
         {voiceSummarySubtitle(items.length)}
       </Text>
 
-      {notice && (
+      {!!notice && (
         <View
           style={[styles.notice, { backgroundColor: getBackgroundTint(nc.warning, 0.12) }]}
           accessible
           accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
           accessibilityLabel={notice}
         >
-          <FontAwesome name="circle-info" size={14} color={nc.warning} />
+          <FontAwesome name="circle-info" size={14} color={nc.warningText} />
           <Text style={[styles.noticeText, { color: nc.textNormal }]} maxFontSizeMultiplier={2}>
             {notice}
           </Text>

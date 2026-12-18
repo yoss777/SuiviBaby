@@ -95,7 +95,7 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
       ]}
       onPress={onPress}
       accessibilityRole={role}
-      accessibilityState={role === "checkbox" ? { checked: active } : { selected: active }}
+      accessibilityState={{ checked: active }}
     >
       <Text
         style={[styles.choiceButtonText, { color: active ? choiceAccent : choiceTextColor }]}
@@ -146,7 +146,14 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
                 if (!pendingCommand) return null;
                 if (item.needsExcretionChoice) {
                   return (
-                    <View style={styles.choiceRow} accessibilityLabel="Type de change">
+                    <>
+                      <Text
+                        style={[styles.choiceSubtitle, { color: nc.textLight }]}
+                        maxFontSizeMultiplier={2}
+                      >
+                        Pipi, popo ou les deux ?
+                      </Text>
+                      <View style={styles.choiceRow}>
                       {choiceButton(excretionSelection.pipi, "Pipi", () =>
                         setExcretionSelection({
                           pipi: !excretionSelection.pipi,
@@ -157,7 +164,8 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
                           pipi: excretionSelection.pipi,
                           popo: !excretionSelection.popo,
                         }), "checkbox")}
-                    </View>
+                      </View>
+                    </>
                   );
                 }
                 if (item.needsDiaperChoice) {
@@ -166,10 +174,13 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
                       <Text
                         style={[styles.choiceSubtitle, { color: nc.textLight }]}
                         maxFontSizeMultiplier={2}
+                        // Lu comme nom du groupe de boutons ci-dessous.
+                        accessibilityElementsHidden
+                        importantForAccessibility="no"
                       >
                         Dans une couche ?
                       </Text>
-                      <View style={styles.choiceRow} accessibilityRole="radiogroup">
+                      <View style={styles.choiceRow} accessibilityRole="radiogroup" accessibilityLabel="Dans une couche ?">
                         {choiceButton(!diaperChoice, "Sans couche", () => setDiaperChoice(false))}
                         {choiceButton(diaperChoice, "Avec couche", () => setDiaperChoice(true))}
                       </View>
@@ -200,7 +211,8 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
             return;
           }
           const onConfirm = confirmModal.onConfirm;
-          setConfirmModal({ visible: false, title: "", message: "", onConfirm: null });
+          // On garde le contenu pendant le fondu de sortie.
+          setConfirmModal((prev) => ({ ...prev, visible: false, onConfirm: null }));
           if (onConfirm) {
             const didSucceed = await onConfirm();
             if (didSucceed === true) {
@@ -210,7 +222,7 @@ export function VoiceCommandModals({ input }: VoiceCommandModalsProps) {
           clearPendingCommand();
         }}
         onCancel={() => {
-          setConfirmModal({ visible: false, title: "", message: "", onConfirm: null });
+          setConfirmModal((prev) => ({ ...prev, visible: false, onConfirm: null }));
           clearPendingCommand();
         }}
       />

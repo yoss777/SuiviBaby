@@ -22,8 +22,8 @@ const cmd = (p: Partial<ParsedCommandResult>) =>
 
 describe("VoiceConfirmList", () => {
   const items = [
-    buildVoiceSummary(cmd({ type: "biberon", quantite: 150 }), 0, NOW),
-    buildVoiceSummary(cmd({ type: "miction" }), 1, NOW),
+    buildVoiceSummary(cmd({ type: "biberon", quantite: 150 }), 0, { now: NOW }),
+    buildVoiceSummary(cmd({ type: "miction" }), 1, { now: NOW }),
   ];
 
   it("une cellule par événement, lue d'un seul tenant", () => {
@@ -54,7 +54,7 @@ describe("VoiceConfirmList", () => {
     const del = buildVoiceSummary(
       cmd({ type: "biberon", action: "delete", eventIdentifier: { type: "biberon", isLast: true } }),
       0,
-      NOW,
+      { now: NOW },
     );
     const { getByText } = render(<VoiceConfirmList items={[del]} colorScheme="light" />);
     expect(getByText("Supprimer")).toBeTruthy();
