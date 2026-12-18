@@ -171,147 +171,254 @@
     });
   });
 
-  /* ---------- Démo animée du téléphone (hero) ---------- */
+  /* ---------- Démo animée du téléphone (hero) ----------
+     Reproduit l'app (écran d'accueil, barre vocale, fenêtre « Confirmer
+     l'ajout ») avec ses libellés et formats réels : rien n'est inventé. */
   let demo = $("#live-demo");
   if (demo) {
-    let list = $(".demo__list", demo);
-    let transcript = $(".demo__transcript", demo);
-    let mic = $(".demo__mic", demo);
-    let statFeeds = $('[data-stat="feeds"]', demo);
-    let statSleep = $('[data-stat="sleep"]', demo);
-    let statChanges = $('[data-stat="changes"]', demo);
+    let SPRITE = "/assets/img/app-icons.svg#";
+    let timeline = $(".tl", demo);
+    let vbar = $(".vbar", demo);
+    let vTitle = $('[data-vbar="title"]', demo);
+    let vSub = $('[data-vbar="sub"]', demo);
+    let dlg = $(".dlg", demo);
+    let dlgTitle = $(".dlg__title", demo);
+    let dlgSub = $(".dlg__sub", demo);
+    let dlgCells = $(".dlg__cells", demo);
+    let okBtn = $(".dbtn--ok", demo);
+    let sumFood = $('[data-sum="food"]', demo);
+    let sumFoodAgo = $('[data-sum="food-ago"]', demo);
+    let sumCare = $('[data-sum="care"]', demo);
+    let sumCareAgo = $('[data-sum="care-ago"]', demo);
+    let say = $(".demo-say");
+    let sayText = say ? $("[data-say]", say) : null;
+    let dateEl = $("[data-demo-date]", demo);
 
-    // Icônes au trait proches de celles de l'app, couleurs de la palette « Pastel Moderne ».
-    let ICONS = {
-      biberon: "M9 2h6M10 2v3M14 2v3M8 8a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v12a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2zM8 12h8M8 16h8",
-      miction: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
-      sommeil: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
-      temperature: "M14 14.76V4a2 2 0 0 0-4 0v10.76a4 4 0 1 0 4 0zM12 9v6",
-      tetee: "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"
+    // Date du jour au format de l'app : « Vendredi 18 Décembre ».
+    if (dateEl) {
+      let d = new Date();
+      let cap = function (w) { return w.charAt(0).toUpperCase() + w.slice(1); };
+      let wd = d.toLocaleDateString("fr-FR", { weekday: "long" });
+      let mo = d.toLocaleDateString("fr-FR", { month: "long" });
+      dateEl.textContent = cap(wd) + " " + d.getDate() + " " + cap(mo);
+    }
+
+    // Icônes et couleurs : EVENT_CONFIG et itemColors de l'app.
+    let TYPES = {
+      biberon: { icon: "mci-baby-bottle", color: "#E8785A", title: "Biberon" },
+      miction: { icon: "fa6-water", color: "#5BA4A4", title: "Miction" },
+      tetee: { icon: "fa6-person-breastfeeding", color: "#D66B8F", title: "Tétée" },
+      temperature: { icon: "fa6-temperature-half", color: "#E85A5A", title: "Température" },
+      // Sommeil : couleur de EVENT_CONFIG.sommeil, icône lune pour une nuit.
+      nuit: { icon: "fa6-moon", color: "#7C6BA4", title: "Nuit de sommeil" }
     };
-    let COLORS = { biberon: "#E8785A", miction: "#5BA4A4", sieste: "#7C6BA4", nuit: "#5A6BA4", temperature: "#E85A5A", tetee: "#D66B8F" };
-
+    // Détails au format du journal (buildEventDetails) et de la fenêtre (voiceSummary).
     let script = [
-      { say: "Biberon de 150 ml à 6 h 40", icon: "biberon", color: COLORS.biberon, title: "Biberon", meta: "150 ml · lait infantile", time: "06:40", confirm: "Biberon · 150 ml · 06:40", feeds: 1 },
-      { say: "Couche mouillée", icon: "miction", color: COLORS.miction, title: "Miction", meta: "Couche changée", time: "07:05", confirm: "Change · pipi · 07:05", changes: 1 },
-      { say: "Il s'est endormi à 9 h 30", icon: "sommeil", color: COLORS.sieste, title: "Sieste", meta: "En cours…", time: "09:30", confirm: "Sieste · début 09:30", sleep: true },
-      { say: "Température 37,8", icon: "temperature", color: COLORS.temperature, title: "Température", meta: "37,8 °C · rectale", time: "11:15", confirm: "Température · 37,8 °C · 11:15" },
-      { say: "Tétée sein gauche 12 minutes", icon: "tetee", color: COLORS.tetee, title: "Tétée", meta: "Gauche · 12 min", time: "12:02", confirm: "Tétée · gauche · 12 min", feeds: 1 }
+      { say: "Biberon de 150 ml à 6 h 40", type: "biberon", at: "06:40", when: "À 6h40", details: "150 ml", meal: 150 },
+      { say: "Un pipi dans la couche", type: "miction", at: "07:05", when: "Maintenant", diaper: true, change: true },
+      { say: "Tétée gauche 12 minutes", type: "tetee", at: "09:30", when: "Maintenant", details: "G 12 min", meal: 0 },
+      { say: "Température 37,8", type: "temperature", at: "11:15", when: "Maintenant", details: "37.8°C" }
     ];
-    let seed = [
-      { icon: "sommeil", color: COLORS.nuit, title: "Nuit", meta: "21:10 → 06:20 · 9 h 10", time: "06:20" }
-    ];
-    let IDLE = "Maintenez pour parler…";
+    let seed = { type: "nuit", at: "21:10 ↓ 06:20", details: "9h10 · lit" };
+    let IDLE_TITLE = "Maintenez pour parler";
+    let IDLE_SUB = "« Biberon de 150 ml à 6 h 40 »";
 
-    let feeds = 0;
-    let changes = 0;
+    let meals = 0, ml = 0, changes = 0, idx = 0;
+    // Événement en cours (dictée ou fenêtre ouverte) : repris au même point après une pause.
+    let busy = false;
     let timers = [];
     let running = false;
-    let idx = 0;
-
     let later = function (fn, ms) { timers.push(setTimeout(fn, ms)); };
-    let clearTimers = function () { timers.forEach(clearTimeout); timers = []; };
 
     let SVG_NS = "http://www.w3.org/2000/svg";
-    let iconEl = function (ev) {
-      let i = document.createElement("i");
-      i.setAttribute("aria-hidden", "true");
-      i.style.background = ev.color + "1f";
+    let icon = function (name, color) {
       let svg = document.createElementNS(SVG_NS, "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      let path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("d", ICONS[ev.icon]);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", ev.color);
-      path.setAttribute("stroke-width", "2");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-      svg.appendChild(path);
-      i.appendChild(svg);
-      return i;
+      svg.setAttribute("class", "ic");
+      svg.setAttribute("aria-hidden", "true");
+      if (color) svg.style.color = color;
+      let use = document.createElementNS(SVG_NS, "use");
+      use.setAttribute("href", SPRITE + "i-" + name);
+      svg.appendChild(use);
+      return svg;
+    };
+    let el = function (tag, cls, text) {
+      let e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text) e.textContent = text;
+      return e;
     };
 
-    let itemEl = function (ev, isNew) {
-      let li = document.createElement("li");
-      li.className = "demo__item" + (isNew ? " is-new" : "");
-      let txt = document.createElement("div");
-      let b = document.createElement("b"); b.textContent = ev.title;
-      let s = document.createElement("span"); s.textContent = ev.meta;
-      txt.appendChild(b); txt.appendChild(s);
-      let t = document.createElement("time"); t.textContent = ev.time;
-      li.appendChild(iconEl(ev)); li.appendChild(txt); li.appendChild(t);
+    let row = function (ev, isNew) {
+      let t = TYPES[ev.type];
+      let li = el("li", isNew ? "is-new" : "");
+      let time = el("time");
+      ev.at.split(" ↓ ").forEach(function (part, i) {
+        if (i) time.appendChild(document.createElement("br")), time.appendChild(document.createTextNode("↓")), time.appendChild(document.createElement("br"));
+        time.appendChild(document.createTextNode(part));
+      });
+      let dot = el("i", "tl__dot"); dot.style.background = t.color;
+      let card = el("div", "tl__card");
+      let title = el("div", "tl__title");
+      title.appendChild(icon(t.icon, t.color));
+      title.appendChild(el("b", "", t.title));
+      card.appendChild(title);
+      if (ev.details) card.appendChild(el("span", "", ev.details));
+      li.appendChild(time); li.appendChild(dot); li.appendChild(card);
       return li;
     };
 
-    let setStatus = function (text, state) {
-      transcript.textContent = text;
-      transcript.classList.toggle("is-confirm", state === "confirm");
-      transcript.classList.toggle("is-done", state === "done");
+    let cell = function (ev) {
+      let t = TYPES[ev.type];
+      let c = el("div", "cell");
+      let r = el("div", "cell__row");
+      r.appendChild(icon(t.icon, t.color));
+      r.appendChild(el("b", "", t.title));
+      r.appendChild(el("span", "cell__time", ev.when));
+      c.appendChild(r);
+      if (ev.details) c.appendChild(el("span", "cell__details", ev.details));
+      if (ev.diaper) {
+        c.appendChild(el("p", "cell__q", "Dans une couche ?"));
+        let chips = el("div", "chips");
+        chips.appendChild(el("span", "", "Sans couche"));
+        chips.appendChild(el("span", "is-on", "Avec couche"));
+        c.appendChild(chips);
+      }
+      return c;
+    };
+
+    let setBar = function (title, sub, rec) {
+      vTitle.textContent = title;
+      vSub.textContent = sub;
+      vbar.classList.toggle("is-rec", !!rec);
+    };
+    let setSay = function (text, typing) {
+      if (!say) return;
+      sayText.textContent = text;
+      say.classList.toggle("is-typing", !!typing);
+    };
+    // « il y a » comme formatTimeSince : l'heure de la démo est celle du
+    // dernier événement ajouté.
+    let toMin = function (hhmm) { let p = hhmm.split(":"); return +p[0] * 60 + +p[1]; };
+    let since = function (from, now) {
+      if (from === null) return null;
+      let d = now - from;
+      if (d <= 0) return "à l'instant";
+      let h = Math.floor(d / 60), m = d % 60;
+      return "il y a " + (h === 0 ? m + "\u00a0min" : m === 0 ? h + "\u00a0h" : h + "\u00a0h\u00a0" + String(m).padStart(2, "0"));
+    };
+    let lastMeal = null, lastChange = null;
+    let renderSums = function (now) {
+      sumFood.textContent = meals + " repas" + (ml > 0 ? " · " + ml + "\u00a0ml biberon" : "");
+      sumFoodAgo.textContent = since(lastMeal, now) || "";
+      sumCare.textContent = changes + " change" + (changes > 1 ? "s" : "");
+      sumCareAgo.textContent = since(lastChange, now) || "";
     };
 
     let reset = function () {
-      list.textContent = "";
-      seed.forEach(function (ev) { list.appendChild(itemEl(ev, false)); });
-      feeds = 0; changes = 0; idx = 0;
-      if (statFeeds) statFeeds.textContent = "0";
-      if (statSleep) statSleep.textContent = "9 h 10";
-      if (statChanges) statChanges.textContent = "0";
-      setStatus(IDLE);
+      timeline.textContent = "";
+      timeline.appendChild(row(seed, false));
+      meals = 0; ml = 0; changes = 0; idx = 0; busy = false; lastMeal = null; lastChange = null;
+      renderSums(toMin("06:20"));
+      dlg.classList.remove("is-open");
+      okBtn.classList.remove("is-press");
+      setBar(IDLE_TITLE, IDLE_SUB, false);
+      setSay("Vous dites : « " + script[0].say + " »", false);
     };
 
     let addEvent = function (ev) {
-      $$(".is-new", list).forEach(function (el) { el.classList.remove("is-new"); });
-      list.insertBefore(itemEl(ev, true), list.firstChild);
-      while (list.children.length > 5) list.removeChild(list.lastChild);
-      if (ev.feeds) { feeds += ev.feeds; if (statFeeds) statFeeds.textContent = String(feeds); }
-      if (ev.changes) { changes += ev.changes; if (statChanges) statChanges.textContent = String(changes); }
-      if (ev.sleep && statSleep) statSleep.textContent = "9 h 10 +";
+      $$(".is-new", timeline).forEach(function (e) { e.classList.remove("is-new"); });
+      timeline.insertBefore(row(ev, true), timeline.firstChild);
+      while (timeline.children.length > 3) timeline.removeChild(timeline.lastChild);
+      let now = toMin(ev.at);
+      if (ev.meal !== undefined) { meals += 1; ml += ev.meal; lastMeal = now; }
+      if (ev.change) { changes += 1; lastChange = now; }
+      renderSums(now);
     };
 
-    let typeText = function (text, done) {
-      let n = 0;
-      setStatus("");
-      transcript.classList.add("is-typing");
-      mic.classList.add("is-listening");
-      let step = function () {
-        if (!running) return;
-        n++;
-        transcript.textContent = "« " + text.slice(0, n) + (n >= text.length ? " »" : "");
-        if (n < text.length) later(step, 38 + Math.random() * 40);
-        else { transcript.classList.remove("is-typing"); mic.classList.remove("is-listening"); later(done, 450); }
-      };
-      later(step, 300);
-    };
-
-    // Comme dans l'app : dictée → proposition à confirmer → ajout au journal.
+    // Comme dans l'app : on parle (micro rouge), analyse, fenêtre de
+    // confirmation, « Confirmer », puis l'événement rejoint la liste.
     let next = function () {
       if (!running) return;
       if (idx >= script.length) { later(function () { reset(); next(); }, 2600); return; }
       let ev = script[idx++];
-      typeText(ev.say, function () {
-        setStatus(ev.confirm + " — Confirmer ?", "confirm");
+      busy = true;
+      let n = 0;
+      let secs = 0;
+      setBar("Je vous écoute… 0:00", "Relâchez pour envoyer", true);
+      let tick = setInterval(function () {
+        if (!running) return clearInterval(tick);
+        secs += 1;
+        vTitle.textContent = "Je vous écoute… 0:0" + Math.min(secs, 9);
+      }, 1000);
+      timers.push(tick);
+      let type = function () {
+        if (!running) return;
+        n++;
+        setSay("Vous dites : « " + ev.say.slice(0, n) + (n >= ev.say.length ? " »" : ""), n < ev.say.length);
+        if (n < ev.say.length) { later(type, 45 + Math.random() * 35); return; }
         later(function () {
-          addEvent(ev);
-          setStatus("Confirmé ✓ ajouté au journal", "done");
-          later(function () { setStatus(IDLE); }, 1100);
-          later(next, 1500);
-        }, 1300);
-      });
+          clearInterval(tick);
+          setBar("Je réfléchis…", "Transcription et analyse", false);
+          later(function () {
+            setBar("Vérifiez la proposition", "Rien n'est enregistré sans votre accord", false);
+            dlgTitle.textContent = "Confirmer l'ajout";
+            dlgSub.textContent = "Vérifiez avant d'enregistrer";
+            dlgCells.textContent = "";
+            dlgCells.appendChild(cell(ev));
+            dlg.classList.add("is-open");
+            later(function () {
+              okBtn.classList.add("is-press");
+              later(function () {
+                okBtn.classList.remove("is-press");
+                dlg.classList.remove("is-open");
+                addEvent(ev);
+                busy = false;
+                setBar(IDLE_TITLE, IDLE_SUB, false);
+                let following = script[idx];
+                later(function () { if (following) setSay("Vous dites : « " + following.say + " »", false); }, 900);
+                later(next, 1700);
+              }, 220);
+            }, 2200);
+          }, 900);
+        }, 400);
+      };
+      later(type, 500);
     };
 
-    let start = function () { if (running) return; running = true; next(); };
-    let stop = function () { running = false; clearTimers(); transcript.classList.remove("is-typing"); mic.classList.remove("is-listening"); };
-
+    let start = function () {
+      if (running) return;
+      running = true;
+      // Reprise après une pause : la fenêtre éventuellement ouverte se referme.
+      dlg.classList.remove("is-open");
+      okBtn.classList.remove("is-press");
+      setBar(IDLE_TITLE, IDLE_SUB, false);
+      next();
+    };
+    let stop = function () {
+      running = false;
+      if (busy) { idx = Math.max(0, idx - 1); busy = false; }
+      timers.forEach(function (t) { clearTimeout(t); clearInterval(t); });
+      timers = [];
+      // En pause : barre au repos et fenêtre fermée, comme dans l'app.
+      dlg.classList.remove("is-open");
+      setBar(IDLE_TITLE, IDLE_SUB, false);
+      if (say) say.classList.remove("is-typing");
+    };
     reset();
     let pauseBtn = $("#demo-toggle");
     let heroVisual = demo.closest(".hero__visual");
-    // Pas d'animation : on affiche un état final statique et lisible.
+    // Pas d'animation : état final statique et lisible (fenêtre de confirmation ouverte).
     let showStatic = function () {
       stop();
       reset();
-      script.slice(0, 4).forEach(addEvent);
-      $$(".is-new", list).forEach(function (el) { el.classList.remove("is-new"); });
-      setStatus("Température · 37,8 °C · 11:15 — confirmé ✓", "done");
+      script.slice(0, 3).forEach(addEvent);
+      $$(".is-new", timeline).forEach(function (e) { e.classList.remove("is-new"); });
+      let last = script[3];
+      setBar("Vérifiez la proposition", "Rien n'est enregistré sans votre accord", false);
+      dlgCells.textContent = "";
+      dlgCells.appendChild(cell(last));
+      dlg.classList.add("is-open");
+      setSay("Vous dites : « " + last.say + " »", false);
       if (pauseBtn) pauseBtn.hidden = true;
     };
     if (reduceMotion) {
