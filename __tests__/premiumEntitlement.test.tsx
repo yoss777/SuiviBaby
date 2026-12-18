@@ -213,6 +213,21 @@ describe("PremiumContext avec RevenueCat actif", () => {
     await waitFor(() => expect(ctx.storeSubscription).toEqual({ hasActiveSubscription: true, managementURL: "https://play.google.com/x" }));
   });
 
+  it("info RevenueCat émise avant logIn : ignorée pour l'abonnement du store", async () => {
+    rc.getTierFromCustomerInfo.mockReturnValue("premium");
+    let emit: (info: unknown) => void = () => {};
+    rc.addCustomerInfoListener.mockImplementationOnce((cb: (info: unknown) => void) => { emit = cb; return () => {}; });
+    let resolveLogin: (v: unknown) => void = () => {};
+    rc.loginRevenueCat.mockImplementationOnce(() => new Promise((r) => { resolveLogin = r; }));
+    mockSubDoc = null;
+    render(<PremiumProvider><Probe /></PremiumProvider>);
+    await act(async () => emit({ anonymous: true }));
+    expect(ctx.storeSubscription).toBeNull();
+    rc.getStoreSubscriptionInfo.mockReturnValueOnce({ hasActiveSubscription: true, managementURL: null });
+    await act(async () => resolveLogin({ fake: true }));
+    await waitFor(() => expect(ctx.storeSubscription).toEqual({ hasActiveSubscription: true, managementURL: null }));
+  });
+
   it("achat en store, document Firestore pas encore écrit : Premium", async () => {
     rc.getTierFromCustomerInfo.mockReturnValue("premium");
     mockSubDoc = null;

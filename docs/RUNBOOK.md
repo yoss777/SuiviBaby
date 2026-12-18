@@ -319,8 +319,8 @@ Une demande arrive par le formulaire suivibaby.com/retractation (document `withd
 
 **Achat Google Play** (TESFA rembourse) :
 1. Retrouver l'achat : fiche client RevenueCat (App User ID = uid Firebase, ou recherche par e-mail/numéro de commande `GPA.…`).
-2. Rembourser **depuis la fiche RevenueCat** (historique des transactions → Refund) : RevenueCat rembourse et retire l'accès en une seule action. Vérifier sur la première utilisation que le bouton existe bien pour Google Play et que le droit disparaît.
-3. À défaut, Play Console → Gestion des commandes → la commande → Rembourser, **en cochant le retrait du droit d'accès** (« Retirer le droit d'accès » / revoke). Sans cette case, le client est remboursé mais garde Premium : aucun événement n'atteint RevenueCat ni le webhook.
+2. Play Console → Gestion des commandes → la commande → Rembourser, **en cochant le retrait du droit d'accès** (« Retirer le droit d'accès » / revoke). Sans cette case, le client est remboursé mais garde Premium : aucun événement n'atteint RevenueCat ni le webhook, et rien ne le signale.
+3. Alternative à valider au premier remboursement : la fiche RevenueCat (historique des transactions → Refund) devrait rembourser et retirer l'accès en une seule action. Tant que ce n'est pas vérifié sur un vrai remboursement Google Play, rester sur l'étape 2.
 4. Contrôler quelques minutes après : événement CANCELLATION/EXPIRATION dans RevenueCat, puis `subscriptions/{uid}` repassé à `tier: free` (ou à l'abonnement gardé à part dans `otherSubscription` s'il court encore, voir PR #182).
 5. Répondre au client en rappelant le numéro de demande.
 

@@ -230,6 +230,8 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       setGrandfathered(cached.grandfathered);
     });
 
+    // Compte RevenueCat identifié par logIn(uid) (voir tryLogin).
+    let rcIdentified = false;
     const applyRc = (info: Parameters<typeof getTierFromCustomerInfo>[0]) => {
       liveResolved = true;
       setRcSnap({
@@ -238,14 +240,25 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         billingPeriod: getBillingPeriodFromCustomerInfo(info),
         expiresAt: getExpiresAtFromCustomerInfo(info),
       });
-      setStoreSubscription(getStoreSubscriptionInfo(info));
+      // Abonnement du store : seulement une fois le compte identifié. Une info
+      // émise avant logIn (identifiant anonyme ou compte précédent) masquerait
+      // à tort le lien de résiliation d'un abonné.
+      if (rcIdentified) {
+        const next = getStoreSubscriptionInfo(info);
+        setStoreSubscription((prev) =>
+          prev &&
+          prev.hasActiveSubscription === next.hasActiveSubscription &&
+          prev.managementURL === next.managementURL
+            ? prev
+            : next,
+        );
+      }
     };
 
     // Connexion RevenueCat avec le uid Firebase. null : SDK absent ou échec
     // (hors connexion au démarrage) ; Firestore décide seul en attendant.
     // Retentée à chaque retour au premier plan jusqu'à réussir ; l'achat, lui,
     // refait l'identification (ensureIdentified) et ne part jamais en anonyme.
-    let rcIdentified = false;
     let loginInFlight = false;
     const tryLogin = async () => {
       if (rcIdentified || loginInFlight) return;
