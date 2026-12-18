@@ -455,6 +455,20 @@ describe("revenueCatService", () => {
       },
     );
 
+    it("reads the base plan case-insensitively and for the family entitlement", () => {
+      const info = mockCustomerInfo({
+        family: {
+          isActive: true,
+          productIdentifier: "family",
+          productPlanIdentifier: "Annual",
+        },
+      });
+
+      expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+        "annual",
+      );
+    });
+
     it("should return 'unknown' for the Google Play subscription without base plan", () => {
       const info = mockCustomerInfo({
         premium: {
