@@ -116,6 +116,13 @@ function resolveAppUserId(event) {
   return { reason: candidates.length === 0 ? "anonymous" : "ambiguous" };
 }
 
+/** Le document porte un achat « À vie » (ou droit promotionnel à vie) encore valable. */
+function holdsLifetime(data, now) {
+  return (data.tier || "free") !== "free" &&
+    data.billingPeriod === "lifetime" &&
+    isEntitledStatus(subscriptionStateFrom({ exists: true, data: () => data }), now);
+}
+
 /**
  * RevenueCat TRANSFER: the purchases of one or more app_user_ids moved to
  * others (login on a device that had an anonymous or another id). The event
@@ -617,7 +624,65 @@ const revenueCatWebhook = onRequest(
           return;
         }
 
-        tx.set(subRef, { ...subscriptionData, ...firsts }, { merge: true });
+        // Achat « À vie » : un abonnement souscrit à côté (annuel ou mensuel
+        // gardé par le store) ne doit ni le remplacer ni, en expirant, faire
+        // repasser le compte en gratuit. Son état est gardé à part, pour
+        // reprendre la main si l'achat à vie est remboursé.
+        if (billingPeriod !== "lifetime" && holdsLifetime(existingData, Date.now())) {
+          tx.set(subRef, {
+            otherSubscription: {
+              tier,
+              status,
+              billingPeriod,
+              productId: productId || null,
+              expiresAt: expiresAt ?? existingData.otherSubscription?.expiresAt ?? null,
+              lastEvent: eventType,
+            },
+            updatedAt: admin.firestore.Timestamp.now(),
+            ...firsts,
+          }, { merge: true });
+          return;
+        }
+        if (billingPeriod === "lifetime" && tier === "free") {
+          // Achat à vie remboursé ou retiré : l'abonnement gardé à part reprend
+          // s'il court encore.
+          const other = existingData.otherSubscription;
+          const otherEnd = other?.expiresAt ? Date.parse(other.expiresAt) : NaN;
+          if (other && other.tier && other.tier !== "free" &&
+              ["active", "cancelled", "billing_issue"].includes(other.status) &&
+              Number.isFinite(otherEnd) && otherEnd > Date.now()) {
+            tx.set(subRef, {
+              ...subscriptionData,
+              tier: other.tier,
+              status: other.status,
+              billingPeriod: other.billingPeriod || "unknown",
+              expiresAt: other.expiresAt,
+              productId: other.productId || admin.firestore.FieldValue.delete(),
+              otherSubscription: admin.firestore.FieldValue.delete(),
+              ...firsts,
+            }, { merge: true });
+            return;
+          }
+        }
+
+        // Achat à vie par un abonné : son abonnement en cours est gardé à part.
+        const keepOther =
+          billingPeriod === "lifetime" && tier !== "free" &&
+          existingData.billingPeriod && existingData.billingPeriod !== "lifetime" &&
+          (existingData.tier || "free") !== "free"
+            ? {
+                otherSubscription: {
+                  tier: existingData.tier,
+                  status: existingData.status || "active",
+                  billingPeriod: existingData.billingPeriod,
+                  productId: existingData.productId || null,
+                  expiresAt: typeof existingData.expiresAt === "string" ? existingData.expiresAt : null,
+                  lastEvent: existingData.lastEvent || null,
+                },
+              }
+            : {};
+
+        tx.set(subRef, { ...subscriptionData, ...keepOther, ...firsts }, { merge: true });
       });
     } catch (err) {
       console.error(`revenueCatWebhook: processing failed for event ${eventId ?? "(no id)"}:`, err);

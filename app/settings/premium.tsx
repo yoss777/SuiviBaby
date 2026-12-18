@@ -49,6 +49,7 @@ import { configureLayoutAnimation } from "@/utils/motion";
 import {
   canPurchase,
   firstChargeNotice,
+  lifetimeOverSubscriptionNotice,
   getDisplayPrices,
   purchaseDisclosure,
   showLifetimeOption,
@@ -305,6 +306,11 @@ export default function PremiumScreen() {
         return;
       }
 
+      // Formule avant l'achat : le contexte passe à « lifetime » juste après.
+      const subscriptionNotice =
+        billingCycle === "lifetime"
+          ? lifetimeOverSubscriptionNotice(currentBilling, Platform.OS)
+          : null;
       setPurchasing(true);
       try {
         const result = await purchasePackage(pkg);
@@ -314,7 +320,7 @@ export default function PremiumScreen() {
             title: "Bienvenue dans Premium !",
             message:
               billingCycle === "lifetime"
-                ? "Votre achat est confirmé. Premium est actif sans limite de durée."
+                ? `Votre achat est confirmé. Premium est actif sans limite de durée.${subscriptionNotice ? `\n\n${subscriptionNotice}` : ""}`
                 : "Votre abonnement est actif. Profitez de toutes les fonctionnalités Premium.",
           });
         }
@@ -337,7 +343,7 @@ export default function PremiumScreen() {
         setPurchasing(false);
       }
     },
-    [billingCycle, rcPackages],
+    [billingCycle, rcPackages, currentBilling],
   );
 
   const handleRestore = useCallback(async () => {
@@ -896,6 +902,17 @@ export default function PremiumScreen() {
                           {firstChargeNotice(billingCycle, prices, new Date())}
                         </Text>
                       )}
+                      {billingCycle === "lifetime" && userIsPaying && (() => {
+                        const notice = lifetimeOverSubscriptionNotice(currentBilling, Platform.OS);
+                        return notice ? (
+                          <Text
+                            style={[styles.firstCharge, { color: nc.textStrong }]}
+                            accessibilityRole="alert"
+                          >
+                            {notice}
+                          </Text>
+                        ) : null;
+                      })()}
                       <View style={styles.legalLinks}>
                         <TouchableOpacity
                           onPress={() => router.push("/settings/terms")}

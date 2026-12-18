@@ -194,6 +194,19 @@ export function purchaseDisclosure(cycle: BillingCycle, prices: DisplayPrices, o
   return `${start} Renouvellement automatique, résiliable à tout moment dans ${storeName(os)} au moins 24 h avant l'échéance.`;
 }
 
+/**
+ * Abonné (annuel ou mensuel) qui achète « À vie » : le store ne résilie pas
+ * l'abonnement en cours, il continuerait d'être prélevé. Null sinon.
+ */
+export function lifetimeOverSubscriptionNotice(
+  currentBilling: string | null | undefined,
+  os: string,
+): string | null {
+  if (currentBilling !== "annual" && currentBilling !== "monthly") return null;
+  const formule = currentBilling === "annual" ? "annuel" : "mensuel";
+  return `Votre abonnement ${formule} ne s'arrête pas tout seul : pensez à le résilier dans ${storeName(os)} après l'achat, pour ne plus être prélevé.`;
+}
+
 /** Date of the end of a trial started at `now` (local calendar). */
 export function trialEndDate(now: Date, period: TrialPeriod): Date {
   const end = new Date(now.getTime());

@@ -221,3 +221,19 @@ describe("premiumOffer", () => {
     });
   });
 });
+
+describe("lifetimeOverSubscriptionNotice", () => {
+  const { lifetimeOverSubscriptionNotice } = require("@/utils/premiumOffer");
+  it("abonné annuel ou mensuel : rappel de résilier dans le bon store", () => {
+    expect(lifetimeOverSubscriptionNotice("annual", "android")).toBe(
+      "Votre abonnement annuel ne s'arrête pas tout seul : pensez à le résilier dans Google Play après l'achat, pour ne plus être prélevé.",
+    );
+    expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("mensuel");
+    expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("l'App Store");
+  });
+  it("pas d'abonnement store en cours : rien", () => {
+    for (const b of ["lifetime", "unknown", null, undefined]) {
+      expect(lifetimeOverSubscriptionNotice(b, "android")).toBeNull();
+    }
+  });
+});
