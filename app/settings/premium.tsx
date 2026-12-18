@@ -855,6 +855,12 @@ export default function PremiumScreen() {
                     offersReady &&
                     !!rcPackages[PACKAGE_KEYS[billingCycle]] &&
                     (!userIsPaying || billingCycle === "lifetime");
+                  // Abonné qui achète « À vie » : son abonnement continue d'être
+                  // facturé tant qu'il ne le résilie pas dans le store.
+                  const lifetimeNotice =
+                    billingCycle === "lifetime" && !buttonDisabled
+                      ? lifetimeOverSubscriptionNotice(currentBilling, Platform.OS)
+                      : null;
 
                   return (
                     <>
@@ -902,17 +908,11 @@ export default function PremiumScreen() {
                           {firstChargeNotice(billingCycle, prices, new Date())}
                         </Text>
                       )}
-                      {billingCycle === "lifetime" && userIsPaying && (() => {
-                        const notice = lifetimeOverSubscriptionNotice(currentBilling, Platform.OS);
-                        return notice ? (
-                          <Text
-                            style={[styles.firstCharge, { color: nc.textStrong }]}
-                            accessibilityRole="alert"
-                          >
-                            {notice}
-                          </Text>
-                        ) : null;
-                      })()}
+                      {lifetimeNotice && (
+                        <Text style={[styles.firstCharge, { color: nc.textStrong }]}>
+                          {lifetimeNotice}
+                        </Text>
+                      )}
                       <View style={styles.legalLinks}>
                         <TouchableOpacity
                           onPress={() => router.push("/settings/terms")}

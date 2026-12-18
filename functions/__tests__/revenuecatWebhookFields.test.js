@@ -162,6 +162,60 @@ describe("revenueCatWebhook — date de fin et type de période", () => {
       await send({ id: "lt-5", type: "CANCELLATION", cancel_reason: "CUSTOMER_SUPPORT", entitlement_ids: ["premium"], product_id: "premium_lifetime" });
       expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "free", status: "expired" });
     });
+
+    it("restauration : le prix et le type de période de l'achat à vie ne suivent pas l'annuel", async () => {
+      const annualEnd = new Date(NOW + 300 * DAY).toISOString();
+      const docs = memoryStore({ "subscriptions/u1": {
+        ...LIFETIME, periodType: "NORMAL", priceAmount: 59.99, priceCurrency: "EUR", priceProductId: "premium_lifetime",
+        otherSubscription: { tier: "premium", status: "active", billingPeriod: "annual", productId: "premium:annual", expiresAt: annualEnd },
+      } });
+      await send({ id: "lt-6", type: "CANCELLATION", cancel_reason: "CUSTOMER_SUPPORT", entitlement_ids: ["premium"], product_id: "premium_lifetime",
+        period_type: "NORMAL", price_in_purchased_currency: 59.99, currency: "EUR" });
+      const sub = docs.get("subscriptions/u1");
+      expect(sub).toMatchObject({ billingPeriod: "annual", lastEvent: "CANCELLATION", lastEventTimestampMs: NOW });
+      for (const f of ["periodType", "priceAmount", "priceCurrency", "priceProductId", "otherSubscription"]) {
+        expect(sub).not.toHaveProperty(f);
+      }
+    });
+
+    it("achat à vie remboursé quand l'annuel gardé à part a expiré : gratuit, plus rien de gardé", async () => {
+      const docs = memoryStore({ "subscriptions/u1": { ...LIFETIME, otherSubscription: { tier: "free", status: "expired", billingPeriod: "annual", expiresAt: null } } });
+      await send({ id: "lt-7", type: "CANCELLATION", cancel_reason: "CUSTOMER_SUPPORT", entitlement_ids: ["premium"], product_id: "premium_lifetime" });
+      const sub = docs.get("subscriptions/u1");
+      expect(sub).toMatchObject({ tier: "free", status: "expired" });
+      expect(sub).not.toHaveProperty("otherSubscription");
+    });
+
+    it("événement ancien de l'annuel gardé à part : ignoré", async () => {
+      const recentEnd = new Date(NOW + 60 * DAY).toISOString();
+      const docs = memoryStore({ "subscriptions/u1": { ...LIFETIME, otherSubscription: { tier: "premium", status: "active", billingPeriod: "annual", expiresAt: recentEnd, lastEventTimestampMs: NOW } } });
+      await send({ id: "lt-8", type: "CANCELLATION", event_timestamp_ms: NOW - 1000, entitlement_ids: ["premium"], product_id: "premium:annual", expiration_at_ms: NOW + DAY });
+      expect(docs.get("subscriptions/u1").otherSubscription).toMatchObject({ status: "active", expiresAt: recentEnd, lastEventTimestampMs: NOW });
+    });
+
+    it("expiration de l'annuel gardé à part sans date : l'ancienne date n'est pas reportée", async () => {
+      const docs = memoryStore({ "subscriptions/u1": { ...LIFETIME, otherSubscription: { tier: "premium", status: "active", billingPeriod: "annual", expiresAt: new Date(NOW + DAY).toISOString() } } });
+      await send({ id: "lt-9", type: "EXPIRATION", entitlement_ids: ["premium"], product_id: "premium:annual" });
+      expect(docs.get("subscriptions/u1").otherSubscription).toMatchObject({ tier: "free", status: "expired", expiresAt: null });
+    });
+
+    it("retrait d'un achat à vie que le document ne porte pas : l'annuel en cours est gardé", async () => {
+      const annualEnd = new Date(NOW + 300 * DAY).toISOString();
+      const docs = memoryStore({ "subscriptions/u1": { tier: "premium", status: "active", billingPeriod: "annual", productId: "premium:annual", expiresAt: annualEnd, lastEventTimestampMs: NOW - DAY } });
+      await send({ id: "lt-10", type: "CANCELLATION", cancel_reason: "CUSTOMER_SUPPORT", entitlement_ids: ["premium"], product_id: "premium_lifetime" });
+      expect(docs.get("subscriptions/u1")).toMatchObject({ tier: "premium", status: "active", billingPeriod: "annual", expiresAt: annualEnd });
+    });
+
+    it("TRANSFER d'un achat à vie : l'abonnement gardé à part le suit et quitte la source", async () => {
+      const other = { tier: "premium", status: "active", billingPeriod: "annual", productId: "premium:annual", expiresAt: new Date(NOW + 300 * DAY).toISOString() };
+      const docs = memoryStore({
+        "subscriptions/src": { tier: "premium", status: "active", billingPeriod: "lifetime", productId: "premium_lifetime", otherSubscription: other },
+        "subscriptions/dst": { tier: "free", status: "expired" },
+      });
+      await send({ id: "lt-11", type: "TRANSFER", app_user_id: undefined, transferred_from: ["src"], transferred_to: ["dst"] });
+      expect(docs.get("subscriptions/dst").otherSubscription).toEqual(other);
+      expect(docs.get("subscriptions/src")).not.toHaveProperty("otherSubscription");
+    });
   });
 
   it("sans date de fin, cleanupExpiredSubscriptions ne coupe plus l'accès", async () => {

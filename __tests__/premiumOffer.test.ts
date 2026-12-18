@@ -226,7 +226,7 @@ describe("lifetimeOverSubscriptionNotice", () => {
   const { lifetimeOverSubscriptionNotice } = require("@/utils/premiumOffer");
   it("abonné annuel ou mensuel : rappel de résilier dans le bon store", () => {
     expect(lifetimeOverSubscriptionNotice("annual", "android")).toBe(
-      "Votre abonnement annuel ne s'arrête pas tout seul : pensez à le résilier dans Google Play après l'achat, pour ne plus être prélevé.",
+      "Votre abonnement annuel continuera d'être facturé : résiliez-le dans Google Play après l'achat pour ne pas payer deux fois.",
     );
     expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("mensuel");
     expect(lifetimeOverSubscriptionNotice("monthly", "ios")).toContain("l'App Store");

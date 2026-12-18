@@ -204,7 +204,7 @@ export function lifetimeOverSubscriptionNotice(
 ): string | null {
   if (currentBilling !== "annual" && currentBilling !== "monthly") return null;
   const formule = currentBilling === "annual" ? "annuel" : "mensuel";
-  return `Votre abonnement ${formule} ne s'arrête pas tout seul : pensez à le résilier dans ${storeName(os)} après l'achat, pour ne plus être prélevé.`;
+  return `Votre abonnement ${formule} continuera d'être facturé : résiliez-le dans ${storeName(os)} après l'achat pour ne pas payer deux fois.`;
 }
 
 /** Date of the end of a trial started at `now` (local calendar). */
