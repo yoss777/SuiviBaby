@@ -205,14 +205,10 @@ describe("A shares with B, B reads and interacts, A revokes", () => {
     await assertSucceeds(getDoc(doc(asUser(B), "events", "plain")));
   });
 
-  test("transition (app <= 1.0.9): A can still switch B's role from the client with consistent flags, B cannot", async () => {
-    const flags = {
-      admin: { canWriteEvents: true, canWriteLikes: true, canWriteComments: true },
-      contributor: { canWriteEvents: false, canWriteLikes: true, canWriteComments: true },
-    };
-    await assertFails(updateDoc(doc(asUser(B), "children", CHILD, "access", B), { role: "admin", ...flags.admin }));
-    await assertSucceeds(updateDoc(doc(asUser(A), "children", CHILD, "access", B), { role: "admin", ...flags.admin }));
-    await assertSucceeds(updateDoc(doc(asUser(A), "children", CHILD, "access", B), { role: "contributor", ...flags.contributor }));
+  test("neither A nor B can switch B's role from the client (Cloud Function only)", async () => {
+    const flags = { canWriteEvents: true, canWriteLikes: true, canWriteComments: true };
+    await assertFails(updateDoc(doc(asUser(B), "children", CHILD, "access", B), { role: "admin", ...flags }));
+    await assertFails(updateDoc(doc(asUser(A), "children", CHILD, "access", B), { role: "admin", ...flags }));
   });
 
   test("a non-owner cannot revoke B (C has no access, B cannot revoke himself via the child access)", async () => {
