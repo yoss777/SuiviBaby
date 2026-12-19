@@ -12,7 +12,7 @@ pas écrasé sans --force, et il faut alors changer de version pour le site.
 La prise brute montre tout l'écran (heure, notifications) : la garder hors
 du dépôt et la supprimer après usage.
 
-Produit public/assets/media/hero-<version>.mp4 (540 × 1084, ~450 Ko, la
+Produit public/assets/media/hero-<version>.mp4 (1080 de large, ~1,4 Mo, la
 dernière image est tenue 2,5 s) et hero-<version>.webp (image d'attente).
 Puis mettre à jour poster et data-src de #hero-video dans public/index.html.
 """
@@ -27,8 +27,11 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from mp4_defrag import defragment  # noqa: E402
 
-TOP, BOTTOM, WIDTH = 64, 1508, 540  # lignes gardées dans l'image 720 × 1600
-HOLD_S, BITRATE = 2.5, 800_000
+# Part de la hauteur gardée (barre d'état en haut, navigation en bas), quelle
+# que soit la résolution de la prise (20:9).
+TOP_FRAC, BOTTOM_FRAC = 0.04, 0.9425
+WIDTH = 1080            # largeur de sortie : nette sur écran Retina
+HOLD_S, BITRATE = 2.5, 600_000  # ~1,4 Mo pour 24 s en 1080 de large
 
 PAGE = """<!doctype html><body style="margin:0">
 <video id=v src="prise.mp4" muted playsinline></video><canvas id=c></canvas>
@@ -42,13 +45,15 @@ window.duration = async () => {
   });
   return v.duration;
 };
-window.cut = async (t0, t1, hold, top, bot, W, bps) => {
+window.cut = async (t0, t1, hold, topF, botF, W, bps) => {
   const v = document.getElementById('v'), c = document.getElementById('c');
-  const sh = bot - top, H = Math.round(W * sh / 720 / 2) * 2;
+  const vw = v.videoWidth, top = Math.round(v.videoHeight * topF), sh = Math.round(v.videoHeight * botF) - top;
+  const H = Math.round(W * sh / vw / 2) * 2;
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  const draw = () => g.drawImage(v, 0, top, 720, sh, 0, 0, W, H);
-  const type = ['video/mp4;codecs=avc1.42E01F', 'video/mp4;codecs=avc1', 'video/mp4']
+  const draw = () => g.drawImage(v, 0, top, vw, sh, 0, 0, W, H);
+  // En HD (1080 × 2166), il faut un niveau H.264 5.x : le 3.1 s'arrête au 720p.
+  const type = ['video/mp4;codecs=avc1.640033', 'video/mp4;codecs=avc1.4D0033', 'video/mp4;codecs=avc1.42E033', 'video/mp4;codecs=avc1', 'video/mp4']
     .find(t => MediaRecorder.isTypeSupported(t));
   if (!type) return 'NO_MP4';
   v.currentTime = t0;
@@ -96,8 +101,8 @@ def main() -> None:
         sys.exit("Début et fin en secondes, ex. 96.6 116.0.")
     if not raw.is_file():
         sys.exit(f"Prise introuvable : {raw}")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        sys.exit("Version attendue au format 1.0.38.")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[a-z0-9]+)?", version):
+        sys.exit("Version attendue au format 1.0.38 ou 1.0.38-hd.")
     out = pathlib.Path(__file__).resolve().parents[2] / "public" / "assets" / "media"
     out.mkdir(parents=True, exist_ok=True)
     mp4, webp = out / f"hero-{version}.mp4", out / f"hero-{version}.webp"
@@ -117,7 +122,7 @@ def main() -> None:
             duration = page.evaluate("() => duration()")
             if not 0 <= t0 < t1 <= duration:
                 sys.exit(f"Il faut 0 ≤ début < fin ≤ {duration:.1f} s (durée de la prise).")
-            video = page.evaluate("a => cut(...a)", [t0, t1, HOLD_S, TOP, BOTTOM, WIDTH, BITRATE])
+            video = page.evaluate("a => cut(...a)", [t0, t1, HOLD_S, TOP_FRAC, BOTTOM_FRAC, WIDTH, BITRATE])
             if video == "NO_MP4":
                 sys.exit("Ce Chrome n'enregistre pas en MP4 : le mettre à jour.")
             data = base64.b64decode(video)

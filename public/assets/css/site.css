@@ -238,7 +238,7 @@ button { font: inherit; color: inherit; }
 .hero-video { margin: 0; }
 /* Vidéo filmée sur un téléphone 20:9 (720 × 1600) : l'écran prend son format. */
 .phone--video { aspect-ratio: auto; }
-.phone--video .phone__screen { height: auto; aspect-ratio: 540 / 1084; background: #f6f7fb; }
+.phone--video .phone__screen { height: auto; aspect-ratio: 1080 / 2166; background: #f6f7fb; }
 @media (max-width: 920px) { .phone--video { width: min(290px, 76vw); } }
 .phone__video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ic { width: 1em; height: 1em; fill: currentColor; display: inline-block; flex: none; }
