@@ -13,6 +13,7 @@ import {
 import { softDeleteNow } from "@/utils/softDeleteNow";
 import { InfoModal } from "@/components/ui/InfoModal";
 import { SelectedDateChip } from "@/components/ui/SelectedDateChip";
+import { CollapsingHeaderSectionList } from "@/components/ui/CollapsingHeaderSectionList";
 import { getNeutralColors, neutralColors } from "@/constants/dashboardColors";
 import {
   ACTIVITY_TYPE_LABELS,
@@ -36,7 +37,12 @@ import { useForegroundServerRefresh } from "@/hooks/useForegroundServerRefresh";
 import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useOngoingClock } from "@/hooks/useOngoingClock";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
-import { olderSliceBounds, windowStart } from "@/utils/chronoWindow";
+import {
+  combineSlices,
+  olderSliceBounds,
+  splitSlices,
+  windowStart,
+} from "@/utils/chronoWindow";
 import { ecouterEvenements, obtenirEvenements, supprimerEvenement, type Event, type EventType } from "@/services/eventsService";
 import { MODERN_UI_DIAPER_EVENT_TYPES, MODERN_UI_EVENT_TYPES } from "@/services/eventTypeSupport";
 import { getDateTime, isValidDate, toDate } from "@/utils/date";
@@ -68,7 +74,6 @@ import {
 } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StickyHeaderSectionList } from "react-native-sticky-parallax-header";
 import { useHeaderRight } from "../../_layout";
 import { configureLayoutAnimation, startLoop } from "@/utils/motion";
 import { pressedOpacity, RIPPLE_CLIP, usePressRipple } from "@/components/ui/pressFeedback";
@@ -1709,6 +1714,10 @@ export default function ChronoScreen() {
   const [liveRange, setLiveRange] = useState<RangeOption>(14);
   const recentEventsRef = useRef<Event[]>([]);
   const olderEventsRef = useRef<Event[]>([]);
+  // Compteur de snapshots des deux écouteurs : une relecture serveur partie
+  // avant un snapshot plus récent est ignorée (elle effacerait un ajout).
+  const snapshotSeqRef = useRef(0);
+  const refreshStartSeqRef = useRef(0);
   const [selectedTypes, setSelectedTypes] = useState<FilterType[]>(ALL_FILTERS);
   const sortMergedEvents = useCallback(
     (merged: any[]) =>
@@ -1720,7 +1729,7 @@ export default function ChronoScreen() {
   const {
     mergedEvents: events,
     setFirestoreEvents,
-    refreshMerged,
+    remergeIfChanged,
   } = useMergedOptimisticEvents<Event>({
     childId: activeChild?.id,
     transformMerged: sortMergedEvents,
@@ -1805,6 +1814,9 @@ export default function ChronoScreen() {
       setLoadError(true);
       setLoading(false);
       setIsRefreshing(false);
+      // Le fondu d'entrée ne démarre qu'au premier snapshot : sans ça, une
+      // erreur au premier chargement laissait la liste à l'opacité 0.
+      fadeAnim.setValue(1);
     };
 
     const showFullLoading = !hasInitialLoad.current;
@@ -1820,12 +1832,9 @@ export default function ChronoScreen() {
     const unsubscribe = ecouterEvenements(
       activeChild.id,
       (data) => {
+        snapshotSeqRef.current += 1;
         recentEventsRef.current = data;
-        setFirestoreEvents(
-          olderEventsRef.current.length > 0
-            ? [...data, ...olderEventsRef.current]
-            : data,
-        );
+        setFirestoreEvents(combineSlices(data, olderEventsRef.current));
         if (!loadingSet) {
           loadingSet = true;
           hasInitialLoad.current = true;
@@ -1847,13 +1856,11 @@ export default function ChronoScreen() {
       handleListenerError,
     );
 
-    return () => {
-      unsubscribe();
-      // Fenêtre principale recréée (enfant, jour, rafraîchissement) : la
-      // tranche ancienne est relue elle aussi par l'effet ci-dessous.
-      recentEventsRef.current = [];
-      olderEventsRef.current = [];
-    };
+    // On ne vide pas les tranches ici : pendant la relecture (minuit,
+    // rafraîchissement, retour au premier plan), l'écouteur ancien pouvait
+    // réémettre avec une tranche récente vide et la liste perdait ses lignes
+    // jusqu'au snapshot suivant. Elles ne sont vidées qu'au changement d'enfant.
+    return unsubscribe;
   }, [activeChild?.id, liveRange, currentDay, refreshTick, setFirestoreEvents]);
 
   // S7.7 : élargir la fenêtre (14 -> 30 jours) ne relit que la tranche plus
@@ -1862,14 +1869,18 @@ export default function ChronoScreen() {
     if (!activeChild?.id) return;
     const bounds = olderSliceBounds(liveRange, maxRange);
     if (!bounds) {
-      olderEventsRef.current = [];
+      if (olderEventsRef.current.length > 0) {
+        olderEventsRef.current = [];
+        setFirestoreEvents(recentEventsRef.current);
+      }
       return;
     }
     const unsubscribe = ecouterEvenements(
       activeChild.id,
       (data) => {
+        snapshotSeqRef.current += 1;
         olderEventsRef.current = data;
-        setFirestoreEvents([...recentEventsRef.current, ...data]);
+        setFirestoreEvents(combineSlices(recentEventsRef.current, data));
         setIsRefreshing(false);
       },
       {
@@ -1888,6 +1899,7 @@ export default function ChronoScreen() {
     enabled: !!activeChild?.id,
     childId: activeChild?.id,
     refresh: async () => {
+      refreshStartSeqRef.current = snapshotSeqRef.current;
       if (!activeChild?.id) return [];
       const since = windowStart(maxRange);
       return obtenirEvenements(activeChild.id, {
@@ -1897,7 +1909,19 @@ export default function ChronoScreen() {
       }) as Promise<Event[]>;
     },
     apply: (freshEvents) => {
-      setFirestoreEvents(freshEvents);
+      // Un écouteur a émis pendant l'aller-retour : ses données sont plus
+      // fraîches que cette lecture, on ne les écrase pas.
+      if (snapshotSeqRef.current !== refreshStartSeqRef.current) return;
+      // Garder les deux tranches à jour : sinon le snapshot suivant de l'un
+      // des écouteurs rejoignait une copie périmée de l'autre tranche.
+      const { recent, older } = splitSlices(
+        freshEvents,
+        windowStart(liveRange),
+        (e) => toDate(e.date).getTime(),
+      );
+      recentEventsRef.current = recent;
+      olderEventsRef.current = older;
+      setFirestoreEvents(combineSlices(recent, older));
     },
   });
 
@@ -1913,11 +1937,12 @@ export default function ChronoScreen() {
     });
   }, [events]);
 
-  // Re-merge on tab focus — frozen tabs miss state updates
+  // Re-merge on tab focus — frozen tabs miss state updates. Sans forcer de
+  // réémission quand rien n'a changé (la liste n'est pas reconstruite).
   useFocusEffect(
     useCallback(() => {
-      refreshMerged();
-    }, [refreshMerged]),
+      remergeIfChanged();
+    }, [remergeIfChanged]),
   );
 
   // Reset on child change
@@ -1928,6 +1953,8 @@ export default function ChronoScreen() {
     setRange(14);
     setMaxRange(14);
     setLiveRange(14);
+    recentEventsRef.current = [];
+    olderEventsRef.current = [];
     hasInitialLoad.current = false;
     hasPrefetchedMore.current = false;
     setSoftDeletedIds(new Set());
@@ -2056,8 +2083,9 @@ export default function ChronoScreen() {
   const handleNearEndReached = useCallback(() => {
     if (maxRange >= 30 || hasPrefetchedMore.current) return;
     hasPrefetchedMore.current = true;
+    // Préchargement silencieux : pas d'indicateur de rafraîchissement en plein
+    // défilement (sur iOS, il décale le contenu sous le doigt).
     setMaxRange(30);
-    setIsRefreshing(true);
   }, [maxRange]);
 
   // Count events per filter type (using unfiltered events + range)
@@ -2508,7 +2536,13 @@ export default function ChronoScreen() {
 
   // Key extractor
   const keyExtractor = useCallback(
-    (item: Event) => item.id || `${item.type}-${item.date}`,
+    // Repli sans id : la date normalisée (un Timestamp Firestore donnait
+    // « [object Object] », donc des clés en double).
+    (item: Event, index: number) => {
+      if (item.id) return item.id;
+      const t = toDate(item.date).getTime();
+      return Number.isFinite(t) ? `${item.type}-${t}` : `${item.type}-i${index}`;
+    },
     [],
   );
 
@@ -2521,12 +2555,12 @@ export default function ChronoScreen() {
             <ChronoSkeleton colorScheme={colorScheme} />
           ) : (
             <Animated.View style={[styles.listWrapper, { opacity: fadeAnim }]}>
-              <StickyHeaderSectionList
+              <CollapsingHeaderSectionList
                 sections={sections}
                 keyExtractor={keyExtractor}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.listContent}
-                windowSize={7}
+                windowSize={11}
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
                 removeClippedSubviews={false}
@@ -2728,7 +2762,6 @@ export default function ChronoScreen() {
                     </View>
                   </View>
                 )}
-                stickyTabs
                 style={styles.listPadding}
                 ListFooterComponent={
                   sections.length === 0 ? (
@@ -2746,7 +2779,7 @@ export default function ChronoScreen() {
                           : "Aucun événement pour ces filtres."}
                       </Text>
                     </View>
-                  ) : null
+                  ) : undefined
                 }
               />
             </Animated.View>

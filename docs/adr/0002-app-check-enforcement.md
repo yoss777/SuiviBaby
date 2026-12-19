@@ -59,7 +59,14 @@ appareil compromis. L'autorisation reste portée par Firebase Auth et les règle
   plateforme), hors fonctions exclues. Sortie 1 dès qu'un appel n'est pas vérifié, 2 si la
   lecture est vide ou tronquée. `auditAppCheck.sh` ne voit plus les refus après la bascule ;
 - [x] `revokeDeviceToken` exclue : sans preuve, un téléphone déconnecté hors ligne garderait
-  les rappels de l'ancien compte. Elle reste protégée par le jeton Expo et ses limites ;
+  les rappels de l'ancien compte. Elle reste protégée par le jeton Expo et ses limites.
+  **Compromis du 08/12 (borne de coût d'abord) :** sans compte ni App Check, le serveur
+  ne peut distinguer une vraie demande d'un flot anonyme qu'après une lecture Firestore.
+  Un plafond en mémoire par instance (300/min, 2 instances), avant toute lecture, borne
+  la facture d'un flot soutenu. En contrepartie, ce flot peut remplir le plafond et
+  retarder de vraies révocations tant qu'il dure : l'app les retente pendant 30 jours,
+  et l'alerte `revoke_rate_limited` (`limit: instance`) prévient dès la première minute
+  pleine (`docs/FIREBASE_MONITORING.md`). Plafond par adresse hachée : 10/min ;
 - [x] `resolveReport` et `setAdminClaim` exclues : actions d'administration sans écran dans
   l'app, avec compte administrateur vérifié et débit limité. `scripts/resolveReport.mjs`
   est à vérifier : son jeton n'est sans doute pas un jeton d'utilisateur Firebase ;

@@ -2,6 +2,7 @@ import { radius, space } from "@/constants/tokens";
 import { getNeutralColors, neutralColors } from "@/constants/dashboardColors";
 import { flatInDark } from "@/constants/theme";
 import { PhotoImage } from "@/components/ui/PhotoImage";
+import { EventIcon } from "@/components/suivibaby/events/EventIcon";
 import {
   ACTIVITY_TYPE_LABELS,
   EVENT_CONFIG,
@@ -11,8 +12,7 @@ import {
 } from "@/constants/dashboardConfig";
 import { eventColors } from "@/constants/eventColors";
 import { Colors } from "@/constants/theme";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import FontAwesome from "@expo/vector-icons/FontAwesome6";
+import { Ionicons } from "@expo/vector-icons";
 import React, { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useMinuteTick } from "@/hooks/useMinuteTick";
 import {
@@ -90,40 +90,6 @@ function getFallbackEventKey(event: RecentEvent): string {
 // ============================================
 // HELPER COMPONENTS
 // ============================================
-
-const EventIcon = memo(function EventIcon({
-  config,
-  isSleep,
-  sleepIconName,
-}: {
-  config: EventConfigItem;
-  isSleep: boolean;
-  sleepIconName: string | null;
-}) {
-  if (isSleep && sleepIconName) {
-    return (
-      <FontAwesome name={sleepIconName as any} size={12} color={config.color} />
-    );
-  }
-
-  if (config.icon.lib === "mci") {
-    return (
-      <MaterialCommunityIcons
-        name={config.icon.name as any}
-        size={14}
-        color={config.color}
-      />
-    );
-  }
-
-  return (
-    <FontAwesome
-      name={config.icon.name as any}
-      size={14}
-      color={config.color}
-    />
-  );
-});
 
 const DaySeparator = memo(function DaySeparator({
   label,

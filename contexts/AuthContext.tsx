@@ -2,6 +2,7 @@
 import { auth } from "@/config/firebase";
 import { useModal } from "@/contexts/ModalContext";
 import { cancelAllExamReminders } from "@/services/examReminderService";
+import { setExamRemindersSetting } from "@/services/examReminderSettingStore";
 import { clearNotificationTaps } from "@/services/notificationTapStore";
 import { cancelAllReminders } from "@/services/localNotificationService";
 import {
@@ -365,11 +366,16 @@ export function AuthProvider({
       await onOfflineQueueSignOut();
       // Toucher de notification en attente : jamais appliqué au compte suivant.
       clearNotificationTaps();
+      // Réglage de l'ancien compte : relu pour le suivant avant toute planification.
+      setExamRemindersSetting(null);
       // Rappels d'examen d'abord : ils ne dépendent pas des rappels de suivi.
       await cancelAllExamReminders().catch((e) =>
         captureServiceError(e, { service: "examReminders", operation: "cancelAllOnSignOut" }),
       );
-      await cancelAllReminders();
+      // Échec signalé sans interrompre la déconnexion (jetons, signOut).
+      await cancelAllReminders().catch((e) =>
+        captureServiceError(e, { service: "localReminders", operation: "cancelAllOnSignOut" }),
+      );
       // Exports (health data) must not outlive the session on a shared device.
       // Best effort: cleanupStaleExports never throws, the catch is defensive.
       await cleanupStaleExports(0).catch(() => {});

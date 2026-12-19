@@ -22,14 +22,12 @@ if (!childId) {
 admin.initializeApp({
   credential: admin.credential.applicationDefault(),
   projectId: "samaye-53723",
-  storageBucket: "samaye-53723.firebasestorage.app",
+  storageBucket: "samaye-53723-photos-eu",
 });
 
 const db = admin.firestore();
-// Photos : bucket UE, plus l'ancien bucket US tant qu'il existe (SUIVI 1.9,
-// suppression prévue le 2026-12-16 ; retirer alors LEGACY_BUCKET). Une demande
-// d'effacement ne doit laisser aucune copie.
-const PHOTO_BUCKETS = ["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"];
+// Photos : bucket UE seulement ; l'ancien bucket US est supprimé (SUIVI 1.9).
+const PHOTO_BUCKETS = ["samaye-53723-photos-eu"];
 
 const CHILD_COLLECTIONS = [
   "events",

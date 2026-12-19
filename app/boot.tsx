@@ -18,7 +18,9 @@ import {
   isBiometricEnabled,
   unlockWithBiometric,
 } from "@/services/biometricAuthService";
+import { cancelAllExamReminders } from "@/services/examReminderService";
 import { fetchHealthConsentStatus } from "@/services/healthConsentService";
+import { cancelAllReminders } from "@/services/localNotificationService";
 import { markAppNotReady, markAppReady } from "@/services/notificationTapStore";
 import { obtenirEvenementsDuJour } from "@/services/eventsService";
 import {
@@ -310,6 +312,15 @@ function BootScreenContent() {
             if (hasNavigatedRef.current) return;
             hasNavigatedRef.current = true;
             logBoot("Consentement santé manquant, redirection");
+            // Consentement retiré (peut-être sur un autre téléphone) : les rappels
+            // déjà planifiés ici ne doivent plus sonner. Sans attendre la navigation.
+            void Promise.allSettled([cancelAllReminders(), cancelAllExamReminders()]).then((results) =>
+              results.forEach((r) => {
+                if (r.status === "rejected") {
+                  captureServiceError(r.reason, { service: "healthConsent", operation: "cancelRemindersAtBoot" });
+                }
+              }),
+            );
             router.replace("/(auth)/health-consent");
           }
         } catch (error) {

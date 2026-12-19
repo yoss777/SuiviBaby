@@ -1884,7 +1884,7 @@ describe("resolveReport (B6.S7 atomic claim)", () => {
 describe("photo deletion when a child is purged", () => {
   const { mockStorage, mockBucket } = require("./setup");
 
-  it("wipes children/{childId}/ in both the EU and the legacy US bucket", async () => {
+  it("wipes children/{childId}/ in the EU bucket only (legacy US bucket retired)", async () => {
     const requestRef = {
       id: "req1",
       get: jest.fn().mockResolvedValue(doc({ status: "approved", childId: "c1" })),
@@ -1909,7 +1909,9 @@ describe("photo deletion when a child is purged", () => {
     await fns.purgeDeletedChildren();
 
     const buckets = mockStorage.bucket.mock.calls.map((call) => call[0]);
-    expect(buckets).toEqual(expect.arrayContaining(["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"]));
+    expect(buckets).toContain("samaye-53723-photos-eu");
+    // Ancien bucket US retiré des suppressions avant sa suppression (1.9).
+    expect(buckets).not.toContain("samaye-53723.firebasestorage.app");
     expect(mockBucket.getFiles).toHaveBeenCalledWith({ prefix: "children/c1/" });
   });
 });
@@ -2056,6 +2058,93 @@ describe("revenueCatWebhook — out-of-order events (S8)", () => {
       expect.objectContaining({ status: "active", lastEventTimestampMs: now }),
       { merge: true }
     );
+  });
+});
+
+describe("revenueCatWebhook — mesure O3 (premier essai, premier paiement)", () => {
+  const originalSecret = process.env.REVENUECAT_WEBHOOK_SECRET;
+  afterEach(() => {
+    if (originalSecret === undefined) delete process.env.REVENUECAT_WEBHOOK_SECRET;
+    else process.env.REVENUECAT_WEBHOOK_SECRET = originalSecret;
+  });
+  const send = async (event, existing) => {
+    process.env.REVENUECAT_WEBHOOK_SECRET = "topsecret";
+    mockFirestore.doc.mockImplementation((p) => ({ path: p, get: jest.fn().mockResolvedValue(no()), set: jest.fn() }));
+    mockFirestore.collection.mockImplementation(() => ({ add: jest.fn().mockResolvedValue({ id: "log" }) }));
+    const txSet = jest.fn();
+    mockRunTransaction.mockReset();
+    mockRunTransaction.mockImplementation(async (fn) =>
+      fn({
+        get: jest.fn(async (ref) =>
+          ref.path?.startsWith("revenuecat_webhook_events/") ? no() : existing ? doc(existing) : no()
+        ),
+        set: txSet,
+        create: jest.fn(),
+        update: jest.fn(),
+      })
+    );
+    await fns.revenueCatWebhook(
+      { method: "POST", headers: { authorization: "Bearer topsecret" }, body: { event } },
+      { status: jest.fn().mockReturnThis(), send: jest.fn() }
+    );
+    return txSet;
+  };
+  const NOW = Date.now();
+
+  it("essai démarré : date du premier essai et type de période", async () => {
+    const txSet = await send({ id: "o3-1", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: NOW - 5000, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ firstTrialStartedAt: NOW - 5000 }), { merge: true });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    expect(txSet.mock.calls[0][1]).toMatchObject({ periodType: "TRIAL" });
+  });
+
+  it("achat de test (SANDBOX) : champs à part, la mesure réelle n'est pas touchée", async () => {
+    const txSet = await send({ id: "o3-s", type: "INITIAL_PURCHASE", period_type: "TRIAL", environment: "SANDBOX", purchased_at_ms: NOW - 5000, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).toMatchObject({ sandboxFirstTrialStartedAt: NOW - 5000 });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstTrialStartedAt");
+  });
+
+  it("date d'achat aberrante (avant 2020) : remplacée par celle de l'événement", async () => {
+    const txSet = await send({ id: "o3-b", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: 1, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).toMatchObject({ firstTrialStartedAt: NOW });
+  });
+
+  it("changement de produit ou période INTRO : pas un premier paiement", async () => {
+    let txSet = await send({ id: "o3-p", type: "PRODUCT_CHANGE", period_type: "NORMAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    txSet = await send({ id: "o3-i", type: "INITIAL_PURCHASE", period_type: "INTRO", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstTrialStartedAt");
+  });
+
+  it("premier paiement déjà connu et plus ancien : jamais réécrit", async () => {
+    const txSet = await send(
+      { id: "o3-k", type: "RENEWAL", period_type: "NORMAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] },
+      { firstPaidAt: NOW - 30 * 86400000 },
+    );
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstPaidAt");
+  });
+
+  it("premier essai déjà connu : jamais réécrit par un plus récent", async () => {
+    const txSet = await send(
+      { id: "o3-2", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] },
+      { firstTrialStartedAt: NOW - 86400000 },
+    );
+    expect(txSet.mock.calls[0][1]).not.toHaveProperty("firstTrialStartedAt");
+  });
+
+  it("premier paiement (fin d'essai) : date du premier paiement", async () => {
+    const txSet = await send({ id: "o3-3", type: "RENEWAL", period_type: "NORMAL", purchased_at_ms: NOW, app_user_id: "u1", event_timestamp_ms: NOW, entitlement_ids: ["premium"] });
+    expect(txSet).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ firstPaidAt: NOW }), { merge: true });
+  });
+
+  it("essai arrivé en retard (hors ordre) : l'état n'est pas écrasé mais l'essai compte", async () => {
+    const txSet = await send(
+      { id: "o3-4", type: "INITIAL_PURCHASE", period_type: "TRIAL", purchased_at_ms: NOW - 60_000, app_user_id: "u1", event_timestamp_ms: NOW - 60_000, entitlement_ids: ["premium"] },
+      { tier: "premium", status: "active", lastEventTimestampMs: NOW },
+    );
+    expect(txSet).toHaveBeenCalledTimes(1);
+    expect(txSet.mock.calls[0][1]).toEqual({ firstTrialStartedAt: NOW - 60_000 });
   });
 });
 

@@ -159,183 +159,180 @@
       $$("[data-sub-monthly]").forEach(function (el) {
         el.textContent = el.getAttribute("data-sub-" + period);
       });
+      // Une seule annonce complète (prix, unité, conditions) pour les lecteurs d'écran.
+      let price = $("[data-price-monthly]");
+      let sub = $("[data-sub-monthly]");
+      let status = $("[data-billing-status]");
+      if (status && price && sub) {
+        status.textContent = "Premium " + (period === "annual" ? "annuel" : "mensuel") + " : " +
+          price.getAttribute("data-price-" + period) + (period === "annual" ? " par an, " : " par mois, ") +
+          sub.getAttribute("data-sub-" + period) + ".";
+      }
     });
   });
 
-  /* ---------- Démo animée du téléphone (hero) ---------- */
-  let demo = $("#live-demo");
-  if (demo) {
-    let list = $(".demo__list", demo);
-    let transcript = $(".demo__transcript", demo);
-    let mic = $(".demo__mic", demo);
-    let statFeeds = $('[data-stat="feeds"]', demo);
-    let statSleep = $('[data-stat="sleep"]', demo);
-    let statChanges = $('[data-stat="changes"]', demo);
-
-    // Icônes au trait proches de celles de l'app, couleurs de la palette « Pastel Moderne ».
-    let ICONS = {
-      biberon: "M9 2h6M10 2v3M14 2v3M8 8a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v12a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2zM8 12h8M8 16h8",
-      miction: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
-      sommeil: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
-      temperature: "M14 14.76V4a2 2 0 0 0-4 0v10.76a4 4 0 1 0 4 0zM12 9v6",
-      tetee: "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"
-    };
-    let COLORS = { biberon: "#E8785A", miction: "#5BA4A4", sieste: "#7C6BA4", nuit: "#5A6BA4", temperature: "#E85A5A", tetee: "#D66B8F" };
-
-    let script = [
-      { say: "Biberon de 150 ml à 6 h 40", icon: "biberon", color: COLORS.biberon, title: "Biberon", meta: "150 ml · lait infantile", time: "06:40", confirm: "Biberon · 150 ml · 06:40", feeds: 1 },
-      { say: "Couche mouillée", icon: "miction", color: COLORS.miction, title: "Miction", meta: "Couche changée", time: "07:05", confirm: "Change · pipi · 07:05", changes: 1 },
-      { say: "Il s'est endormi à 9 h 30", icon: "sommeil", color: COLORS.sieste, title: "Sieste", meta: "En cours…", time: "09:30", confirm: "Sieste · début 09:30", sleep: true },
-      { say: "Température 37,8", icon: "temperature", color: COLORS.temperature, title: "Température", meta: "37,8 °C · rectale", time: "11:15", confirm: "Température · 37,8 °C · 11:15" },
-      { say: "Tétée sein gauche 12 minutes", icon: "tetee", color: COLORS.tetee, title: "Tétée", meta: "Gauche · 12 min", time: "12:02", confirm: "Tétée · gauche · 12 min", feeds: 1 }
-    ];
-    let seed = [
-      { icon: "sommeil", color: COLORS.nuit, title: "Nuit", meta: "21:10 → 06:20 · 9 h 10", time: "06:20" }
-    ];
-    let IDLE = "Maintenez pour parler…";
-
-    let feeds = 0;
-    let changes = 0;
-    let timers = [];
-    let running = false;
-    let idx = 0;
-
-    let later = function (fn, ms) { timers.push(setTimeout(fn, ms)); };
-    let clearTimers = function () { timers.forEach(clearTimeout); timers = []; };
-
-    let SVG_NS = "http://www.w3.org/2000/svg";
-    let iconEl = function (ev) {
-      let i = document.createElement("i");
-      i.setAttribute("aria-hidden", "true");
-      i.style.background = ev.color + "1f";
-      let svg = document.createElementNS(SVG_NS, "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      let path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("d", ICONS[ev.icon]);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", ev.color);
-      path.setAttribute("stroke-width", "2");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-      svg.appendChild(path);
-      i.appendChild(svg);
-      return i;
-    };
-
-    let itemEl = function (ev, isNew) {
-      let li = document.createElement("li");
-      li.className = "demo__item" + (isNew ? " is-new" : "");
-      let txt = document.createElement("div");
-      let b = document.createElement("b"); b.textContent = ev.title;
-      let s = document.createElement("span"); s.textContent = ev.meta;
-      txt.appendChild(b); txt.appendChild(s);
-      let t = document.createElement("time"); t.textContent = ev.time;
-      li.appendChild(iconEl(ev)); li.appendChild(txt); li.appendChild(t);
-      return li;
-    };
-
-    let setStatus = function (text, state) {
-      transcript.textContent = text;
-      transcript.classList.toggle("is-confirm", state === "confirm");
-      transcript.classList.toggle("is-done", state === "done");
-    };
-
-    let reset = function () {
-      list.textContent = "";
-      seed.forEach(function (ev) { list.appendChild(itemEl(ev, false)); });
-      feeds = 0; changes = 0; idx = 0;
-      if (statFeeds) statFeeds.textContent = "0";
-      if (statSleep) statSleep.textContent = "9 h 10";
-      if (statChanges) statChanges.textContent = "0";
-      setStatus(IDLE);
-    };
-
-    let addEvent = function (ev) {
-      $$(".is-new", list).forEach(function (el) { el.classList.remove("is-new"); });
-      list.insertBefore(itemEl(ev, true), list.firstChild);
-      while (list.children.length > 5) list.removeChild(list.lastChild);
-      if (ev.feeds) { feeds += ev.feeds; if (statFeeds) statFeeds.textContent = String(feeds); }
-      if (ev.changes) { changes += ev.changes; if (statChanges) statChanges.textContent = String(changes); }
-      if (ev.sleep && statSleep) statSleep.textContent = "9 h 10 +";
-    };
-
-    let typeText = function (text, done) {
-      let n = 0;
-      setStatus("");
-      transcript.classList.add("is-typing");
-      mic.classList.add("is-listening");
-      let step = function () {
-        if (!running) return;
-        n++;
-        transcript.textContent = "« " + text.slice(0, n) + (n >= text.length ? " »" : "");
-        if (n < text.length) later(step, 38 + Math.random() * 40);
-        else { transcript.classList.remove("is-typing"); mic.classList.remove("is-listening"); later(done, 450); }
-      };
-      later(step, 300);
-    };
-
-    // Comme dans l'app : dictée → proposition à confirmer → ajout au journal.
-    let next = function () {
-      if (!running) return;
-      if (idx >= script.length) { later(function () { reset(); next(); }, 2600); return; }
-      let ev = script[idx++];
-      typeText(ev.say, function () {
-        setStatus(ev.confirm + " — Confirmer ?", "confirm");
-        later(function () {
-          addEvent(ev);
-          setStatus("Confirmé ✓ ajouté au journal", "done");
-          later(function () { setStatus(IDLE); }, 1100);
-          later(next, 1500);
-        }, 1300);
-      });
-    };
-
-    let start = function () { if (running) return; running = true; next(); };
-    let stop = function () { running = false; clearTimers(); transcript.classList.remove("is-typing"); mic.classList.remove("is-listening"); };
-
-    reset();
+  /* ---------- Vidéo du haut de page ----------
+     Filmée dans l'app. Chargée seulement quand elle est visible ; avec
+     « réduire les animations » ou l'économie de données, l'image d'attente
+     reste seule (aucun téléchargement). */
+  let heroVideo = $("#hero-video video");
+  if (heroVideo) {
     let pauseBtn = $("#demo-toggle");
-    let heroVisual = demo.closest(".hero__visual");
-    // Pas d'animation : on affiche un état final statique et lisible.
-    let showStatic = function () {
-      stop();
-      reset();
-      script.slice(0, 4).forEach(addEvent);
-      $$(".is-new", list).forEach(function (el) { el.classList.remove("is-new"); });
-      setStatus("Température · 37,8 °C · 11:15 — confirmé ✓", "done");
-      if (pauseBtn) pauseBtn.hidden = true;
+    let conn = navigator.connection || {};
+    let staticOnly = function () { return reduceMotion || conn.saveData === true; };
+    let loaded = false;
+    let visible = false;
+    let userPaused = false;
+    let load = function () {
+      if (loaded) return;
+      loaded = true;
+      heroVideo.src = heroVideo.getAttribute("data-src");
     };
-    if (reduceMotion) {
-      showStatic();
-    } else {
-      // La démo tourne seulement si elle est visible, l'onglet actif et non mise en pause.
-      let visible = true;
-      let userPaused = false;
-      let sync = function () {
-        if (visible && !userPaused && !document.hidden) start(); else stop();
-      };
-      if ("IntersectionObserver" in window) {
-        new IntersectionObserver(function (entries) {
-          visible = entries[0].isIntersecting;
-          sync();
-        }).observe(demo);
-      } else { sync(); }
-      document.addEventListener("visibilitychange", sync);
-      if (pauseBtn) {
-        pauseBtn.addEventListener("click", function () {
-          userPaused = !userPaused;
-          // Le libellé change selon l'action : pas d'aria-pressed en plus (double sens).
-          pauseBtn.textContent = userPaused ? "Reprendre la démo" : "Mettre la démo en pause";
-          // Fige aussi les cartes flottantes (animation CSS « bob »).
-          if (heroVisual) heroVisual.classList.toggle("is-paused", userPaused);
-          sync();
-        });
+    let failed = false;
+    let sync = function () {
+      if (staticOnly() || failed) { heroVideo.pause(); if (pauseBtn) pauseBtn.hidden = true; return; }
+      if (pauseBtn) pauseBtn.hidden = false;
+      if (visible && !userPaused && !document.hidden) {
+        load();
+        if (!heroVideo.paused) return;
+        let p = heroVideo.play();
+        // Lecture refusée (mode économie d'énergie…) : l'image d'attente reste et
+        // le bouton propose « Lire la vidéo » (voir setLabel).
+        if (p && p.catch) p.catch(function () {});
+      } else {
+        heroVideo.pause();
       }
-      // Réduction des animations activée en cours de visite : la démo s'arrête définitivement.
-      onReduceMotion(function (reduced) {
-        if (reduced) { userPaused = true; showStatic(); }
+    };
+    // Le libellé suit l'état réel de la vidéo, pas seulement le dernier clic :
+    // il dit l'action suivante, d'où pas d'aria-pressed en plus (double sens).
+    let setLabel = function () {
+      if (pauseBtn) pauseBtn.textContent = heroVideo.paused ? "Lire la vidéo" : "Mettre la vidéo en pause";
+    };
+    heroVideo.addEventListener("play", setLabel);
+    heroVideo.addEventListener("pause", setLabel);
+    // Fichier introuvable ou illisible : l'image d'attente reste, sans bouton inutile.
+    heroVideo.addEventListener("error", function () { failed = true; sync(); });
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        visible = entries[0].isIntersecting;
+        sync();
+      }, { rootMargin: "200px 0px" }).observe(heroVideo);
+    } else {
+      visible = true;
+      sync();
+    }
+    document.addEventListener("visibilitychange", sync);
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", function () {
+        // Mise en pause par l'utilisateur : elle tient au défilement et au
+        // changement d'onglet, jusqu'au prochain clic.
+        userPaused = !heroVideo.paused;
+        sync();
       });
     }
+    onReduceMotion(sync);
+  }
+
+  /* ---------- Inclinaison du téléphone du haut de page ----------
+     Ordinateur seulement (souris), jamais avec « réduire les animations ».
+     4° au plus, lissé à chaque image, puis arrêté dès que l'angle est atteint ;
+     revenu droit, le téléphone perd sa transformation (vidéo nette au repos). */
+  let tiltEl = $(".phone--tilt");
+  let tiltZone = $(".hero");
+  let finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+  if (tiltEl && tiltZone) {
+    let MAX = 4;
+    let target = { x: 0, y: 0 };
+    let cur = { x: 0, y: 0 };
+    let raf = 0;
+    let last = 0;
+    let center = null; // centre du téléphone au repos, en coordonnées de page
+    let measure = function () {
+      let r = tiltEl.getBoundingClientRect();
+      center = { x: r.left + r.width / 2 + window.scrollX, y: r.top + r.height / 2 + window.scrollY };
+    };
+    let step = function (now) {
+      // Lissage indépendant de la fréquence de l'écran (60 ou 120 Hz).
+      let k = 1 - Math.pow(0.88, Math.min(4, (now - (last || now)) / 16.7 || 1));
+      last = now;
+      cur.x += (target.x - cur.x) * k;
+      cur.y += (target.y - cur.y) * k;
+      let settled = Math.abs(target.x - cur.x) < 0.05 && Math.abs(target.y - cur.y) < 0.05;
+      if (settled) { cur.x = target.x; cur.y = target.y; raf = 0; last = 0; }
+      else raf = requestAnimationFrame(step);
+      tiltEl.style.setProperty("--rx", cur.x.toFixed(2) + "deg");
+      tiltEl.style.setProperty("--ry", cur.y.toFixed(2) + "deg");
+      if (settled && cur.x === 0 && cur.y === 0) tiltEl.classList.remove("is-tilting");
+    };
+    let aim = function (x, y) {
+      target.x = x; target.y = y;
+      if (x || y) tiltEl.classList.add("is-tilting");
+      if (!raf) raf = requestAnimationFrame(step);
+    };
+    let active = function () { return !reduceMotion && finePointer.matches; };
+    tiltZone.addEventListener("pointerenter", function () { if (!cur.x && !cur.y) measure(); }, { passive: true });
+    window.addEventListener("resize", function () { center = null; }, { passive: true });
+    tiltZone.addEventListener("pointermove", function (e) {
+      if (!active() || e.pointerType !== "mouse") return;
+      if (!center) measure();
+      // Position de la souris par rapport au centre du téléphone, bornée à ±1.
+      let dx = Math.max(-1, Math.min(1, (e.pageX - center.x) / (window.innerWidth / 2)));
+      let dy = Math.max(-1, Math.min(1, (e.pageY - center.y) / (window.innerHeight / 2)));
+      aim(-dy * MAX, dx * MAX);
+    }, { passive: true });
+    tiltZone.addEventListener("pointerleave", function () { aim(0, 0); }, { passive: true });
+    onReduceMotion(function (on) { if (on) aim(0, 0); });
+  }
+
+  /* ---------- Agrandissement des captures ----------
+     Chaque capture des fonctionnalités devient un bouton qui l'ouvre en grand
+     dans une fenêtre <dialog> native (Échap, clic à côté ou « Fermer »). */
+  let shots = $$(".feature__visual .phone__screen > img");
+  if (shots.length && typeof HTMLDialogElement === "function") {
+    let box = document.createElement("dialog");
+    box.className = "lightbox";
+    // Le nom de la fenêtre est la description de la capture (lue une seule
+    // fois : l'image agrandie a un alt vide, la légende porte le texte).
+    box.setAttribute("aria-labelledby", "lightbox-caption");
+    box.innerHTML =
+      '<button class="lightbox__close" type="button">Fermer</button>' +
+      '<figure class="lightbox__figure"><img class="lightbox__img" alt=""><figcaption class="lightbox__caption" id="lightbox-caption"></figcaption></figure>';
+    document.body.appendChild(box);
+    let bigImg = $(".lightbox__img", box);
+    let caption = $(".lightbox__caption", box);
+    let opener = null;
+    let close = function () { if (box.open) box.close(); };
+    box.addEventListener("close", function () {
+      root.classList.toggle("has-lightbox", false);
+      // Vider l'image : à la prochaine ouverture, pas de flash de l'ancienne capture.
+      bigImg.removeAttribute("src");
+      if (opener) opener.focus();
+    });
+    // Clic sur le fond (hors de l'image et du bouton) : fermer.
+    box.addEventListener("click", function (e) {
+      if (e.target === box || e.target.classList.contains("lightbox__figure")) close();
+    });
+    $(".lightbox__close", box).addEventListener("click", close);
+    shots.forEach(function (img) {
+      let btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "zoom";
+      btn.setAttribute("aria-label", "Agrandir la capture : " + img.alt);
+      img.parentNode.insertBefore(btn, img);
+      btn.appendChild(img);
+      let badge = document.createElement("span");
+      badge.className = "zoom__badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+      btn.appendChild(badge);
+      btn.addEventListener("click", function () {
+        opener = btn;
+        bigImg.src = img.currentSrc || img.src;
+        caption.textContent = img.alt || "Capture agrandie";
+        root.classList.toggle("has-lightbox", true);
+        box.showModal();
+      });
+    });
   }
 
   /* ---------- Année du copyright ---------- */

@@ -3,6 +3,8 @@
 import {
   __resetNotificationTapsForTests,
   clearNotificationTaps,
+  completeNotificationTap,
+  peekNotificationTap,
   markAppNotReady,
   markAppReady,
   queueNotificationTap,
@@ -22,7 +24,7 @@ describe("notificationTapStore", () => {
     expect(takeNotificationTap()).toBeNull(); // démarrage en cours
     markAppReady();
     expect(listener).toHaveBeenCalled();
-    expect(takeNotificationTap()).toEqual(tap);
+    expect(takeNotificationTap()).toMatchObject(tap);
     expect(takeNotificationTap()).toBeNull();
   });
 
@@ -46,5 +48,17 @@ describe("notificationTapStore", () => {
     clearNotificationTaps();
     markAppReady();
     expect(takeNotificationTap()).toBeNull();
+  });
+
+  it("enfant pas encore chargé : le toucher reste en attente tant qu'il n'est pas terminé", () => {
+    markAppReady();
+    queueNotificationTap(tap);
+    expect(peekNotificationTap()?.key).toBe(tap.key); // regardé, pas retiré
+    expect(peekNotificationTap()?.key).toBe(tap.key); // toujours là au nouvel essai
+    expect(peekNotificationTap()?.queuedAt).toEqual(expect.any(Number));
+    completeNotificationTap(tap.key);
+    expect(peekNotificationTap()).toBeNull();
+    queueNotificationTap(tap); // même notification revue : ignorée
+    expect(peekNotificationTap()).toBeNull();
   });
 });

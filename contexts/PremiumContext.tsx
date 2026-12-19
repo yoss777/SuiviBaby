@@ -1,9 +1,10 @@
 // contexts/PremiumContext.tsx
 // État global du statut Premium de l'utilisateur.
 // Gère le cache offline (AsyncStorage TTL 7j), le mode dev toggle,
-// et sera connecté à RevenueCat quand les API keys seront prêtes.
+// et fusionne RevenueCat (achats en store) avec Firestore (droits hors store).
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AppState } from "react-native";
 import { listenToSubscriptionDoc } from "@/services/userRepository";
 import React, {
   createContext,
@@ -23,10 +24,17 @@ import {
   getStatusFromCustomerInfo,
   getBillingPeriodFromCustomerInfo,
   getExpiresAtFromCustomerInfo,
+  getStoreSubscriptionInfo,
   addCustomerInfoListener,
+  type StoreSubscriptionInfo,
 } from "@/services/revenueCatService";
 import { captureServiceError } from "@/utils/errorReporting";
-import { entitledTier, msUntilEntitlementEnds } from "@/utils/premiumEntitlement";
+import {
+  entitledTier,
+  mergeSubscriptionSources,
+  msUntilEntitlementEnds,
+  type SourceSnapshot,
+} from "@/utils/premiumEntitlement";
 
 // ============================================
 // TYPES
@@ -80,6 +88,11 @@ interface PremiumContextValue {
   devOverrideTier: (tier: PremiumTier | null) => void;
   devOverrideBilling: (period: BillingPeriod | null) => void;
   isLoading: boolean;
+  /**
+   * Abonnement du store en cours, d'après RevenueCat. null tant que RevenueCat
+   * n'a pas répondu (hors connexion, compte pas encore identifié).
+   */
+  storeSubscription: StoreSubscriptionInfo | null;
 }
 
 // ============================================
@@ -129,6 +142,7 @@ interface CachedPremiumState {
   grandfathered: boolean;
   /** Fin de la période payée : sans elle, un abonné annulé restait Premium hors ligne. */
   expiresAt?: string | null;
+  billingPeriod?: BillingPeriod;
   cachedAt: number;
 }
 
@@ -152,8 +166,9 @@ async function saveCache(state: Omit<CachedPremiumState, "cachedAt">) {
       CACHE_KEY,
       JSON.stringify({ ...state, cachedAt: Date.now() })
     );
-  } catch {
-    // Cache failure is non-critical
+  } catch (error) {
+    // Sans copie locale, le droit n'est plus connu hors ligne : on le signale.
+    captureServiceError(error, { service: "premium", operation: "saveCache" });
   }
 }
 
@@ -165,163 +180,180 @@ const PremiumContext = createContext<PremiumContextValue | null>(null);
 
 export function PremiumProvider({ children }: { children: React.ReactNode }) {
   const { firebaseUser } = useAuth();
-  const [tier, setTier] = useState<PremiumTier>("free");
-  const [status, setStatus] = useState<SubscriptionStatus>("active");
+  // Deux sources tenues à part puis fusionnées (mergeSubscriptionSources) :
+  // un « free » RevenueCat ne doit pas effacer un droit Firestore ouvert
+  // (parrainage, attribution manuelle).
+  const [rcSnap, setRcSnap] = useState<SourceSnapshot | null>(null);
+  const [storeSubscription, setStoreSubscription] = useState<StoreSubscriptionInfo | null>(null);
+  const [fsSnap, setFsSnap] = useState<SourceSnapshot | null>(null);
+  const [cachedSnap, setCachedSnap] = useState<SourceSnapshot | null>(null);
   const [grandfathered, setGrandfathered] = useState(false);
-  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>("unknown");
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
   // Réévalue le droit quand la période payée d'un abonné annulé se termine.
   const [entitlementClock, setEntitlementClock] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [devOverride, setDevOverride] = useState<PremiumTier | null>(null);
   const [devBillingOverride, setDevBillingOverride] = useState<BillingPeriod | null>(null);
+  const uid = firebaseUser?.uid ?? null;
 
   // Step 1: Init RevenuCat SDK on mount (no user yet)
   useEffect(() => {
     initRevenueCat().catch(() => {});
   }, []);
 
-  // Step 2: When user changes, sync with RevenuCat + Firestore fallback
+  // Step 2: When user changes, listen to RevenueCat and Firestore together
   useEffect(() => {
-    if (!firebaseUser?.uid) {
-      setTier("free");
-      setStatus("active");
-      setGrandfathered(false);
-      setExpiresAt(null);
+    setRcSnap(null);
+    setStoreSubscription(null);
+    setFsSnap(null);
+    setCachedSnap(null);
+    setGrandfathered(false);
+    if (!uid) {
       setIsLoading(false);
       logoutRevenueCat().catch(() => {});
       return;
     }
+    setIsLoading(true);
 
     let cancelled = false;
-    let unsubFallback: (() => void) | null = null;
-    const uid = firebaseUser.uid;
     // Set once RevenuCat or Firestore answered: the cache must not override it.
     let liveResolved = false;
 
     // Instant state from this account's cache while RevenuCat / Firestore load.
     loadCache(uid).then((cached) => {
       if (cancelled || liveResolved || !cached) return;
-      setTier(cached.tier);
-      setStatus(cached.status);
+      setCachedSnap({
+        tier: cached.tier,
+        status: cached.status,
+        expiresAt: cached.expiresAt ?? null,
+        billingPeriod: cached.billingPeriod ?? "unknown",
+      });
       setGrandfathered(cached.grandfathered);
-      setExpiresAt(cached.expiresAt ?? null);
     });
 
-    const syncFromRevenueCat = async () => {
-      try {
-        // Login to RevenuCat with Firebase UID
-        const customerInfo = await loginRevenueCat(firebaseUser.uid);
-        if (cancelled) return;
-        if (!customerInfo) {
-          // SDK not initialised or login failed: Firestore is the source of truth.
-          unsubFallback = syncFromFirestore();
-          return;
-        }
-
-        const rcTier = getTierFromCustomerInfo(customerInfo);
-        const rcStatus = getStatusFromCustomerInfo(customerInfo);
-        const rcBilling = getBillingPeriodFromCustomerInfo(customerInfo);
-        const rcExpiresAt = getExpiresAtFromCustomerInfo(customerInfo);
-
-        setTier(rcTier);
-        setStatus(rcStatus);
-        setBillingPeriod(rcBilling);
-        setExpiresAt(rcExpiresAt);
-        liveResolved = true;
-        saveCache({ uid, tier: rcTier, status: rcStatus, grandfathered: false, expiresAt: rcExpiresAt });
-        setIsLoading(false);
-      } catch (error) {
-        // RevenuCat failed — fallback to Firestore
-        captureServiceError(error, { service: "premium", operation: "revenueCatLogin" });
-        if (!cancelled) unsubFallback = syncFromFirestore();
+    // Compte RevenueCat identifié par logIn(uid) (voir tryLogin).
+    let rcIdentified = false;
+    const applyRc = (info: Parameters<typeof getTierFromCustomerInfo>[0]) => {
+      liveResolved = true;
+      setRcSnap({
+        tier: getTierFromCustomerInfo(info),
+        status: getStatusFromCustomerInfo(info),
+        billingPeriod: getBillingPeriodFromCustomerInfo(info),
+        expiresAt: getExpiresAtFromCustomerInfo(info),
+      });
+      // Abonnement du store : seulement une fois le compte identifié. Une info
+      // émise avant logIn (identifiant anonyme ou compte précédent) masquerait
+      // à tort le lien de résiliation d'un abonné.
+      if (rcIdentified) {
+        const next = getStoreSubscriptionInfo(info);
+        setStoreSubscription((prev) =>
+          prev &&
+          prev.hasActiveSubscription === next.hasActiveSubscription &&
+          prev.managementURL === next.managementURL
+            ? prev
+            : next,
+        );
       }
     };
 
-    const syncFromFirestore = () => {
-      return listenToSubscriptionDoc(
-        firebaseUser.uid,
-        (snap) => {
-          if (cancelled) return;
-          if (snap.exists()) {
-            const data = snap.data() as SubscriptionData;
-            // ISO (écrit par le webhook RevenueCat) ; Timestamp Firestore accepté par prudence.
-            const rawExpires = data.expiresAt as unknown;
-            const docExpiresAt =
-              typeof rawExpires === "string"
-                ? rawExpires
-                : rawExpires && typeof (rawExpires as { toDate?: () => Date }).toDate === "function"
-                  ? (rawExpires as { toDate: () => Date }).toDate().toISOString()
-                  : null;
-            // Même lecture que le serveur (subscriptionStateFrom).
-            const docGrandfathered = data.grandfathered === true || data.status === "grandfathered";
-            setTier(data.tier ?? "free");
-            setStatus(data.status ?? "active");
-            setBillingPeriod(data.billingPeriod ?? "unknown");
-            setGrandfathered(docGrandfathered);
-            setExpiresAt(docExpiresAt);
-            liveResolved = true;
-            saveCache({
-              uid,
-              tier: data.tier ?? "free",
-              status: data.status ?? "active",
-              grandfathered: docGrandfathered,
-              expiresAt: docExpiresAt,
-            });
-          }
+    // Connexion RevenueCat avec le uid Firebase. null : SDK absent ou échec
+    // (hors connexion au démarrage) ; Firestore décide seul en attendant.
+    // Retentée à chaque retour au premier plan jusqu'à réussir ; l'achat, lui,
+    // refait l'identification (ensureIdentified) et ne part jamais en anonyme.
+    let loginInFlight = false;
+    const tryLogin = async () => {
+      if (rcIdentified || loginInFlight) return;
+      loginInFlight = true;
+      try {
+        const customerInfo = await loginRevenueCat(uid);
+        if (cancelled) return;
+        if (customerInfo) {
+          rcIdentified = true;
+          applyRc(customerInfo);
           setIsLoading(false);
-        },
-        (error: unknown) => {
-          // Copie locale gardée faute de mieux : on le signale.
-          captureServiceError(error, { service: "premium", operation: "subscriptionFallbackListener" });
-          if (!cancelled) setIsLoading(false);
         }
-      );
+      } catch (error) {
+        captureServiceError(error, { service: "premium", operation: "revenueCatLogin" });
+      } finally {
+        loginInFlight = false;
+      }
     };
+    tryLogin();
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") tryLogin();
+    });
 
     // RevenuCat real-time listener
     const removeRCListener = addCustomerInfoListener((info) => {
       if (cancelled) return;
-      const rcTier = getTierFromCustomerInfo(info);
-      const rcStatus = getStatusFromCustomerInfo(info);
-      const rcBilling = getBillingPeriodFromCustomerInfo(info);
-      const rcExpiresAt = getExpiresAtFromCustomerInfo(info);
-      setTier(rcTier);
-      setStatus(rcStatus);
-      setBillingPeriod(rcBilling);
-      setExpiresAt(rcExpiresAt);
-      liveResolved = true;
-      saveCache({ uid, tier: rcTier, status: rcStatus, grandfathered: false, expiresAt: rcExpiresAt });
+      applyRc(info);
     });
 
-    syncFromRevenueCat();
-
-    // Firestore listener for grandfathered status (not in RevenuCat)
+    // Firestore : droits hors store et statut historique (absents de RevenueCat).
     const unsubFirestore = listenToSubscriptionDoc(
-      firebaseUser.uid,
+      uid,
       (snap) => {
         if (cancelled) return;
+        liveResolved = true;
         if (snap.exists()) {
           const data = snap.data() as SubscriptionData;
-          if (data.grandfathered === true || data.status === "grandfathered") setGrandfathered(true);
-          if (data.billingPeriod) setBillingPeriod(data.billingPeriod);
+          // ISO (écrit par le webhook RevenueCat) ; Timestamp Firestore accepté par prudence.
+          const rawExpires = data.expiresAt as unknown;
+          const docExpiresAt =
+            typeof rawExpires === "string"
+              ? rawExpires
+              : rawExpires && typeof (rawExpires as { toDate?: () => Date }).toDate === "function"
+                ? (rawExpires as { toDate: () => Date }).toDate().toISOString()
+                : null;
+          setFsSnap({
+            tier: data.tier ?? "free",
+            status: data.status ?? "active",
+            billingPeriod: data.billingPeriod ?? "unknown",
+            expiresAt: docExpiresAt,
+          });
+          // Même lecture que le serveur (subscriptionStateFrom).
+          setGrandfathered(data.grandfathered === true || data.status === "grandfathered");
+        } else {
+          // Aucun document : la copie locale n'a plus cours.
+          setFsSnap(null);
+          setCachedSnap(null);
+          setGrandfathered(false);
         }
+        setIsLoading(false);
       },
       (error: unknown) => {
+        // Copie locale gardée faute de mieux : on le signale.
         captureServiceError(error, { service: "premium", operation: "subscriptionListener" });
+        if (!cancelled) setIsLoading(false);
       }
     );
 
     return () => {
       cancelled = true;
+      appStateSub.remove();
       removeRCListener();
       unsubFirestore();
-      unsubFallback?.();
     };
-  }, [firebaseUser?.uid]);
+  }, [uid]);
 
-  // Abonné annulé : l'écran repasse en gratuit à la fin de la période payée,
-  // même app ouverte. setTimeout plafonné (~24,8 j) : on se relance au besoin.
+  const merged = useMemo(
+    () => (rcSnap || fsSnap ? mergeSubscriptionSources(rcSnap, fsSnap) : cachedSnap),
+    // entitlementClock : recalcul à l'échéance d'une des sources.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rcSnap, fsSnap, cachedSnap, entitlementClock],
+  );
+  const tier: PremiumTier = merged?.tier ?? "free";
+  const status: SubscriptionStatus = merged?.status ?? "active";
+  const expiresAt = merged?.expiresAt ?? null;
+  const billingPeriod: BillingPeriod = merged?.billingPeriod ?? "unknown";
+
+  // Copie locale : l'état fusionné, jamais celui d'une seule source.
+  useEffect(() => {
+    if (!uid || (!rcSnap && !fsSnap)) return;
+    saveCache({ uid, tier, status, grandfathered, expiresAt, billingPeriod });
+  }, [uid, rcSnap, fsSnap, tier, status, grandfathered, expiresAt, billingPeriod]);
+
+  // Abonné annulé : l'écran repasse en gratuit (ou sur l'autre source) à la
+  // fin de la période payée, même app ouverte. setTimeout plafonné (~24,8 j).
   useEffect(() => {
     const remaining = msUntilEntitlementEnds({ tier, status, expiresAt });
     if (remaining === null) return;
@@ -334,7 +366,6 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
 
   const grantedTier = useMemo(
     () => entitledTier({ tier, status, expiresAt }),
-    // entitlementClock : recalcul à l'échéance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tier, status, expiresAt, entitlementClock],
   );
@@ -402,8 +433,9 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       devOverrideTier,
       devOverrideBilling,
       isLoading,
+      storeSubscription,
     }),
-    [effectiveTier, status, effectiveBilling, isPremium, isFamily, grandfathered, isTrial, hasBillingIssue, checkFeatureAccess, devOverrideTier, devOverrideBilling, isLoading]
+    [effectiveTier, status, effectiveBilling, isPremium, isFamily, grandfathered, isTrial, hasBillingIssue, checkFeatureAccess, devOverrideTier, devOverrideBilling, isLoading, storeSubscription]
   );
 
   return (

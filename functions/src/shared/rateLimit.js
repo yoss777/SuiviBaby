@@ -11,7 +11,7 @@ const { HttpsError } = require("firebase-functions/v2/https");
  * @param {string} bucket - Nom du bucket (ex: "transcribe", "events", "delete")
  * @param {number} maxPerMinute
  */
-async function checkRateLimit(db, uid, bucket, maxPerMinute) {
+async function checkRateLimit(db, uid, bucket, maxPerMinute, extraFields = undefined) {
   const rateLimitRef = db.doc(`rate_limits/${uid}`);
   const now = Date.now();
   const oneMinuteAgo = now - 60 * 1000;
@@ -31,7 +31,8 @@ async function checkRateLimit(db, uid, bucket, maxPerMinute) {
       );
     }
 
-    tx.set(rateLimitRef, { [bucketKey]: [...recentRequests, now] }, { merge: true });
+    // extraFields : champs écrits dans la même transaction (ex. expireAt pour la TTL).
+    tx.set(rateLimitRef, { ...(extraFields || {}), [bucketKey]: [...recentRequests, now] }, { merge: true });
   });
 }
 

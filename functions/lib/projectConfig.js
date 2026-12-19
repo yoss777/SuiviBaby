@@ -31,18 +31,12 @@ function photosBucket() {
 }
 
 /**
- * Ancien bucket US par défaut du projet. Plus aucune écriture depuis le
- * 2026-11-02 ; il reste visé par les suppressions (comptes, enfants, photos)
- * jusqu'à sa suppression (SUIVI_ACTIONS 1.9, 2026-12-16), pour que ses copies
- * ne survivent pas à une demande d'effacement. À retirer juste avant 1.9.
+ * Tous les buckets de photos (une suppression doit les viser tous). L'ancien
+ * bucket US n'y figure plus depuis l'étape 1 de sa suppression
+ * (SUIVI_ACTIONS 1.9, docs/MIGRATION_PHOTOS_EU.md étape 9).
  */
-function legacyPhotosBucket() {
-  return `${projectId()}.firebasestorage.app`;
-}
-
-/** Tous les buckets de photos (une suppression doit les viser tous). */
 function photoBuckets() {
-  return [photosBucket(), legacyPhotosBucket()];
+  return [photosBucket()];
 }
 
 /** URL publique d'une fonction HTTPS europe-west1 du projet. */
@@ -54,7 +48,6 @@ module.exports = {
   PHOTOS_BUCKET_PARAM,
   projectId,
   photosBucket,
-  legacyPhotosBucket,
   photoBuckets,
   functionsBaseUrl,
 };

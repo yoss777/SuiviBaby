@@ -13,6 +13,14 @@ import VoiceCommandService from "@/services/voiceCommandService";
 import { canManageEvents } from "@/utils/eventPermissions";
 import { getUserChildAccess } from "@/utils/permissions";
 import { useAudioRecorder } from "./useAudioRecorder";
+import { buildEventDetails } from "@/utils/eventDisplay";
+import { toDate } from "@/utils/date";
+import {
+  buildVoiceSummary,
+  formatDurationMinutes,
+  withTargetEvent,
+  type VoiceEventSummary,
+} from "@/utils/voiceSummary";
 import {
   transcribeAudio,
   parseCommandsSmart,
@@ -68,11 +76,21 @@ export function useVoiceCommand(childId: string, useTestMode: boolean = false) {
     title: "",
     message: "",
   });
-  const [confirmModal, setConfirmModal] = useState({
+  const [confirmModal, setConfirmModal] = useState<{
+    visible: boolean;
+    title: string;
+    /** Texte brut : repli quand `items` est absent (messages système). */
+    message: string;
+    /** Événements à confirmer, rendus en cellules comme dans le journal. */
+    items?: VoiceEventSummary[];
+    /** Avertissement de troncature, affiché au-dessus des cellules. */
+    notice?: string;
+    onConfirm: null | (() => ConfirmHandlerResult);
+  }>({
     visible: false,
     title: "",
     message: "",
-    onConfirm: null as null | (() => ConfirmHandlerResult),
+    onConfirm: null,
   });
   const [permissionModal, setPermissionModal] = useState(false);
   const [transcriptionErrorModal, setTranscriptionErrorModal] = useState(false);
@@ -142,6 +160,10 @@ export function useVoiceCommand(childId: string, useTestMode: boolean = false) {
       visible: true,
       title: "Confirmer les ajouts",
       message: confirmMessage,
+      items: commands.map((cmd, index) => buildVoiceSummary(cmd, index, { multi: true })),
+      notice: truncated
+        ? `Phrase trop longue : seuls les ${commands.length} premiers événements ont été retenus.`
+        : undefined,
       onConfirm: async () => {
         if (runIdRef.current !== runId) return false;
         const { successCount, errors, notices, alert } = await executeMultipleCommands(
@@ -361,10 +383,20 @@ export function useVoiceCommand(childId: string, useTestMode: boolean = false) {
       // Capturer targetEvent pour la closure
       const eventToTarget = targetEvent;
 
+      let summary = buildVoiceSummary(commandWithChildId);
+      if (targetEvent && (action === "modify" || action === "delete")) {
+        summary = withTargetEvent(
+          summary,
+          toDate(targetEvent.date),
+          buildEventDetails(targetEvent, { toDate, formatDuration: formatDurationMinutes }),
+        );
+      }
+
       setConfirmModal({
         visible: true,
         title: confirmTitle,
         message: confirmMessage,
+        items: [summary],
         onConfirm: async () => {
           if (isStale()) return false;
           const success = await executeCommand(

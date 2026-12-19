@@ -15,6 +15,10 @@ export interface UsageQuotaStatus {
   usedForChild?: boolean;
   /** Rapport pour le pédiatre : nouvel essai d'une requête déjà comptée. */
   replay?: boolean;
+  /** Rapport offert : recréations encore possibles (3 en 7 jours), 0 si épuisées. */
+  recreationsLeft?: number;
+  /** Rapport offert : fin du délai de recréation (millisecondes), null sinon. */
+  recreateUntil?: number | null;
 }
 
 const getUsageQuotaStatusCF = httpsCallable<

@@ -1,121 +1,117 @@
 // hooks/useReminderScheduler.ts
 // Re-planifie les notifications locales de rappel quand :
 // - les préférences changent (enabled, thresholds, heures calmes)
-// - un nouvel événement est créé (todayStats changent)
+// - le dernier événement d'une catégorie change
 // - l'enfant actif change
+//
+// Les heures des derniers événements viennent de la réponse du serveur
+// (écouteur de l'accueil, depuis hier 0 h), jamais des statistiques affichées :
+// celles-ci partent vides puis passent par le cache du jour, et « pas encore
+// chargé » était pris pour « aucun événement » (rappel à ouverture + seuil).
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { ReminderKey, ReminderPreferences } from "@/services/userPreferencesService";
 import {
-  cancelAllRemindersForChild,
+  cancelAllReminders,
+  EVENT_TYPE_TO_REMINDER,
   rescheduleAllReminders,
 } from "@/services/localNotificationService";
+import { toDate } from "@/utils/date";
+import { captureServiceError } from "@/utils/errorReporting";
 
-interface LastTimestamps {
-  repas: number | null;
-  pompages: number | null;
-  changes: number | null;
-  vitamines: number | null;
+export type LastTimestamps = Record<ReminderKey, number | null>;
+
+/** Dernier événement (ms) de chaque catégorie de rappel dans une liste d'événements. */
+export function lastReminderTimestamps(
+  events: readonly { type?: unknown; date?: unknown }[],
+): LastTimestamps {
+  const last: LastTimestamps = { repas: null, pompages: null, changes: null, vitamines: null };
+  for (const event of events) {
+    const cat = typeof event.type === "string" ? EVENT_TYPE_TO_REMINDER[event.type] : undefined;
+    if (!cat) continue;
+    const ms = toDate(event.date).getTime();
+    if (!Number.isFinite(ms)) continue;
+    const prev = last[cat];
+    if (prev === null || ms > prev) last[cat] = ms;
+  }
+  return last;
 }
 
-/**
- * Extracts the last event timestamp per reminder category from todayStats.
- * TodayStats structure:
- *   meals.biberons.lastTimestamp, meals.seins.lastTimestamp, meals.solides.lastTimestamp
- *   pompages.lastTimestamp
- *   mictions.lastTimestamp, selles.lastTimestamp
- *   vitamines.lastTimestamp
- */
-function extractLastTimestamps(todayStats: any): LastTimestamps {
-  const max = (...vals: (number | undefined | null)[]) =>
-    vals.reduce<number | null>((best, v) => {
-      if (v == null) return best;
-      return best === null || v > best ? v : best;
-    }, null);
-
-  return {
-    repas: max(
-      todayStats?.meals?.biberons?.lastTimestamp,
-      todayStats?.meals?.seins?.lastTimestamp,
-      todayStats?.meals?.solides?.lastTimestamp,
-      todayStats?.meals?.lastAbsoluteTimestamp,
-    ),
-    pompages: max(todayStats?.pompages?.lastTimestamp),
-    changes: max(
-      todayStats?.mictions?.lastTimestamp,
-      todayStats?.mictions?.lastAbsoluteTimestamp,
-      todayStats?.selles?.lastTimestamp,
-      todayStats?.selles?.lastAbsoluteTimestamp,
-    ),
-    vitamines: max(todayStats?.vitamines?.lastTimestamp),
-  };
-}
+const toDateOrNull = (ms: number | null) => (ms !== null ? new Date(ms) : null);
 
 /**
- * Hook qui re-planifie les notifications locales de rappel
- * dès que les préférences ou les timestamps changent.
- *
  * @param childId     ID de l'enfant actif (null si aucun)
- * @param prefs       Préférences de rappel (enabled + thresholds)
- * @param todayStats  Données du dashboard (contient lastTimestamp par type)
+ * @param prefs       Préférences de rappel (enabled + thresholds + heures calmes)
+ * @param last        Derniers événements de cet enfant selon le serveur ;
+ *                    null tant qu'ils ne sont pas connus (rien n'est écrit)
+ * @param accessibleChildIds  Enfants accessibles (clé triée « a,b,c ») : les
+ *                    rappels des autres sont annulés ; vide = on n'y touche pas
  */
 export function useReminderScheduler(
   childId: string | null | undefined,
   prefs: ReminderPreferences,
-  todayStats: any,
+  last: LastTimestamps | null,
+  accessibleChildIds: string,
 ) {
-  const prevChildIdRef = useRef<string | null>(null);
+  const { enabled, thresholds, quietHours } = prefs;
+  const { repas: tRepas, pompages: tPompages, changes: tChanges, vitamines: tVitamines } = thresholds;
+  const qhEnabled = quietHours?.enabled;
+  const qhStart = quietHours?.start;
+  const qhEnd = quietHours?.end;
+  const qhTimeZone = quietHours?.timeZone;
+  const known = last !== null;
+  const lRepas = last?.repas ?? null;
+  const lPompages = last?.pompages ?? null;
+  const lChanges = last?.changes ?? null;
+  const lVitamines = last?.vitamines ?? null;
 
   useEffect(() => {
     if (!childId) return;
 
-    // Si l'enfant a changé, annuler les rappels de l'ancien
-    if (prevChildIdRef.current && prevChildIdRef.current !== childId) {
-      cancelAllRemindersForChild(prevChildIdRef.current).catch(() => {});
-    }
-    prevChildIdRef.current = childId;
-
-    if (!prefs.enabled) {
-      cancelAllRemindersForChild(childId).catch(() => {});
+    // Rappels coupés : tout est annulé, sans attendre les données.
+    if (!enabled) {
+      cancelAllReminders().catch((e) =>
+        captureServiceError(e, { service: "localReminders", operation: "cancelAllDisabled" }),
+      );
       return;
     }
+    if (!known) return;
 
-    const timestamps = extractLastTimestamps(todayStats);
-    const lastDates: Partial<Record<ReminderKey, Date | null>> = {};
+    const quiet =
+      qhEnabled === undefined && qhStart === undefined && qhEnd === undefined && qhTimeZone === undefined
+        ? undefined
+        : { enabled: qhEnabled, start: qhStart, end: qhEnd, timeZone: qhTimeZone };
 
-    for (const cat of ["repas", "pompages", "changes", "vitamines"] as ReminderKey[]) {
-      const ts = timestamps[cat];
-      lastDates[cat] = ts ? new Date(ts) : null;
-    }
-
+    // La file du service ordonne les passages : seul le dernier écrit.
     rescheduleAllReminders(
       childId,
-      prefs.thresholds,
-      lastDates,
-      prefs.quietHours,
-    ).catch(() => {});
+      { repas: tRepas, pompages: tPompages, changes: tChanges, vitamines: tVitamines },
+      {
+        repas: toDateOrNull(lRepas),
+        pompages: toDateOrNull(lPompages),
+        changes: toDateOrNull(lChanges),
+        vitamines: toDateOrNull(lVitamines),
+      },
+      quiet as ReminderPreferences["quietHours"],
+      // Liste encore vide (chargement) : ne touche pas aux autres enfants.
+      accessibleChildIds ? accessibleChildIds.split(",") : undefined,
+    ).catch((e) => captureServiceError(e, { service: "localReminders", operation: "reschedule" }));
   }, [
     childId,
-    prefs.enabled,
-    prefs.thresholds.repas,
-    prefs.thresholds.pompages,
-    prefs.thresholds.changes,
-    prefs.thresholds.vitamines,
-    // Heures calmes : tout changement replanifie (décalage des rappels)
-    prefs.quietHours?.enabled,
-    prefs.quietHours?.start,
-    prefs.quietHours?.end,
-    prefs.quietHours?.timeZone,
-    // Re-trigger when any lastTimestamp changes
-    todayStats?.meals?.biberons?.lastTimestamp,
-    todayStats?.meals?.seins?.lastTimestamp,
-    todayStats?.meals?.solides?.lastTimestamp,
-    todayStats?.meals?.lastAbsoluteTimestamp,
-    todayStats?.pompages?.lastTimestamp,
-    todayStats?.mictions?.lastTimestamp,
-    todayStats?.mictions?.lastAbsoluteTimestamp,
-    todayStats?.selles?.lastTimestamp,
-    todayStats?.selles?.lastAbsoluteTimestamp,
-    todayStats?.vitamines?.lastTimestamp,
+    enabled,
+    tRepas,
+    tPompages,
+    tChanges,
+    tVitamines,
+    qhEnabled,
+    qhStart,
+    qhEnd,
+    qhTimeZone,
+    known,
+    lRepas,
+    lPompages,
+    lChanges,
+    lVitamines,
+    accessibleChildIds,
   ]);
 }

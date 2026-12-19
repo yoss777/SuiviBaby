@@ -33,12 +33,69 @@ describe("consumePediatricReport", () => {
     db = fakeDb();
   });
 
-  it("offre un rapport par enfant, puis refuse le second pour le même enfant", async () => {
+  it("offre un rapport par enfant, recréable 3 fois (même nouvelle demande), puis refuse", async () => {
     const first = await consumePediatricReport(db, "u1", "c1", REQ(1));
-    expect(first).toMatchObject({ allowed: true, isUnlimited: false, replay: false, used: 1 });
-    await expect(consumePediatricReport(db, "u1", "c1", REQ(2))).rejects.toMatchObject({
+    expect(first).toMatchObject({ allowed: true, isUnlimited: false, replay: false, used: 1, recreationsLeft: 3 });
+    // Autre téléphone ou identifiant perdu : recréation, pas un nouveau rapport.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(2))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 1 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(3))).resolves.toMatchObject({ replay: true, recreationsLeft: 0 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(4))).rejects.toMatchObject({
       code: "resource-exhausted",
     });
+  });
+
+  it("renvoi réseau (même identifiant dans les 2 minutes) : ne consomme rien", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    // Réponse perdue juste après la création : même identifiant renvoyé.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 3 });
+    // Identifiant inconnu (autre téléphone) : une recréation, puis son renvoi ne coûte rien.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(7))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(7))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+  });
+
+  it("entrée créée avant les alias (sans lastUseId ni aliases) : un renvoi est une recréation, puis la règle s'applique", async () => {
+    const at = Date.now() - 60 * 60 * 1000;
+    db = fakeDb({
+      "usage_limits/u1": { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ(1), childId: "c1", at }] },
+    });
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    // Le renvoi immédiat de ce même identifiant est désormais gratuit.
+    await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+  });
+
+  it("même identifiant après 2 minutes : une recréation est décomptée", async () => {
+    const t0 = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      await consumePediatricReport(db, "u1", "c1", REQ(1));
+      spy.mockReturnValue(t0 + 2 * 60 * 1000 + 1);
+      await expect(consumePediatricReport(db, "u1", "c1", REQ(1))).resolves.toMatchObject({ replay: true, recreationsLeft: 2 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("alias réutilisé pour un autre enfant : refusé", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    await consumePediatricReport(db, "u1", "c1", REQ(7)); // devient un alias de la demande de c1
+    expect(db.store["usage_limits/u1"].pediatricReportRequests[0].aliases).toEqual([REQ(7)]);
+    await expect(consumePediatricReport(db, "u1", "c2", REQ(7))).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+
+  it("mesure O3 : date du premier rapport offert écrite une seule fois", async () => {
+    await consumePediatricReport(db, "u1", "c1", REQ(1));
+    const first = db.store["usage_limits/u1"].firstPediatricReportAt;
+    expect(typeof first).toBe("number");
+    await consumePediatricReport(db, "u1", "c2", REQ(2)); // second enfant
+    expect(db.store["usage_limits/u1"].firstPediatricReportAt).toBe(first);
+  });
+
+  it("mesure O3 : compte d'avant la mesure (demandes sans date de premier rapport) : la date n'est pas inventée par une recréation", async () => {
+    const at = Date.now() - 3600_000;
+    db = fakeDb({ "usage_limits/u1": { pediatricReportChildren: ["c1"], pediatricReportRequests: [{ id: REQ(1), childId: "c1", at }] } });
+    await consumePediatricReport(db, "u1", "c1", REQ(5)); // recréation
+    expect(db.store["usage_limits/u1"].firstPediatricReportAt).toBeUndefined();
   });
 
   it("plafonne à 2 rapports offerts par compte", async () => {

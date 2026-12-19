@@ -645,6 +645,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "withdrawalRequests",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "adminAuditLog",
       "fieldPath": "expireAt",
       "ttl": true,

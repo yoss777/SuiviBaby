@@ -28,6 +28,7 @@
 
   <script src="/assets/js/theme.js"></script>
   <link rel="stylesheet" href="/assets/css/site.css">
+  <link rel="preload" as="image" href="/assets/media/hero-1.0.38-hd.webp" fetchpriority="high">
   <script src="/assets/js/site.js" defer></script>
 
   <script type="application/ld+json">
@@ -87,8 +88,9 @@
         ],
         "offers": [
           { "@type": "Offer", "name": "Gratuit", "price": "0", "priceCurrency": "EUR" },
-          { "@type": "Offer", "name": "Premium mensuel", "price": "3.99", "priceCurrency": "EUR" },
-          { "@type": "Offer", "name": "Premium annuel", "price": "29.99", "priceCurrency": "EUR" }
+          { "@type": "Offer", "name": "Premium mensuel", "price": "4.99", "priceCurrency": "EUR" },
+          { "@type": "Offer", "name": "Premium annuel", "price": "29.99", "priceCurrency": "EUR" },
+          { "@type": "Offer", "name": "Premium à vie (paiement unique)", "price": "69.99", "priceCurrency": "EUR" }
         ],
         "publisher": { "@id": "https://suivibaby.com/#org" }
       }
@@ -159,39 +161,28 @@
         </div>
 
         <div class="hero__visual">
-          <div class="float-card float-card--a" aria-hidden="true">
-            <span class="dot bg-violet">🌙</span>
-            <span>Nuit de 9 h 10<small>Record de la semaine</small></span>
-          </div>
-          <div class="float-card float-card--b" aria-hidden="true">
-            <span class="dot bg-teal">👥</span>
-            <span>Papa a ajouté un biberon<small>il y a 2 min</small></span>
-          </div>
-          <figure class="phone" id="live-demo" role="img" aria-label="Démonstration : des événements dictés à la voix s'ajoutent au journal du jour">
-            <div class="phone__screen">
-              <span class="phone__notch" aria-hidden="true"></span>
-              <div class="demo" aria-hidden="true">
-                <div class="demo__top">
-                  <span class="demo__baby"><span class="demo__avatar">👶</span>Léo · 4 mois</span>
-                  <span class="demo__date">Aujourd'hui</span>
-                </div>
-                <div class="demo__stats">
-                  <div class="demo__stat"><b data-stat="feeds">0</b><span>repas</span></div>
-                  <div class="demo__stat"><b data-stat="sleep">9 h 10</b><span>sommeil</span></div>
-                  <div class="demo__stat"><b data-stat="changes">0</b><span>changes</span></div>
-                </div>
-                <p class="demo__label">Journal</p>
-                <ol class="demo__list"></ol>
-                <div class="demo__voice">
-                  <span class="demo__mic"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
-                  <span class="demo__transcript">Maintenez pour parler…</span>
-                </div>
+          <!-- Vidéo filmée dans l'app (compte de démonstration), refaite par
+               scripts/site-media/record-hero.sh puis cut-hero.py : rien n'est reconstitué. -->
+          <figure class="hero-video" id="hero-video">
+            <div class="phone phone--video phone--tilt">
+              <div class="phone__screen">
+                <video class="phone__video" muted loop playsinline preload="none"
+                       width="810" height="1644" poster="/assets/media/hero-1.0.38-hd.webp"
+                       data-src="/assets/media/hero-1.0.38-hd.mp4"
+                       aria-label="Démonstration filmée de la saisie vocale dans SuiviBaby"
+                       aria-describedby="hero-video-desc">
+                  Saisie vocale d'un biberon de 150 ml dans SuiviBaby, puis confirmation.
+                </video>
               </div>
             </div>
+            <figcaption class="demo-say" id="hero-video-desc">
+              <svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg>
+              <span>Filmé dans l'app, sur un compte de démonstration (sans le son) : on dit « Biberon de 150 ml », on vérifie la proposition, on confirme, et le résumé du jour passe à 300 ml.</span>
+            </figcaption>
           </figure>
-          <p class="demo-toggle-wrap">
-            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button">Mettre la démo en pause</button>
-          </p>
+          <div class="demo-toggle-wrap">
+            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button" aria-controls="hero-video" hidden>Lire la vidéo</button>
+          </div>
         </div>
       </div>
     </section>
@@ -257,12 +248,12 @@
             <div class="phone-duo">
               <div class="phone">
                 <div class="phone__screen" data-screen="accueil">
-                  <img src="/assets/img/screens/accueil.webp" width="720" height="1455" alt="Écran d'accueil de SuiviBaby : dernier repas, durée de sommeil et dernière couche du jour" loading="lazy" decoding="async">
+                  <img src="/assets/img/screens/accueil.webp?v=20261218" width="720" height="1455" alt="Écran d'accueil de SuiviBaby : résumé du jour (repas, quantité bue, changes, vitamines) et lancement d'une sieste ou d'une balade" loading="lazy" decoding="async">
                 </div>
               </div>
               <div class="phone phone--back">
                 <div class="phone__screen" data-screen="timeline">
-                  <img src="/assets/img/screens/timeline.webp" width="720" height="1455" alt="Chronologie de la journée : liste des événements notés, heure par heure" loading="lazy" decoding="async">
+                  <img src="/assets/img/screens/timeline.webp?v=20261218" width="720" height="1455" alt="Chronologie de la journée : liste des événements notés, heure par heure" loading="lazy" decoding="async">
                 </div>
               </div>
             </div>
@@ -285,7 +276,7 @@
           <div class="feature__visual tint-teal reveal" data-delay="1">
             <div class="phone">
               <div class="phone__screen" data-screen="voix">
-                <img src="/assets/img/screens/voix.webp" width="720" height="1455" alt="Commande vocale : la phrase dictée est transcrite et l'événement proposé attend votre validation" loading="lazy" decoding="async">
+                <img src="/assets/img/screens/voix.webp?v=20261218" width="720" height="1455" alt="Commande vocale : une seule phrase donne deux événements, un biberon de 150 ml et une miction avec couche, présentés pour validation avant tout enregistrement" loading="lazy" decoding="async">
               </div>
             </div>
           </div>
@@ -300,13 +291,13 @@
             <ul class="checks">
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Courbes OMS</b> de poids, de taille et de périmètre crânien, incluses dans l'offre gratuite.</span></li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Conseils adaptés à l'âge</b> et repères pour chaque étape.</span></li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Rapport PDF</b> des tendances à montrer à un professionnel (1 rapport en gratuit, illimité en Premium).</span></li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span><b>Rapport PDF</b> des tendances à montrer à un professionnel (1 rapport offert par enfant en gratuit, illimité en Premium).</span></li>
             </ul>
           </div>
           <div class="feature__visual tint-violet reveal" data-delay="1">
             <div class="phone">
               <div class="phone__screen" data-screen="stats">
-                <img src="/assets/img/screens/croissance.webp" width="720" height="1455" alt="Courbe de croissance du bébé comparée aux standards de l'OMS" loading="lazy" decoding="async">
+                <img src="/assets/img/screens/croissance.webp?v=20261218" width="720" height="1455" alt="Courbe de croissance du bébé comparée aux standards de l'OMS" loading="lazy" decoding="async">
               </div>
             </div>
           </div>
@@ -328,7 +319,7 @@
           <div class="feature__visual tint-gold reveal" data-delay="1">
             <div class="phone">
               <div class="phone__screen" data-screen="partage">
-                <img src="/assets/img/screens/partage.webp" width="720" height="1455" alt="Écran de partage : invitation d'un proche par e-mail ou par code et droits de chaque personne" loading="lazy" decoding="async">
+                <img src="/assets/img/screens/partage.webp?v=20261218" width="720" height="1455" alt="Écran de partage : invitation d'un proche par code de partage ou par e-mail" loading="lazy" decoding="async">
               </div>
             </div>
           </div>
@@ -419,15 +410,15 @@
         <div class="section-head section-head--center reveal">
           <span class="eyebrow">Tarifs</span>
           <h2 id="pricing-title">L'essentiel est gratuit. Pour toujours.</h2>
-          <p>Passez à Premium seulement si vous en avez besoin. Sans engagement, résiliable à tout moment depuis votre store.</p>
+          <p>Passez à Premium seulement si vous en avez besoin : en abonnement sans engagement, résiliable à tout moment depuis votre store, ou en achat unique «&nbsp;à&nbsp;vie&nbsp;», sans renouvellement.</p>
         </div>
         <div class="billing-wrap reveal">
           <div class="billing" role="group" aria-label="Période de facturation">
             <button type="button" data-period="monthly" aria-pressed="false">Mensuel</button>
-            <button type="button" data-period="annual" aria-pressed="true">Annuel <em>−37 %</em></button>
+            <button type="button" data-period="annual" aria-pressed="true">Annuel <em><span aria-hidden="true">−49 % vs mensuel</span><span class="sr-only">, 49 % moins cher que le mensuel</span></em></button>
           </div>
         </div>
-        <div class="plans">
+        <div class="plans plans--3">
           <article class="plan reveal">
             <h3>Gratuit</h3>
             <p class="plan__price">0 €</p>
@@ -437,22 +428,33 @@
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Statistiques et courbes de croissance OMS</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Partage illimité avec la famille</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>3 commandes vocales par jour</li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>1 rapport PDF</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>1 rapport pour le pédiatre offert par enfant</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rappels, récap hebdo, sombre la nuit</li>
             </ul>
           </article>
           <article class="plan plan--hl reveal" data-delay="1">
             <h3>Premium</h3>
-            <p class="plan__price" aria-live="polite" aria-atomic="true"><span data-price-monthly="3,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
-            <p class="plan__sub" data-sub-monthly="Sans engagement" data-sub-annual="soit 2,49 € par mois">soit 2,49 € par mois</p>
+            <p class="sr-only" aria-live="polite" data-billing-status></p>
+            <p class="plan__price"><span data-price-monthly="4,99 €" data-price-annual="29,99 €">29,99 €</span> <small data-unit>/an</small></p>
+            <p class="plan__sub" data-sub-monthly="Sans engagement" data-sub-annual="facturés une fois par an, soit moins de 2,50 € par mois">facturés une fois par an, soit moins de 2,50 € par mois</p>
             <ul class="checks">
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Tout le plan Gratuit</li>
               <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Jusqu’à 50 commandes vocales par jour</li>
-              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rapports PDF illimités</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rapports pour le pédiatre illimités</li>
+            </ul>
+          </article>
+          <article class="plan reveal" data-delay="2">
+            <h3>Premium à vie</h3>
+            <p class="plan__price">69,99 €</p>
+            <p class="plan__sub">Paiement unique, sans abonnement ni renouvellement</p>
+            <ul class="checks">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Tout le plan Premium</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg>Rien à résilier, aucun prélèvement ensuite</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4.5 4.5L19 7"/></svg><span>Pour toute la durée d’exploitation de SuiviBaby (<a href="/terms#abonnements">CGU&nbsp;§9.7</a>)</span></li>
             </ul>
           </article>
         </div>
-        <p class="pricing-note">Prix TTC indicatifs pour la France, facturés par l'App Store ou Google Play ; le prix affiché dans votre store fait foi. Une option « à vie » est également proposée dans l'application. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
+        <p class="pricing-note">Prix TTC en France, facturés par l'App Store ou Google Play. Dans les autres pays, le prix en monnaie locale est affiché par votre store avant l'achat. Formule annuelle : 14 jours offerts pour un premier abonnement, puis 29,99 €/an ; le montant et la date du premier prélèvement sont indiqués par votre store avant l'achat. L'achat unique «&nbsp;à&nbsp;vie&nbsp;» se fait dans l'application. Voir les <a href="/terms#abonnements">conditions d'abonnement</a>.</p>
       </div>
     </section>
 
@@ -466,7 +468,7 @@
         <div class="faq reveal">
           <details>
             <summary>SuiviBaby est-elle vraiment gratuite ?</summary>
-            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. L’abonnement Premium, seule offre payante, donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports PDF illimités (1 en gratuit).</p></div>
+            <div class="faq__body"><p>Oui. Le suivi complet (18 types d'événements, enfants illimités, statistiques et courbes de croissance OMS, partage illimité avec la famille) est gratuit et sans publicité. Premium, seule offre payante (en abonnement mensuel ou annuel, ou en achat unique « à vie »), donne jusqu’à 50 commandes vocales par jour (3 en gratuit) et des rapports pour le pédiatre illimités (1 offert par enfant en gratuit).</p></div>
           </details>
           <details>
             <summary>Fonctionne-t-elle sur iPhone et Android ?</summary>
@@ -544,6 +546,7 @@
           <ul>
             <li><a href="/privacy">Confidentialité</a></li>
             <li><a href="/terms">Conditions d'utilisation</a></li>
+            <li><a href="/retractation">Se rétracter du contrat</a></li>
             <li><a href="/mentions-legales">Mentions légales</a></li>
             <li><a href="/delete-account">Supprimer mon compte</a></li>
           </ul>

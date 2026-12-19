@@ -31,6 +31,8 @@ import { useChildPermissions } from "@/hooks/useChildPermissions";
 import { useExams } from "@/hooks/useExams";
 import { usePediatricReport } from "@/hooks/usePediatricReport";
 import { lastExamDoneAt } from "@/utils/examSchedule";
+import { deName } from "@/utils/frenchElision";
+import { pediatricReportStatusText } from "@/utils/pediatricReportStatusText";
 import {
   clampReportPeriod,
   defaultReportPeriod,
@@ -164,20 +166,14 @@ export default function PediatricReportScreen() {
 
   const askParent = useCallback(() => {
     void Share.share({
-      message: `Peux-tu préparer le rapport pour le pédiatre de ${child?.name ?? "notre enfant"} dans SuiviBaby (Statistiques, Préparer la visite) ?`,
+      message: `Peux-tu préparer le rapport pour le pédiatre ${child?.name ? deName(child.name) : "de notre enfant"} dans SuiviBaby (Statistiques, Préparer la visite) ?`,
     });
   }, [child?.name]);
 
-  const statusText = useMemo(() => {
-    if (report.statusError) return "Impossible de vérifier votre rapport offert pour le moment. Vous pourrez quand même créer le PDF si votre accès le permet.";
-    const s = report.status;
-    if (!s) return null;
-    if (s.isUnlimited) return "Premium : rapports illimités.";
-    if (s.allowed) return "Le rapport de cet enfant vous est offert. L'aperçu est gratuit ; le rapport est compté quand vous créez le PDF.";
-    return s.usedForChild
-      ? "Le rapport offert pour cet enfant a déjà été utilisé."
-      : "Les rapports offerts de ce compte ont déjà été utilisés.";
-  }, [report.status, report.statusError]);
+  const statusText = useMemo(
+    () => pediatricReportStatusText(report.status, Boolean(report.statusError)),
+    [report.status, report.statusError],
+  );
 
   const header = <Stack.Screen options={{ title: "Préparer la visite" }} />;
 

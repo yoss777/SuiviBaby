@@ -29,21 +29,24 @@ appId: com.tesfa.suivibaby
     visible: "Compte"
     timeout: 5000
 
-# Taper sur "SuiviBaby+" (le label du setting premium)
-- tapOn: "SuiviBaby+"
+# Taper sur "Premium" (le label du setting premium)
+- tapOn: "Premium"
 
 # Attendre l'ecran premium
 - extendedWaitUntil:
     visible: "Gratuit"
     timeout: 8000
 
-# Verifier que les 3 plans sont visibles
+# Verifier que les 2 plans sont visibles
 - assertVisible: "Gratuit"
 - assertVisible: "Premium"
-- assertVisible: "Famille"
 
-# Verifier les prix
-- assertVisible: "3,99"
+# Verifier les prix : annuel en premier, equivalent mensuel arrondi au-dessus
+- extendedWaitUntil:
+    visible: ".*29,99.*"
+    timeout: 8000
+- assertVisible: ".*moins de 2,50.*"
+- assertNotVisible: "Meilleur prix"
 
 # Scroller vers le bas pour voir le bouton "Restaurer mes achats"
 - scrollUntilVisible:
@@ -52,5 +55,4 @@ appId: com.tesfa.suivibaby
     timeout: 5000
 
 # Verifier le bouton de restauration
-- assertVisible:
-    id: "Restaurer mes achats precedents"
+- assertVisible: "Restaurer mes achats"

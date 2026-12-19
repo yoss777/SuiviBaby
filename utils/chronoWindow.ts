@@ -26,3 +26,45 @@ export function olderSliceBounds(
   const jusqu = new Date(windowStart(liveDays, from).getTime() - 1);
   return { depuis, jusqu };
 }
+
+/**
+ * Jonction des deux tranches (récente + ancienne), dédoublonnée par id. Les
+ * deux écouteurs ne se mettent pas à jour en même temps : un événement dont
+ * la date passe d'une tranche à l'autre peut apparaître brièvement dans les
+ * deux. La version récente l'emporte.
+ */
+export function combineSlices<T extends { id?: string }>(
+  recent: readonly T[],
+  older: readonly T[],
+): T[] {
+  if (older.length === 0) return [...recent];
+  const seen = new Set<string>();
+  for (const e of recent) if (e.id) seen.add(e.id);
+  const out = [...recent];
+  for (const e of older) {
+    if (e.id && seen.has(e.id)) continue;
+    out.push(e);
+  }
+  return out;
+}
+
+/**
+ * Répartit une lecture serveur ponctuelle (toute la fenêtre) entre la tranche
+ * récente (à partir de `liveStart`) et la tranche ancienne. Les événements
+ * sans date valide restent dans la tranche récente.
+ */
+export function splitSlices<T>(
+  events: readonly T[],
+  liveStart: Date,
+  getTime: (e: T) => number,
+): { recent: T[]; older: T[] } {
+  const start = liveStart.getTime();
+  const recent: T[] = [];
+  const older: T[] = [];
+  for (const e of events) {
+    const t = getTime(e);
+    if (Number.isFinite(t) && t < start) older.push(e);
+    else recent.push(e);
+  }
+  return { recent, older };
+}

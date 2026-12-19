@@ -198,6 +198,18 @@ export const getMomentRepasFromHeure = (
   return "collation";
 };
 
+/**
+ * Type d'aliment proposé pour un moment de repas (nouveau repas) :
+ * céréales au petit-déjeuner, yaourt au goûter, purée sinon.
+ */
+export const getTypeSolideForMoment = (
+  moment: (typeof MOMENT_REPAS_OPTIONS)[number]["value"] | undefined,
+): (typeof SOLIDE_TYPE_OPTIONS)[number]["value"] => {
+  if (moment === "petit_dejeuner") return "cereales";
+  if (moment === "gouter") return "yaourt";
+  return "puree";
+};
+
 export const QUANTITE_SOLIDE_OPTIONS = [
   { value: "peu", label: "Peu", description: "Quelques cuillères" },
   { value: "moyen", label: "Moyen", description: "Une portion normale" },

@@ -3,7 +3,7 @@
 // Rapport pour le pédiatre (cadrage v2, docs/strategie/RAPPORT_PEDIATRE_CADRAGE.md) :
 // collecte serveur → aperçu (gratuit) → consommation du rapport offert côté
 // serveur AVANT l'impression → impression → avertissement → partage.
-// Un nouvel essai réutilise le même requestId (7 jours et 5 fois côté
+// Un nouvel essai réutilise le même requestId (7 jours et 3 fois côté
 // serveur) : rien n'est compté deux fois. Il est gardé même après le partage :
 // la feuille de partage ne dit pas si le parent a vraiment partagé ou l'a
 // fermée, et un rapport offert ne doit pas se perdre sur une feuille fermée. Aucune donnée de santé n'est envoyée
@@ -313,7 +313,7 @@ export function usePediatricReport({ childId, uid, confirmShare }: Options) {
         return "error";
       }
       // requestId gardé : la feuille se résout aussi quand on la ferme sans
-      // partager. Le serveur borne les relances (7 jours, 5 fois).
+      // partager. Le serveur borne les recréations (7 jours, 3 fois).
       return "shared";
     } catch (e) {
       captureServiceError(e, { service: "pediatricReport", operation: "generate" });

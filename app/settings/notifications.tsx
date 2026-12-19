@@ -23,6 +23,7 @@ import { Colors } from "@/constants/theme";
 import { useToast } from "@/contexts/ToastContext";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { cancelAllExamReminders } from "@/services/examReminderService";
+import { setExamRemindersSetting } from "@/services/examReminderSettingStore";
 import { captureServiceError } from "@/utils/errorReporting";
 import {
   isDevicePushEnabled,
@@ -42,6 +43,7 @@ import {
   type QuietHours,
 } from "@/utils/quietHours";
 import * as Notifications from "expo-notifications";
+import { reportNotificationPermission } from "@/services/notificationPermissionStore";
 
 /** Délai avant d'écrire une heure choisie : le sélecteur iOS notifie à chaque cran. */
 const QUIET_HOURS_SAVE_DELAY_MS = 800;
@@ -191,9 +193,11 @@ export default function NotificationsScreen() {
 
     try {
       const current = await Notifications.getPermissionsAsync();
+      reportNotificationPermission(current.status);
       if (current.status === "granted") return true;
 
       const requested = await Notifications.requestPermissionsAsync();
+      reportNotificationPermission(requested.status);
       if (requested.status === "granted") return true;
 
       setModalConfig({
@@ -262,11 +266,29 @@ export default function NotificationsScreen() {
         await setDevicePushEnabled(value);
       } else {
         await mettreAJourPreferencesNotifications({ [key]: value });
+        // Accueil prévenu tout de suite : réactivé, le rappel est replanifié sans relance.
+        if (key === "examReminders") setExamRemindersSetting(value);
         // Rappel des examens coupé : annule aussi ceux déjà planifiés pour les autres enfants.
         if (key === "examReminders" && !value) {
-          await cancelAllExamReminders().catch((e) =>
-            captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" }),
+          const cancelled = await cancelAllExamReminders().then(
+            () => true,
+            (e) => {
+              captureServiceError(e, { service: "examReminders", operation: "cancelAllOnOptOut" });
+              return false;
+            },
           );
+          if (!cancelled) {
+            showToast("Préférence enregistrée, mais un rappel déjà prévu n’a pas pu être annulé. Réessayez plus tard.");
+            return;
+          }
+        }
+        // Réactivé sans autorisation de notifications : le dire, sinon rien n'arrivera.
+        if (key === "examReminders" && value) {
+          const { status } = await Notifications.getPermissionsAsync().catch(() => ({ status: "undetermined" as const }));
+          if (status === "denied") {
+            showToast("Préférence enregistrée. Autorisez les notifications de SuiviBaby dans les réglages du téléphone pour recevoir ce rappel.");
+            return;
+          }
         }
       }
       // P6: Toast on save success
@@ -284,6 +306,7 @@ export default function NotificationsScreen() {
     value: boolean,
     onValueChange: (value: boolean) => void,
     label?: string,
+    description?: string,
   ) => (
     <Switch
       value={value}
@@ -297,9 +320,9 @@ export default function NotificationsScreen() {
       ios_backgroundColor={nc.textMuted + "30"}
       accessibilityRole="switch"
       accessibilityLabel={label}
-      accessibilityHint={
-        value ? "Appuyez pour désactiver" : "Appuyez pour activer"
-      }
+      // La description du réglage est lue au focus (le rôle « interrupteur »
+      // dit déjà qu'on l'active ou le désactive).
+      accessibilityHint={description ?? (value ? "Appuyez pour désactiver" : "Appuyez pour activer")}
       accessibilityState={{ checked: value, disabled: isLoading }}
     />
   );
@@ -317,7 +340,7 @@ export default function NotificationsScreen() {
           {description}
         </Text>
       </View>
-      {renderSwitch(value, onValueChange, title)}
+      {renderSwitch(value, onValueChange, title, description)}
     </View>
   );
 

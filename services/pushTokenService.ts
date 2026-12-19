@@ -26,6 +26,7 @@ import { installedWidgetCount } from "@/modules/widget-push";
 import { getWidgetLinkKey } from "@/services/widgetLinkKey";
 import { captureServiceError } from "@/utils/errorReporting";
 import { isConnectivityError } from "@/utils/networkError";
+import { reportNotificationPermission } from "@/services/notificationPermissionStore";
 
 const COLLECTION = "device_tokens";
 // Projet EAS courant (@yoss7/suivibaby), lu dans app.json : l'ancien identifiant
@@ -90,10 +91,12 @@ async function getExpoPushToken(): Promise<string | null> {
   if (Constants.appOwnership === "expo") return null;
 
   const { status } = await Notifications.getPermissionsAsync();
+  reportNotificationPermission(status);
   notificationsGranted = status === "granted";
   if (!notificationsGranted) {
     const { status: newStatus } =
       await Notifications.requestPermissionsAsync();
+    reportNotificationPermission(newStatus);
     notificationsGranted = newStatus === "granted";
     // Android : le jeton sert aussi aux données du widget (messages sans
     // notification visible), qui n'ont pas besoin de la permission.
