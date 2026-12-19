@@ -2310,7 +2310,7 @@ describe("validateReferralCode — one referral per account (audit A2)", () => {
     referralStore({ "referral_codes/SAM-AAAA-BBBB": { uid: "parrain" } });
     await expect(redeem("filleul", "")).rejects.toThrow("invalide");
     await expect(redeem("filleul", "SAM-ZZZZ-ZZZZ")).rejects.toThrow("introuvable");
-    await expect(redeem("parrain", "sam-aaaa-bbbb")).rejects.toThrow("propre code");
+    await expect(redeem("parrain", "sam-aaaa-bbbb")).rejects.toMatchObject({ details: { reason: "own-code" } });
   });
 
   it("rewards both users, records the use and counts it for the referrer", async () => {
@@ -2348,7 +2348,7 @@ describe("validateReferralCode — one referral per account (audit A2)", () => {
       "referral_codes/SAM-AAAA-BBBB": { uid: "parrain" },
       "user_promos/parrain": { referralCount: 10 },
     });
-    await redeem("filleul", "SAM-AAAA-BBBB");
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).resolves.toMatchObject({ filleulRewarded: true });
     expect(docs.get("subscriptions/filleul")).toMatchObject({ source: "referral_reward" });
     expect(docs.has("subscriptions/parrain")).toBe(false);
     expect(docs.get("user_promos/parrain").referralCount).toBe(11);

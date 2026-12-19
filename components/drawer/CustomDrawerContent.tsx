@@ -68,7 +68,8 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
   const [errorModal, setErrorModal] = useState({ visible: false, message: "" });
   const [referralCode, setReferralCode] = useState("");
   const [referralCount, setReferralCount] = useState(0);
-  const [hasBeenReferred, setHasBeenReferred] = useState(false);
+  // null tant que l'état n'est pas lu : le lien de saisie n'apparaît qu'ensuite.
+  const [hasBeenReferred, setHasBeenReferred] = useState<boolean | null>(null);
   const [marketingEnabled, setMarketingEnabled] = useState(false);
   const [currentPromo, setCurrentPromo] = useState<import("@/types/promo").Promotion | null>(null);
   const permissions = useChildPermissions(activeChild?.id, firebaseUser?.uid);
@@ -387,9 +388,9 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
               referralCount={referralCount}
               onCopyCode={() => showToast("Code copié !")}
               onEnterCode={
-                hasBeenReferred
-                  ? undefined
-                  : () => guardedPush("/settings/referral-code" as any)
+                hasBeenReferred === false
+                  ? () => guardedPush("/settings/referral-code" as any)
+                  : undefined
               }
               colorScheme={colorScheme}
               transparent

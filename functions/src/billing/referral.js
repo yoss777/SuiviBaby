@@ -112,7 +112,7 @@ const validateReferralCode = onCall(
       throw new HttpsError("not-found", "Code parrainage introuvable.");
     }
     if (parrainUid === filleulUid) {
-      throw new HttpsError("failed-precondition", "Vous ne pouvez pas utiliser votre propre code.");
+      throw new HttpsError("failed-precondition", "Vous ne pouvez pas utiliser votre propre code.", { reason: "own-code" });
     }
 
     // Parrainages enregistrés avant le correctif (identifiant aléatoire).
@@ -139,6 +139,9 @@ const validateReferralCode = onCall(
     let parrainRewarded = false;
     let filleulRewarded = false;
     await db.runTransaction(async (tx) => {
+      // Firestore can run this callback again: start each attempt clean.
+      parrainRewarded = false;
+      filleulRewarded = false;
       const referralRef = db.doc(`referrals/${filleulUid}`);
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
       const parrainPromosRef = db.doc(`user_promos/${parrainUid}`);

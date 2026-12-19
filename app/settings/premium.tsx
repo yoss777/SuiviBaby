@@ -1003,7 +1003,6 @@ export default function PremiumScreen() {
               style={styles.restoreButton}
               onPress={() => router.push("/settings/referral-code" as any)}
               accessibilityRole="button"
-              accessibilityLabel="Saisir un code de parrainage"
             >
               <Text style={[styles.restoreText, { color: nc.todayAccent }]}>
                 J&apos;ai un code de parrainage

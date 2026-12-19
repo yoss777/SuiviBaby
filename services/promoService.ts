@@ -241,8 +241,12 @@ export function normalizeReferralCodeInput(text: string): string {
   return text.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, REFERRAL_CODE_MAX_LENGTH);
 }
 
+const REFERRAL_CODE_FORMAT = new RegExp(
+  `^[A-Z0-9-]{${REFERRAL_CODE_MIN_LENGTH},${REFERRAL_CODE_MAX_LENGTH}}$`,
+);
+
 export function isReferralCodeFormatValid(code: string): boolean {
-  return /^[A-Z0-9-]{4,20}$/.test(code);
+  return REFERRAL_CODE_FORMAT.test(code);
 }
 
 /**
@@ -256,12 +260,20 @@ export async function hasUsedReferralCode(): Promise<boolean | null> {
     return Boolean(snap.exists() && snap.data()?.referredBy);
   } catch (e) {
     console.error("[promoService] hasUsedReferralCode error:", e);
+    captureServiceError(e, { service: "promo", operation: "hasUsedReferralCode" });
     return null;
   }
 }
 
 /** Error code thrown by redeemReferralCode when the account was referred. */
 export const REFERRAL_ALREADY_USED = "referral-already-used";
+
+/** True for the error redeemReferralCode throws when the account was already referred. */
+export function isReferralAlreadyUsedError(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === REFERRAL_ALREADY_USED;
+}
+
+const GENERIC_REFERRAL_ERROR = "Le code n'a pas pu être vérifié. Réessayez dans un instant.";
 
 /** "18 janvier 2027", or null for a missing / invalid date. */
 export function formatRewardEnd(expiresAt: string | null): string | null {
@@ -287,14 +299,24 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
   try {
     const call = httpsCallable<
       { referralCode: string },
-      { filleulRewarded?: boolean; expiresAt?: string | null }
+      { success?: boolean; filleulRewarded?: boolean; expiresAt?: string | null }
     >(functions, "validateReferralCode");
     const { data } = await call({ referralCode: normalizeReferralCodeInput(code) });
-    // Older servers answered without filleulRewarded: they always rewarded.
-    const rewarded = data?.filleulRewarded !== false;
-    return { rewarded, expiresAt: rewarded ? data?.expiresAt ?? null : null };
-  } catch (error: any) {
-    if (isEmailNotVerifiedError(error)) throw createEmailNotVerifiedError();
+    if (data?.success !== true) {
+      // Never announce a free month on an unexpected answer.
+      captureServiceError(new Error("validateReferralCode: unexpected response"), {
+        service: "promo",
+        operation: "redeemReferralCode",
+      });
+      throw Object.assign(new Error(GENERIC_REFERRAL_ERROR), { mapped: true });
+    }
+    // Servers before #206 answered without filleulRewarded: they always rewarded.
+    const rewarded = data.filleulRewarded !== false;
+    return { rewarded, expiresAt: rewarded ? (data.expiresAt ?? null) : null };
+  } catch (caught: unknown) {
+    if ((caught as { mapped?: boolean })?.mapped) throw caught;
+    if (isEmailNotVerifiedError(caught)) throw createEmailNotVerifiedError();
+    const error = caught as { code?: unknown; details?: { reason?: unknown } | null };
     switch (error?.code) {
       case "functions/invalid-argument":
         throw new Error("Ce code n'a pas le bon format.");
@@ -307,15 +329,18 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       }
       case "functions/resource-exhausted":
         throw new Error("Trop de tentatives. Réessayez dans une minute.");
-      case "functions/failed-precondition":
-        // Own code (the e-mail case is handled above).
-        throw new Error("Vous ne pouvez pas utiliser votre propre code.");
       case "functions/unauthenticated":
         throw new Error("Reconnectez-vous puis réessayez.");
+      case "functions/unavailable":
+      case "functions/deadline-exceeded":
+        throw new Error("Pas de connexion. Vérifiez votre réseau puis réessayez.");
       default:
-        console.error("[promoService] redeemReferralCode error:", error);
-        captureServiceError(error, { service: "promo", operation: "redeemReferralCode" });
-        throw new Error("Le code n'a pas pu être vérifié. Vérifiez votre connexion et réessayez.");
+        if (error?.code === "functions/failed-precondition" && error.details?.reason === "own-code") {
+          throw new Error("Vous ne pouvez pas utiliser votre propre code.");
+        }
+        console.error("[promoService] redeemReferralCode error:", caught);
+        captureServiceError(caught, { service: "promo", operation: "redeemReferralCode" });
+        throw new Error(GENERIC_REFERRAL_ERROR);
     }
   }
 }

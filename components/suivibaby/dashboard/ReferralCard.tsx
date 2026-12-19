@@ -176,7 +176,6 @@ export const ReferralCard = memo(function ReferralCard({
           onPress={onEnterCode}
           hitSlop={8}
           accessibilityRole="link"
-          accessibilityLabel="Vous avez reçu un code ? Saisir un code de parrainage"
         >
           <Text style={[styles.enterCodeText, { color: tint }]}>
             {"Vous avez reçu un code ? Saisissez-le"}
@@ -190,12 +189,12 @@ export const ReferralCard = memo(function ReferralCard({
 
 const styles = StyleSheet.create({
   enterCodeLink: {
-    marginTop: 10,
-    minHeight: 32,
+    marginTop: 6,
+    minHeight: 44,
     justifyContent: "center",
   },
   enterCodeText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
     textDecorationLine: "underline",
   },

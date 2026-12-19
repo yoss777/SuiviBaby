@@ -79,7 +79,7 @@ describe("referral code service", () => {
   });
 
   it("sends the normalized code and returns the end of the free month", async () => {
-    mockCallable.mockResolvedValue({ data: { filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
+    mockCallable.mockResolvedValue({ data: { success: true, filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
     await expect(redeemReferralCode("sam-ab12-cd34")).resolves.toEqual({
       rewarded: true,
       expiresAt: "2027-01-19T10:00:00.000Z",
@@ -88,7 +88,7 @@ describe("referral code service", () => {
   });
 
   it("reports when an existing subscription was kept, and reads old server answers as rewarded", async () => {
-    mockCallable.mockResolvedValueOnce({ data: { filleulRewarded: false, expiresAt: null } });
+    mockCallable.mockResolvedValueOnce({ data: { success: true, filleulRewarded: false, expiresAt: null } });
     await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ rewarded: false, expiresAt: null });
     mockCallable.mockResolvedValueOnce({ data: { success: true } });
     await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ rewarded: true, expiresAt: null });
@@ -98,12 +98,26 @@ describe("referral code service", () => {
     ["functions/not-found", "Ce code n'existe pas"],
     ["functions/invalid-argument", "pas le bon format"],
     ["functions/resource-exhausted", "Trop de tentatives"],
-    ["functions/failed-precondition", "propre code"],
     ["functions/unauthenticated", "Reconnectez-vous"],
+    ["functions/unavailable", "Pas de connexion"],
     ["functions/internal", "n'a pas pu être vérifié"],
+    // Another precondition than the two known reasons: generic, never "own code".
+    ["functions/failed-precondition", "n'a pas pu être vérifié"],
   ])("maps %s to a French message, never the server text", async (code, message) => {
     mockCallable.mockRejectedValue(fnError(code));
     await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow(message);
+  });
+
+  it("says own code only when the server gives that reason", async () => {
+    mockCallable.mockRejectedValue(fnError("functions/failed-precondition", { details: { reason: "own-code" } }));
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("propre code");
+  });
+
+  it("never announces a free month on an unexpected answer", async () => {
+    mockCallable.mockResolvedValue({ data: null });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'a pas pu être vérifié");
+    mockCallable.mockResolvedValue({ data: { filleulRewarded: true } });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'a pas pu être vérifié");
   });
 
   it("flags an already referred account and an unverified e-mail", async () => {
@@ -142,14 +156,14 @@ describe("referral code screen", () => {
 
   it("prefills the code from the link, validates and shows the end date", async () => {
     mockParams = { code: "sam-ab12-cd34" };
-    mockCallable.mockResolvedValue({ data: { filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
+    mockCallable.mockResolvedValue({ data: { success: true, filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
     render(<ReferralCodeScreen />);
     const input = await screen.findByLabelText("Code de parrainage");
     expect(input.props.value).toBe("SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("1 mois Premium offert")).toBeTruthy();
     expect(screen.getByText(/19 janvier 2027/)).toBeTruthy();
-    fireEvent.press(screen.getByText("Continuer"));
+    fireEvent.press(screen.getByText("Terminer"));
     expect(mockBack).toHaveBeenCalled();
   });
 
@@ -163,7 +177,7 @@ describe("referral code screen", () => {
   });
 
   it("says the current subscription is kept when no month was added", async () => {
-    mockCallable.mockResolvedValue({ data: { filleulRewarded: false, expiresAt: null } });
+    mockCallable.mockResolvedValue({ data: { success: true, filleulRewarded: false, expiresAt: null } });
     render(<ReferralCodeScreen />);
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
@@ -185,11 +199,86 @@ describe("referral code screen", () => {
     await waitFor(() => expect(mockShowAlert).toHaveBeenCalledWith("E-mail non vérifié", expect.any(String), expect.any(Array)));
   });
 
+  it("sends one request for a double tap, then shows the reward", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    mockCallable.mockReturnValue(new Promise((r) => { resolve = r; }));
+    render(<ReferralCodeScreen />);
+    const input = await screen.findByLabelText("Code de parrainage");
+    fireEvent.changeText(input, "SAM-AB12-CD34");
+    fireEvent(input, "submitEditing");
+    fireEvent(input, "submitEditing");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    await waitFor(() => expect(mockCallable).toHaveBeenCalled());
+    expect(mockCallable).toHaveBeenCalledTimes(1);
+    resolve({ data: { success: true, filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
+    expect(await screen.findByText("1 mois Premium offert")).toBeTruthy();
+  });
+
+  it("keeps the result when the first check answers late", async () => {
+    let answerCheck: (v: unknown) => void = () => {};
+    mockGetDoc.mockReturnValue(new Promise((r) => { answerCheck = r; }));
+    mockCallable.mockResolvedValue({ data: { success: true, filleulRewarded: true, expiresAt: null } });
+    mockParams = { code: "SAM-AB12-CD34" };
+    render(<ReferralCodeScreen />);
+    expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+    answerCheck(snap({}));
+    fireEvent.press(await screen.findByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText("1 mois Premium offert")).toBeTruthy();
+    expect(screen.getByText(/actif pour un mois/)).toBeTruthy();
+  });
+
+  it("does not update after leaving the screen", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    mockCallable.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const view = render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    view.unmount();
+    resolve({ data: { success: true, filleulRewarded: true, expiresAt: null } });
+    await Promise.resolve();
+    expect(mockShowAlert).not.toHaveBeenCalled();
+  });
+
   it("switches to the already-used message when the server says so", async () => {
     mockCallable.mockRejectedValue(fnError("functions/already-exists"));
     render(<ReferralCodeScreen />);
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("Code déjà utilisé")).toBeTruthy();
+  });
+});
+
+describe("referral card entry link", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ReferralCard } = require("@/components/suivibaby/dashboard/ReferralCard");
+
+  it("shows the link only when a handler is given, and calls it", () => {
+    const onEnterCode = jest.fn();
+    const { rerender } = render(
+      <ReferralCard referralCode="SAM-AB12-CD34" referralCount={0} onCopyCode={jest.fn()} onEnterCode={onEnterCode} />,
+    );
+    fireEvent.press(screen.getByText("Vous avez reçu un code ? Saisissez-le"));
+    expect(onEnterCode).toHaveBeenCalled();
+    rerender(<ReferralCard referralCode="SAM-AB12-CD34" referralCount={0} onCopyCode={jest.fn()} />);
+    expect(screen.queryByText("Vous avez reçu un code ? Saisissez-le")).toBeNull();
+  });
+});
+
+describe("entry points in the source", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs = require("fs");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const path = require("path");
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+  it("the drawer offers the screen only once the account is known as not referred", () => {
+    const src = read("components/drawer/CustomDrawerContent.tsx");
+    expect(src).toContain("setHasBeenReferred(Boolean(promoState.referredBy))");
+    expect(src).toMatch(/hasBeenReferred === false\s*\?\s*\(\) => guardedPush\("\/settings\/referral-code"/);
+  });
+
+  it("the Premium screen offers it to free accounts only", () => {
+    const src = read("app/settings/premium.tsx");
+    expect(src).toMatch(/currentTier === "free" \? \([\s\S]{0,200}\/settings\/referral-code/);
   });
 });
