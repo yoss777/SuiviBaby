@@ -291,10 +291,12 @@
   if (shots.length && typeof HTMLDialogElement === "function") {
     let box = document.createElement("dialog");
     box.className = "lightbox";
-    box.setAttribute("aria-label", "Capture agrandie");
+    // Le nom de la fenêtre est la description de la capture (lue une seule
+    // fois : l'image agrandie a un alt vide, la légende porte le texte).
+    box.setAttribute("aria-labelledby", "lightbox-caption");
     box.innerHTML =
       '<button class="lightbox__close" type="button">Fermer</button>' +
-      '<figure class="lightbox__figure"><img class="lightbox__img" alt=""><figcaption class="lightbox__caption"></figcaption></figure>';
+      '<figure class="lightbox__figure"><img class="lightbox__img" alt=""><figcaption class="lightbox__caption" id="lightbox-caption"></figcaption></figure>';
     document.body.appendChild(box);
     let bigImg = $(".lightbox__img", box);
     let caption = $(".lightbox__caption", box);
@@ -302,6 +304,8 @@
     let close = function () { if (box.open) box.close(); };
     box.addEventListener("close", function () {
       root.classList.toggle("has-lightbox", false);
+      // Vider l'image : à la prochaine ouverture, pas de flash de l'ancienne capture.
+      bigImg.removeAttribute("src");
       if (opener) opener.focus();
     });
     // Clic sur le fond (hors de l'image et du bouton) : fermer.
@@ -324,8 +328,7 @@
       btn.addEventListener("click", function () {
         opener = btn;
         bigImg.src = img.currentSrc || img.src;
-        bigImg.alt = img.alt;
-        caption.textContent = img.alt;
+        caption.textContent = img.alt || "Capture agrandie";
         root.classList.toggle("has-lightbox", true);
         box.showModal();
       });
