@@ -1884,7 +1884,7 @@ describe("resolveReport (B6.S7 atomic claim)", () => {
 describe("photo deletion when a child is purged", () => {
   const { mockStorage, mockBucket } = require("./setup");
 
-  it("wipes children/{childId}/ in both the EU and the legacy US bucket", async () => {
+  it("wipes children/{childId}/ in the EU bucket only (legacy US bucket retired)", async () => {
     const requestRef = {
       id: "req1",
       get: jest.fn().mockResolvedValue(doc({ status: "approved", childId: "c1" })),
