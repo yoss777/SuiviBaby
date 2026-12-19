@@ -28,6 +28,7 @@
 
   <script src="/assets/js/theme.js"></script>
   <link rel="stylesheet" href="/assets/css/site.css">
+  <link rel="preload" as="image" href="/assets/media/hero-1.0.38.webp" fetchpriority="high">
   <script src="/assets/js/site.js" defer></script>
 
   <script type="application/ld+json">
@@ -160,63 +161,28 @@
         </div>
 
         <div class="hero__visual">
-          <div class="float-card float-card--a" aria-hidden="true">
-            <span class="dot dot--sleep"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-moon"/></svg></span>
-            <span>Une nuit de 6 h ou plus !<small>Votre bébé a dormi plus de 6 heures d'affilée.</small></span>
-          </div>
-          <div class="float-card float-card--b" aria-hidden="true">
-            <span class="dot dot--share"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-share-nodes"/></svg></span>
-            <span>Invitez un proche<small>à suivre votre enfant</small></span>
-          </div>
-          <figure class="phone" id="live-demo" role="img" aria-label="Démonstration de l'application : une phrase dictée est proposée dans une fenêtre « Confirmer l'ajout », puis l'événement validé s'ajoute aux événements récents de l'écran d'accueil">
-            <div class="phone__screen">
-              <span class="phone__notch" aria-hidden="true"></span>
-              <div class="app" aria-hidden="true">
-                <div class="app__bar"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-bars"/></svg><b>Léo</b><span></span></div>
-                <div class="app__body">
-                  <p class="app__hello">Bonjour</p>
-                  <p class="app__date" data-demo-date>Aujourd'hui</p>
-                  <p class="app__h">Résumé d'aujourd'hui</p>
-                  <div class="sum sum--food">
-                    <span class="sum__ic"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-utensils"/></svg></span>
-                    <span class="sum__txt"><small>Alimentation</small><b data-sum="food">0 repas</b><span data-sum="food-ago">Aucun repas</span></span>
-                    <svg class="ic sum__chev" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-chevron-down"/></svg>
-                  </div>
-                  <div class="sum sum--care">
-                    <span class="sum__ic"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-heart-pulse"/></svg></span>
-                    <span class="sum__txt"><small>Santé &amp; Hygiène</small><b data-sum="care">0 change</b><span data-sum="care-ago">Aucun change</span></span>
-                    <svg class="ic sum__chev" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-chevron-down"/></svg>
-                  </div>
-                  <div class="app__row"><p class="app__h">Évènements récents</p><span class="app__link">Voir tout</span></div>
-                  <ol class="tl"></ol>
-                </div>
-                <div class="vbar">
-                  <span class="vbar__mic"><svg class="ic vbar__ic-mic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg><svg class="ic vbar__ic-stop" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-stop"/></svg></span>
-                  <span class="vbar__txt"><b data-vbar="title">Maintenez pour parler</b><span data-vbar="sub">« Biberon de 150 ml à 6 h 40 »</span></span>
-                </div>
-                <span class="fab"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-plus"/></svg></span>
-                <div class="app__tabs">
-                  <span class="is-on"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-house"/></svg>Accueil</span>
-                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6r-clock"/></svg>Journal</span>
-                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6r-heart"/></svg>Moments</span>
-                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-seedling"/></svg>Croissance</span>
-                  <span><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-ellipsis"/></svg>Plus</span>
-                </div>
-                <div class="dlg">
-                  <div class="dlg__card">
-                    <p class="dlg__title">Confirmer l'ajout</p>
-                    <p class="dlg__sub">Vérifiez avant d'enregistrer</p>
-                    <div class="dlg__cells"></div>
-                    <div class="dlg__btns"><span class="dbtn dbtn--ghost">Annuler</span><span class="dbtn dbtn--ok">Confirmer</span></div>
-                  </div>
-                </div>
+          <!-- Vidéo filmée dans l'app (compte de démonstration), refaite par
+               scripts/site-media/record-hero.sh puis cut-hero.py : rien n'est reconstitué. -->
+          <figure class="hero-video" id="hero-video">
+            <div class="phone phone--video">
+              <div class="phone__screen">
+                <video class="phone__video" muted loop playsinline preload="none"
+                       width="540" height="1084" poster="/assets/media/hero-1.0.38.webp"
+                       data-src="/assets/media/hero-1.0.38.mp4"
+                       aria-label="Démonstration filmée de la saisie vocale dans SuiviBaby"
+                       aria-describedby="hero-video-desc">
+                  Saisie vocale d'un biberon de 150 ml dans SuiviBaby, puis confirmation.
+                </video>
               </div>
             </div>
+            <figcaption class="demo-say" id="hero-video-desc">
+              <svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg>
+              <span>Filmé dans l'app, sur un compte de démonstration (sans le son) : on dit « Biberon de 150 ml », on vérifie la proposition, on confirme, et le résumé du jour passe à 300 ml.</span>
+            </figcaption>
           </figure>
-          <p class="demo-say" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg><span data-say>Vous dites : « Biberon de 150 ml à 6 h 40 »</span></p>
-          <p class="demo-toggle-wrap">
-            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button">Mettre la démo en pause</button>
-          </p>
+          <div class="demo-toggle-wrap">
+            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button" hidden>Lire la vidéo</button>
+          </div>
         </div>
       </div>
     </section>
