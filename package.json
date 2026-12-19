@@ -110,6 +110,12 @@
         ],
         "listUnknownPackages": false
       }
+    },
+    "install": {
+      "exclude": [
+        "@react-native-community/datetimepicker",
+        "@react-native-community/netinfo"
+      ]
     }
   },
   "private": true
