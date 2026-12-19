@@ -143,7 +143,7 @@ const sections = [
                 { color: nc.textLight },
               ]}
             >
-              Version 2.3 — dernière mise à jour : 17 novembre 2026
+              Version 2.4 — dernière mise à jour : 19 décembre 2026
             </Text>
           </View>
 
