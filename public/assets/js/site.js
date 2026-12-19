@@ -328,7 +328,7 @@
       btn.addEventListener("click", function () {
         opener = btn;
         bigImg.src = img.currentSrc || img.src;
-        caption.textContent = img.alt;
+        caption.textContent = img.alt || "Capture agrandie";
         root.classList.toggle("has-lightbox", true);
         box.showModal();
       });

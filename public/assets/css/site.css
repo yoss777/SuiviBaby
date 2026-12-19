@@ -589,7 +589,10 @@ button { font: inherit; color: inherit; }
 }
 .zoom > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 /* Double anneau (marque + blanc) : visible sur toutes les couleurs des captures. */
-.zoom:focus-visible { outline: 3px solid var(--brand); outline-offset: -3px; box-shadow: inset 0 0 0 6px #fff; }
+.zoom:focus-visible { outline: 3px solid var(--brand); outline-offset: -3px; }
+/* Anneau marque + blanc sur un calque au-dessus de l'image (une ombre sur le bouton
+   passerait sous l'image). L'outline reste pour le mode contraste élevé (ombres retirées). */
+.zoom:focus-visible::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--brand), inset 0 0 0 6px #fff; pointer-events: none; }
 .zoom__badge {
   position: absolute; right: 12px; bottom: 12px; display: grid; place-items: center;
   width: 36px; height: 36px; border-radius: 50%;
@@ -599,12 +602,14 @@ button { font: inherit; color: inherit; }
    défilement reste réservée (pas de décalage du contenu). */
 .has-lightbox { overflow: hidden; scrollbar-gutter: stable; }
 .lightbox {
-  width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0;
+  /* 100 % et non 100vw : 100vw inclut la barre de défilement réservée. */
+  width: 100%; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0;
   border: 0; background: transparent; color: #fff;
 }
 .lightbox::backdrop { background: rgba(10, 14, 20, .88); }
 .lightbox__figure {
-  box-sizing: border-box; height: 100%; margin: 0; padding: 64px 16px 20px;
+  /* min-height : si le contenu dépasse (zoom à 400 %), la figure grandit et la fenêtre défile. */
+  box-sizing: border-box; min-height: 100%; margin: 0; padding: 64px 16px 20px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
 }
 .lightbox__img {
