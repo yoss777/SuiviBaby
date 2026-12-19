@@ -19,16 +19,44 @@ set -euo pipefail
 RAW="${1:?Usage : record-hero.sh <fichier.mp4> [secondes]}"
 SECONDS_LIMIT="${2:-120}"
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
+REMOTE=/sdcard/hero-raw.mp4
 
-"$ADB" get-state >/dev/null || { echo "Aucun téléphone joignable (adb devices)." >&2; exit 1; }
+# La prise brute montre tout l'écran (heure, notifications) : hors du dépôt.
+case "$(cd "$(dirname "$RAW")" 2>/dev/null && pwd)/" in
+  "$(cd "$(dirname "$0")/../.." && pwd)"/*) echo "Enregistrer la prise brute hors du dépôt." >&2; exit 1 ;;
+esac
+[ -d "$(dirname "$RAW")" ] || { echo "Dossier introuvable : $(dirname "$RAW")" >&2; exit 1; }
+# Android plafonne screenrecord à 180 s.
+if [ "$SECONDS_LIMIT" -gt 180 ]; then SECONDS_LIMIT=180; fi
+
+STATE="$("$ADB" get-state 2>&1)" || {
+  case "$STATE" in
+    *"more than one"*) echo "Plusieurs appareils : exporter ANDROID_SERIAL (voir adb devices)." >&2 ;;
+    *) echo "Aucun téléphone joignable (adb devices)." >&2 ;;
+  esac
+  exit 1
+}
+
+stop_recorder() {
+  "$ADB" shell 'p=$(pidof screenrecord) && kill -INT $p' >/dev/null 2>&1 || true
+}
+# Attendre que l'enregistreur ait fini d'écrire le fichier (moov compris).
+wait_recorder() {
+  for _ in $(seq 1 20); do
+    "$ADB" shell pidof screenrecord >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+}
+trap '"$ADB" shell rm -f "$REMOTE" >/dev/null 2>&1 || true' EXIT
+# Ctrl+C : arrêter l'enregistreur proprement, le fichier reste lisible.
+trap 'stop_recorder' INT
 
 echo "Prise de ${SECONDS_LIMIT} s en cours (Ctrl+C pour l'arrêter plus tôt)…"
-# Ctrl+C arrête l'enregistreur proprement : le fichier reste lisible.
-trap '"$ADB" shell pkill -INT screenrecord || true' INT
-"$ADB" shell screenrecord --size 720x1600 --bit-rate 4000000 --time-limit "$SECONDS_LIMIT" /sdcard/hero-raw.mp4 || true
+"$ADB" shell screenrecord --size 720x1600 --bit-rate 4000000 --time-limit "$SECONDS_LIMIT" "$REMOTE" \
+  || echo "(enregistreur arrêté)"
 trap - INT
-sleep 1
-"$ADB" pull /sdcard/hero-raw.mp4 "$RAW" >/dev/null
-"$ADB" shell rm /sdcard/hero-raw.mp4
-echo "Prise enregistrée : $RAW"
+wait_recorder
+"$ADB" shell test -s "$REMOTE" || { echo "Vidéo vide ou absente (écran éteint ?) : la prise a échoué." >&2; exit 1; }
+"$ADB" pull "$REMOTE" "$RAW" >/dev/null
+echo "Prise enregistrée : $RAW (à supprimer après la découpe)"
 echo "Repérer le début et la fin du bon passage, puis lancer cut-hero.py."

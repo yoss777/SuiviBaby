@@ -28,6 +28,7 @@
 
   <script src="/assets/js/theme.js"></script>
   <link rel="stylesheet" href="/assets/css/site.css">
+  <link rel="preload" as="image" href="/assets/media/hero-1.0.38.webp" fetchpriority="high">
   <script src="/assets/js/site.js" defer></script>
 
   <script type="application/ld+json">
@@ -168,17 +169,20 @@
                 <video class="phone__video" muted loop playsinline preload="none"
                        width="540" height="1084" poster="/assets/media/hero-1.0.38.webp"
                        data-src="/assets/media/hero-1.0.38.mp4"
-                       aria-describedby="hero-video-desc"></video>
+                       aria-label="Démonstration filmée de la saisie vocale dans SuiviBaby"
+                       aria-describedby="hero-video-desc">
+                  Saisie vocale d'un biberon de 150 ml dans SuiviBaby, puis confirmation.
+                </video>
               </div>
             </div>
             <figcaption class="demo-say" id="hero-video-desc">
               <svg class="ic" aria-hidden="true"><use href="/assets/img/app-icons.svg#i-fa6-microphone"/></svg>
-              <span>Filmé dans l'app : on dit « Biberon de 150 ml », on vérifie, et c'est noté dans le journal.</span>
+              <span>Filmé dans l'app, sur un compte de démonstration (sans le son) : on dit « Biberon de 150 ml », on vérifie la proposition, on confirme, et le résumé du jour passe à 300 ml.</span>
             </figcaption>
           </figure>
-          <p class="demo-toggle-wrap">
-            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button" hidden>Mettre la vidéo en pause</button>
-          </p>
+          <div class="demo-toggle-wrap">
+            <button class="btn btn--ghost btn--sm" id="demo-toggle" type="button" hidden>Lire la vidéo</button>
+          </div>
         </div>
       </div>
     </section>

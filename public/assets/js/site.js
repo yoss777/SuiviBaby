@@ -188,18 +188,30 @@
       loaded = true;
       heroVideo.src = heroVideo.getAttribute("data-src");
     };
+    let failed = false;
     let sync = function () {
-      if (staticOnly()) { heroVideo.pause(); if (pauseBtn) pauseBtn.hidden = true; return; }
+      if (staticOnly() || failed) { heroVideo.pause(); if (pauseBtn) pauseBtn.hidden = true; return; }
       if (pauseBtn) pauseBtn.hidden = false;
       if (visible && !userPaused && !document.hidden) {
         load();
+        if (!heroVideo.paused) return;
         let p = heroVideo.play();
-        // Lecture refusée (mode économie d'énergie…) : l'image d'attente reste, sans erreur.
+        // Lecture refusée (mode économie d'énergie…) : l'image d'attente reste et
+        // le bouton propose « Lire la vidéo » (voir setLabel).
         if (p && p.catch) p.catch(function () {});
       } else {
         heroVideo.pause();
       }
     };
+    // Le libellé suit l'état réel de la vidéo, pas seulement le dernier clic :
+    // il dit l'action suivante, d'où pas d'aria-pressed en plus (double sens).
+    let setLabel = function () {
+      if (pauseBtn) pauseBtn.textContent = heroVideo.paused ? "Lire la vidéo" : "Mettre la vidéo en pause";
+    };
+    heroVideo.addEventListener("play", setLabel);
+    heroVideo.addEventListener("pause", setLabel);
+    // Fichier introuvable ou illisible : l'image d'attente reste, sans bouton inutile.
+    heroVideo.addEventListener("error", function () { failed = true; sync(); });
     if ("IntersectionObserver" in window) {
       new IntersectionObserver(function (entries) {
         visible = entries[0].isIntersecting;
@@ -212,9 +224,9 @@
     document.addEventListener("visibilitychange", sync);
     if (pauseBtn) {
       pauseBtn.addEventListener("click", function () {
-        userPaused = !userPaused;
-        // Le libellé dit l'action suivante : pas d'aria-pressed en plus (double sens).
-        pauseBtn.textContent = userPaused ? "Reprendre la vidéo" : "Mettre la vidéo en pause";
+        // Mise en pause par l'utilisateur : elle tient au défilement et au
+        // changement d'onglet, jusqu'au prochain clic.
+        userPaused = !heroVideo.paused;
         sync();
       });
     }

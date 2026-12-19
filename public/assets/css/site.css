@@ -221,7 +221,7 @@ button { font: inherit; color: inherit; }
   .hero .stores, .hero__chips { justify-content: center; }
 }
 
-/* ---------- Phone mockup + live demo ---------- */
+/* ---------- Cadre de téléphone (vidéo du haut de page, captures) ---------- */
 .phone {
   position: relative; width: min(340px, 86vw); margin-inline: auto;
   aspect-ratio: 9 / 18.5; border-radius: 46px; padding: 12px;
@@ -239,12 +239,13 @@ button { font: inherit; color: inherit; }
 /* Vidéo filmée sur un téléphone 20:9 (720 × 1600) : l'écran prend son format. */
 .phone--video { aspect-ratio: auto; }
 .phone--video .phone__screen { height: auto; aspect-ratio: 540 / 1084; background: #f6f7fb; }
+@media (max-width: 920px) { .phone--video { width: min(290px, 76vw); } }
 .phone__video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ic { width: 1em; height: 1em; fill: currentColor; display: inline-block; flex: none; }
 
 .demo-say {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content; max-width: 92%;
-  min-height: 34px; margin: 14px auto 0; padding: 6px 14px; border-radius: 999px;
+  min-height: 34px; margin: 14px auto 0; padding: 8px 16px; border-radius: 16px;
   background: var(--surface); border: 1px solid var(--line); color: var(--text-2); font-size: 13px; font-weight: 600;
 }
 .demo-say .ic { color: var(--brand); font-size: 13px; }

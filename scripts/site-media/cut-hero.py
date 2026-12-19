@@ -4,8 +4,13 @@ Google Chrome (MediaRecorder), sans ffmpeg.
 
 Usage (Python du venv Playwright, Chrome installé) :
   ~/.venvs/playwright/bin/python -I scripts/site-media/cut-hero.py \
-      <prise.mp4> <début_s> <fin_s> <version>
+      <prise.mp4> <début_s> <fin_s> <version> [--force]
   ex. … cut-hero.py /tmp/prise.mp4 96.6 116.0 1.0.38
+
+Les vidéos sont en cache un an (nom versionné) : un fichier existant n'est
+pas écrasé sans --force, et il faut alors changer de version pour le site.
+La prise brute montre tout l'écran (heure, notifications) : la garder hors
+du dépôt et la supprimer après usage.
 
 Produit public/assets/media/hero-<version>.mp4 (540 × 1084, ~450 Ko, la
 dernière image est tenue 2,5 s) et hero-<version>.webp (image d'attente).
@@ -13,10 +18,14 @@ Puis mettre à jour poster et data-src de #hero-video dans public/index.html.
 """
 import base64
 import pathlib
+import re
 import sys
 import tempfile
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from mp4_defrag import defragment  # noqa: E402
 
 TOP, BOTTOM, WIDTH = 64, 1508, 540  # lignes gardées dans l'image 720 × 1600
 HOLD_S, BITRATE = 2.5, 800_000
@@ -24,9 +33,17 @@ HOLD_S, BITRATE = 2.5, 800_000
 PAGE = """<!doctype html><body style="margin:0">
 <video id=v src="prise.mp4" muted playsinline></video><canvas id=c></canvas>
 <script>
+window.duration = async () => {
+  const v = document.getElementById('v');
+  await new Promise((r, j) => {
+    if (v.readyState >= 2) return r();
+    v.addEventListener('loadeddata', r, {once: true});
+    v.addEventListener('error', () => j(new Error('prise illisible')), {once: true});
+  });
+  return v.duration;
+};
 window.cut = async (t0, t1, hold, top, bot, W, bps) => {
   const v = document.getElementById('v'), c = document.getElementById('c');
-  await new Promise(r => v.readyState >= 2 ? r() : v.addEventListener('loadeddata', r, {once: true}));
   const sh = bot - top, H = Math.round(W * sh / 720 / 2) * 2;
   c.width = W; c.height = H;
   const g = c.getContext('2d');
@@ -69,11 +86,23 @@ window.poster = async (src) => {
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    force = "--force" in sys.argv[1:]
+    if len(args) != 4:
         sys.exit(__doc__)
-    raw, t0, t1, version = pathlib.Path(sys.argv[1]).resolve(), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+    try:
+        raw, t0, t1, version = pathlib.Path(args[0]).resolve(), float(args[1]), float(args[2]), args[3]
+    except ValueError:
+        sys.exit("Début et fin en secondes, ex. 96.6 116.0.")
+    if not raw.is_file():
+        sys.exit(f"Prise introuvable : {raw}")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        sys.exit("Version attendue au format 1.0.38.")
     out = pathlib.Path(__file__).resolve().parents[2] / "public" / "assets" / "media"
     out.mkdir(parents=True, exist_ok=True)
+    mp4, webp = out / f"hero-{version}.mp4", out / f"hero-{version}.webp"
+    if not force and (mp4.exists() or webp.exists()):
+        sys.exit(f"{mp4.name} existe déjà : changer de version (cache d'un an) ou ajouter --force.")
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
         (work / "prise.mp4").symlink_to(raw)
@@ -81,16 +110,26 @@ def main() -> None:
         with sync_playwright() as p:
             browser = p.chromium.launch(channel="chrome", args=["--autoplay-policy=no-user-gesture-required", "--allow-file-access-from-files"])
             page = browser.new_page()
+            page.on("pageerror", lambda e: print(f"Erreur dans la page : {e}", file=sys.stderr))
+            # Garde-fou : la découpe se fait en temps réel, bornée à (durée + 60 s).
+            page.set_default_timeout((t1 - t0 + HOLD_S + 60) * 1000)
             page.goto((work / "cut.html").as_uri())
+            duration = page.evaluate("() => duration()")
+            if not 0 <= t0 < t1 <= duration:
+                sys.exit(f"Il faut 0 ≤ début < fin ≤ {duration:.1f} s (durée de la prise).")
             video = page.evaluate("a => cut(...a)", [t0, t1, HOLD_S, TOP, BOTTOM, WIDTH, BITRATE])
             if video == "NO_MP4":
                 sys.exit("Ce Chrome n'enregistre pas en MP4 : le mettre à jour.")
-            mp4 = out / f"hero-{version}.mp4"
-            mp4.write_bytes(base64.b64decode(video))
-            (work / "cut.mp4").write_bytes(mp4.read_bytes())
-            webp = out / f"hero-{version}.webp"
-            webp.write_bytes(base64.b64decode(page.evaluate("s => poster(s)", "cut.mp4")))
+            data = base64.b64decode(video)
+            if not data:
+                sys.exit("Chrome n'a rien enregistré.")
+            # MP4 classique (durée dans l'en-tête, un seul bloc) : boucle fiable sur Safari.
+            data = defragment(data)
+            (work / "cut.mp4").write_bytes(data)
+            poster = base64.b64decode(page.evaluate("s => poster(s)", "cut.mp4"))
             browser.close()
+        mp4.write_bytes(data)
+        webp.write_bytes(poster)
     for f in (mp4, webp):
         print(f"{f.relative_to(out.parents[2])} : {f.stat().st_size // 1024} Ko")
 
