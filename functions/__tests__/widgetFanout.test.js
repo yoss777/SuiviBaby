@@ -62,6 +62,11 @@ afterEach(() => {
   logSpy.mockRestore();
 });
 
+// Identifiant d'enfant « c1 » isolé (valeur JSON ou segment de chemin). Une simple
+// recherche de sous-chaîne échoue au hasard : l'identifiant de déclenchement
+// aléatoire (8 caractères) contient parfois « c1 ».
+const CHILD_ID_ALONE = /(^|[^a-z0-9])c1([^a-z0-9]|$)/i;
+
 describe("eventChange", () => {
   it("ignore les types hors widget, les jalons et les vieux événements", () => {
     expect(fanout.eventChange(null, { type: "jalon", childId: "c1", date: ts(NOW) }, NOW)).toBeNull();
@@ -482,7 +487,7 @@ describe("jalon 4 : replis et filtres (revue ECC)", () => {
     // peut-être passé la main) ; l'écriture a bien été tentée.
     expect(calls.n).toBeGreaterThanOrEqual(1);
     expect(warn).toHaveBeenCalledWith("widgetFanout: coalesce marker failed", expect.objectContaining({ code: "unavailable" }));
-    expect(JSON.stringify(warn.mock.calls)).not.toContain("c1");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(CHILD_ID_ALONE);
     expect(pushed()).toHaveLength(2);
     warn.mockRestore();
   });
@@ -1096,7 +1101,7 @@ describe("R14 : débit des envois urgents par enfant", () => {
     const sent = summaries().find((f) => f.reason === "sent");
     expect(sent.trig).toMatch(/^[a-z0-9-]{8}$/);
     expect(sent.urgentRequested).toBe(true);
-    expect(JSON.stringify(summaries())).not.toContain("c1");
+    expect(JSON.stringify(summaries())).not.toMatch(CHILD_ID_ALONE);
   });
 
   it("coalesceMs 0 : interrupteur d'urgence, aucune limite ni marqueur", async () => {
