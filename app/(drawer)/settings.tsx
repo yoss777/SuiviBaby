@@ -43,6 +43,7 @@ import { themeSummaryLabel } from "@/utils/themeResolution";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import {
   cancelAccountDeletion,
+  cancelDeletionErrorMessage,
   formatPendingDeletionDate,
   getPendingDeletionDateFromUser,
   getDeletionAuthMethod,
@@ -56,8 +57,12 @@ import {
 } from "@/services/biometricAuthService";
 import { withdrawHealthConsent } from "@/services/healthConsentService";
 import { clearNowWidget } from "@/services/widgetSync";
+import { cancelAllExamReminders } from "@/services/examReminderService";
+import { cancelAllReminders } from "@/services/localNotificationService";
 import { useAccountDeletionFlow } from "@/hooks/useAccountDeletionFlow";
 import { useHiddenPhotos } from "@/hooks/useHiddenPhotos";
+import { captureServiceError } from "@/utils/errorReporting";
+import { isUnauthenticatedError } from "@/utils/networkError";
 
 interface SettingItem {
   id: string;
@@ -274,15 +279,26 @@ export default function SettingsScreen() {
       // Plus de données de santé hors de l'app : widget vidé tout de suite sur
       // ce téléphone (le serveur l'efface aussi sur les autres appareils).
       clearNowWidget({ suspend: true });
+      // Rappels déjà planifiés sur ce téléphone (suivi et examens) : annulés aussi.
+      await Promise.all([
+        cancelAllReminders().catch((e) =>
+          captureServiceError(e, { service: "healthConsent", operation: "cancelReminders" }),
+        ),
+        cancelAllExamReminders().catch((e) =>
+          captureServiceError(e, { service: "healthConsent", operation: "cancelExamReminders" }),
+        ),
+      ]);
       setShowWithdrawConsentModal(false);
       router.replace("/boot");
-    } catch {
+    } catch (error) {
+      captureServiceError(error, { service: "healthConsent", operation: "withdraw" });
       setShowWithdrawConsentModal(false);
       setModalConfig({
         visible: true,
         title: "Erreur",
-        message:
-          "Impossible de retirer votre consentement pour le moment. Vérifiez votre connexion puis réessayez.",
+        message: isUnauthenticatedError(error)
+          ? "Vérification de l'application impossible pour le moment. Réessayez dans un instant."
+          : "Impossible de retirer votre consentement pour le moment. Vérifiez votre connexion puis réessayez.",
       });
     } finally {
       setIsWithdrawingConsent(false);
@@ -799,11 +815,11 @@ export default function SettingsScreen() {
                     title: "Annulation confirmée",
                     message: "La suppression de votre compte a été annulée.",
                   });
-                } catch {
+                } catch (error) {
                   setModalConfig({
                     visible: true,
                     title: "Erreur",
-                    message: "Impossible d'annuler la suppression.",
+                    message: cancelDeletionErrorMessage(error),
                   });
                 } finally {
                   setIsCancellingDeletion(false);

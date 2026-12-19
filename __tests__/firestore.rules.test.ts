@@ -329,6 +329,35 @@ describe("children collection", () => {
       );
     });
   });
+
+  describe("termWeeks (terme de naissance, rapport pour le pédiatre)", () => {
+    test("owner can set an integer between 22 and 44, or clear it", async () => {
+      const ref = doc(authedFirestore(ALICE_UID), "children", CHILD_ID);
+      await assertSucceeds(updateDoc(ref, { termWeeks: 34 }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: null }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: 22 }));
+      await assertSucceeds(updateDoc(ref, { termWeeks: 44 }));
+    });
+
+    test("rejects out-of-range, decimal and non-number values", async () => {
+      const ref = doc(authedFirestore(ALICE_UID), "children", CHILD_ID);
+      await assertFails(updateDoc(ref, { termWeeks: 21 }));
+      await assertFails(updateDoc(ref, { termWeeks: 45 }));
+      await assertFails(updateDoc(ref, { termWeeks: 36.5 }));
+      await assertFails(updateDoc(ref, { termWeeks: "39" }));
+    });
+
+    test("contributor cannot set it", async () => {
+      await seedData(async (db: any) => {
+        await setDoc(doc(db, "children", CHILD_ID, "access", CHARLIE_UID), {
+          userId: CHARLIE_UID,
+          role: "contributor",
+          grantedBy: ALICE_UID,
+        });
+      });
+      await assertFails(updateDoc(doc(authedFirestore(CHARLIE_UID), "children", CHILD_ID), { termWeeks: 39 }));
+    });
+  });
 });
 
 // ===========================================================================
@@ -1234,6 +1263,39 @@ describe("rate_limits collection (server-only)", () => {
   test("unauthenticated cannot access rate_limits", async () => {
     const db = unauthFirestore();
     await assertFails(getDoc(doc(db, "rate_limits", ALICE_UID)));
+  });
+});
+
+describe("withdrawalRequests collection (server-only)", () => {
+  const REQUEST_ID = "RET-20261217-ABCDEF";
+  beforeEach(async () => {
+    await seedData(async (db: any) => {
+      await setDoc(doc(db, "withdrawalRequests", REQUEST_ID), {
+        requestId: REQUEST_ID,
+        email: "alice@example.com",
+        store: "google_play",
+        plan: "annual",
+      });
+    });
+  });
+
+  test("authenticated user cannot read or list withdrawal requests", async () => {
+    const db = authedFirestore(ALICE_UID);
+    await assertFails(getDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+    await assertFails(getDocs(collection(db, "withdrawalRequests")));
+  });
+
+  test("authenticated user cannot create, update or delete a withdrawal request", async () => {
+    const db = authedFirestore(ALICE_UID);
+    await assertFails(setDoc(doc(db, "withdrawalRequests", "RET-20261217-ZZZZZZ"), { email: "alice@example.com" }));
+    await assertFails(updateDoc(doc(db, "withdrawalRequests", REQUEST_ID), { status: "refunded" }));
+    await assertFails(deleteDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+  });
+
+  test("unauthenticated visitor cannot read or write withdrawal requests", async () => {
+    const db = unauthFirestore();
+    await assertFails(getDoc(doc(db, "withdrawalRequests", REQUEST_ID)));
+    await assertFails(setDoc(doc(db, "withdrawalRequests", "RET-20261217-YYYYYY"), { email: "x@example.com" }));
   });
 });
 

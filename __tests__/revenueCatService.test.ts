@@ -7,8 +7,10 @@ const mockPurchases = {
   logIn: jest.fn(),
   logOut: jest.fn(),
   isAnonymous: jest.fn(),
+  getAppUserID: jest.fn(),
   getCustomerInfo: jest.fn(),
   getOfferings: jest.fn(),
+  checkTrialOrIntroductoryPriceEligibility: jest.fn(),
   purchasePackage: jest.fn(),
   restorePurchases: jest.fn(),
   addCustomerInfoUpdateListener: jest.fn(),
@@ -19,6 +21,12 @@ jest.mock("react-native-purchases", () => ({
   __esModule: true,
   default: mockPurchases,
   LOG_LEVEL: { DEBUG: 4 },
+  INTRO_ELIGIBILITY_STATUS: {
+    INTRO_ELIGIBILITY_STATUS_UNKNOWN: 0,
+    INTRO_ELIGIBILITY_STATUS_INELIGIBLE: 1,
+    INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2,
+    INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS: 3,
+  },
 }));
 
 // Mock config/firebase
@@ -40,6 +48,7 @@ function mockCustomerInfo(
     periodType?: string;
     willRenew?: boolean;
     productIdentifier?: string;
+    productPlanIdentifier?: string | null;
     expirationDate?: string | null;
   }> = {},
 ) {
@@ -56,6 +65,8 @@ beforeEach(() => {
   jest.resetModules();
   // Re-import to reset isInitialized singleton
   revenueCatService = require("@/services/revenueCatService");
+  // Session Firebase « test-uid » déjà identifiée dans RevenueCat par défaut.
+  mockPurchases.getAppUserID.mockResolvedValue("test-uid");
 });
 
 describe("revenueCatService", () => {
@@ -82,6 +93,35 @@ describe("revenueCatService", () => {
           appUserID: "user-123",
         }),
       );
+    });
+
+    it.each([
+      ["ios", /^appl_/],
+      ["android", /^goog_/],
+    ])("release build on %s uses its own public SDK key, never a secret one", async (os, prefix) => {
+      const g = global as unknown as { __DEV__: boolean };
+      const prevDev = g.__DEV__;
+      const prevOs = Platform.OS;
+      g.__DEV__ = false;
+      Object.defineProperty(Platform, "OS", { value: os, configurable: true });
+      try {
+        await revenueCatService.initRevenueCat();
+        const { apiKey } = mockPurchases.configure.mock.calls[0][0];
+        expect(apiKey).toMatch(prefix);
+        expect(apiKey).not.toMatch(/PLACEHOLDER|^sk_/);
+      } finally {
+        g.__DEV__ = prevDev;
+        Object.defineProperty(Platform, "OS", { value: prevOs, configurable: true });
+      }
+    });
+
+    it("retries the init after a failure", async () => {
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("SDK init failed");
+      });
+      await revenueCatService.initRevenueCat();
+      await revenueCatService.initRevenueCat();
+      expect(mockPurchases.configure).toHaveBeenCalledTimes(2);
     });
 
     it("should be a singleton — second call does nothing", async () => {
@@ -350,6 +390,20 @@ describe("revenueCatService", () => {
   // BILLING PERIOD
   // ============================================
 
+  describe("getStoreSubscriptionInfo", () => {
+    it("abonnement actif et page de gestion du store", () => {
+      const info = { activeSubscriptions: ["premium:annual"], managementURL: "https://play.google.com/store/account/subscriptions?sku=premium" } as never;
+      expect(revenueCatService.getStoreSubscriptionInfo(info)).toEqual({
+        hasActiveSubscription: true,
+        managementURL: "https://play.google.com/store/account/subscriptions?sku=premium",
+      });
+    });
+    it("achat à vie seul : aucun abonnement à résilier", () => {
+      const info = { activeSubscriptions: [], managementURL: null } as never;
+      expect(revenueCatService.getStoreSubscriptionInfo(info)).toEqual({ hasActiveSubscription: false, managementURL: null });
+    });
+  });
+
   describe("getBillingPeriodFromCustomerInfo", () => {
     it("should return 'unknown' when no entitlements", () => {
       const info = mockCustomerInfo({});
@@ -398,6 +452,54 @@ describe("revenueCatService", () => {
       );
     });
 
+    it.each([
+      ["annual", "annual"],
+      ["monthly", "monthly"],
+    ])(
+      "should detect %s from the Google Play base plan (abonnement « premium »)",
+      (basePlan, expected) => {
+        const info = mockCustomerInfo({
+          premium: {
+            isActive: true,
+            productIdentifier: "premium",
+            productPlanIdentifier: basePlan,
+          },
+        });
+
+        expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+          expected,
+        );
+      },
+    );
+
+    it("reads the base plan case-insensitively and for the family entitlement", () => {
+      const info = mockCustomerInfo({
+        family: {
+          isActive: true,
+          productIdentifier: "family",
+          productPlanIdentifier: "Annual",
+        },
+      });
+
+      expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+        "annual",
+      );
+    });
+
+    it("should return 'unknown' for the Google Play subscription without base plan", () => {
+      const info = mockCustomerInfo({
+        premium: {
+          isActive: true,
+          productIdentifier: "premium",
+          productPlanIdentifier: null,
+        },
+      });
+
+      expect(revenueCatService.getBillingPeriodFromCustomerInfo(info)).toBe(
+        "unknown",
+      );
+    });
+
     it("should return 'unknown' for unrecognized product ID", () => {
       const info = mockCustomerInfo({
         premium: {
@@ -415,6 +517,135 @@ describe("revenueCatService", () => {
   // ============================================
   // PURCHASES
   // ============================================
+
+  describe("identification avant achat et restauration", () => {
+    const pkg = {} as any;
+    afterEach(() => {
+      mockPurchases.logIn.mockReset();
+      mockPurchases.getAppUserID.mockReset();
+    });
+
+    it("refait le logIn avant l'achat quand le logIn du démarrage a échoué (hors connexion)", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValueOnce(new Error("offline"));
+      expect(await revenueCatService.loginRevenueCat("uid-1")).toBeNull();
+
+      mockPurchases.getAppUserID
+        .mockResolvedValueOnce("$RCAnonymousID:abc")
+        .mockResolvedValueOnce("uid-1");
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.logIn).toHaveBeenLastCalledWith("uid-1");
+      expect(mockPurchases.logIn.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+        mockPurchases.purchasePackage.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("bloque l'achat sans ouvrir le store si l'identification échoue encore", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValue(new Error("offline"));
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValue("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.purchasePackage(pkg).catch((e) => e);
+
+      expect(revenueCatService.isRevenueCatIdentityError(error)).toBe(true);
+      expect(mockPurchases.purchasePackage).not.toHaveBeenCalled();
+    });
+
+    it("bloque aussi l'achat si logIn « réussit » sans changer d'utilisateur", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockResolvedValue({ customerInfo: mockCustomerInfo({}) });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValue("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.purchasePackage(pkg).catch((e) => e);
+
+      expect(revenueCatService.isRevenueCatIdentityError(error)).toBe(true);
+      expect(mockPurchases.purchasePackage).not.toHaveBeenCalled();
+    });
+
+    it("n'appelle pas logIn quand le compte est déjà identifié", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.logIn.mockClear();
+      mockPurchases.getAppUserID.mockResolvedValueOnce("uid-1");
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.logIn).not.toHaveBeenCalled();
+      expect(mockPurchases.purchasePackage).toHaveBeenCalled();
+    });
+
+    it("sans loginRevenueCat préalable : se rabat sur la session Firebase", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.getAppUserID
+        .mockResolvedValueOnce("$RCAnonymousID:abc")
+        .mockResolvedValueOnce("test-uid");
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.logIn).toHaveBeenCalledWith("test-uid");
+    });
+
+    it("réponse de logIn arrivée après un changement de compte : ignorée", async () => {
+      await revenueCatService.initRevenueCat();
+      let resolveA!: (v: unknown) => void;
+      mockPurchases.logIn
+        .mockImplementationOnce(() => new Promise((r) => (resolveA = r)))
+        .mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      const loginA = revenueCatService.loginRevenueCat("uid-A");
+      const infoB = await revenueCatService.loginRevenueCat("uid-B");
+      resolveA({ customerInfo: mockCustomerInfo({}) });
+
+      expect(await loginA).toBeNull();
+      expect(infoB).not.toBeNull();
+    });
+
+    it("restauration : échec réseau classé « réseau », store non appelé", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValue(new Error("offline"));
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValue("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.restorePurchases().catch((e) => e);
+
+      expect(revenueCatService.classifyRestoreError(error)).toBe("network");
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
+    });
+
+    it("restauration : la cause précise du logIn est gardée (configuration)", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockRejectedValue({ code: "11" });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.getAppUserID.mockResolvedValue("$RCAnonymousID:abc");
+
+      const error = await revenueCatService.restorePurchases().catch((e) => e);
+
+      expect(revenueCatService.classifyRestoreError(error)).toBe("configuration");
+    });
+
+    it("déconnecté (ni login ni session Firebase) : pas d'identification forcée", async () => {
+      await revenueCatService.initRevenueCat();
+      mockPurchases.logIn.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+      await revenueCatService.loginRevenueCat("uid-1");
+      mockPurchases.isAnonymous.mockResolvedValueOnce(true);
+      await revenueCatService.logoutRevenueCat();
+      jest.requireMock("@/config/firebase").auth.currentUser = null;
+      mockPurchases.purchasePackage.mockResolvedValueOnce({ customerInfo: mockCustomerInfo({}) });
+
+      await revenueCatService.purchasePackage(pkg);
+
+      expect(mockPurchases.getAppUserID).not.toHaveBeenCalled();
+    });
+  });
 
   describe("purchasePackage", () => {
     it("should return success with customerInfo", async () => {
@@ -475,16 +706,13 @@ describe("revenueCatService", () => {
     });
 
     it("returns null, without calling the SDK, when RevenueCat is not configured", async () => {
-      const g = globalThis as unknown as { __DEV__: boolean };
-      const previousDev = g.__DEV__;
-      g.__DEV__ = false; // release build: the placeholder key is refused
-      try {
-        const result = await revenueCatService.restorePurchases();
-        expect(result).toBeNull();
-        expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
-      } finally {
-        g.__DEV__ = previousDev;
-      }
+      // Les vraies clés publiques sont en place : on simule un SDK qui refuse de se configurer.
+      mockPurchases.configure.mockImplementationOnce(() => {
+        throw new Error("configure failed");
+      });
+      const result = await revenueCatService.restorePurchases();
+      expect(result).toBeNull();
+      expect(mockPurchases.restorePurchases).not.toHaveBeenCalled();
     });
   });
 
@@ -520,6 +748,57 @@ describe("revenueCatService", () => {
       expect(
         mockPurchases.removeCustomerInfoUpdateListener,
       ).toHaveBeenCalledWith(callback);
+    });
+  });
+
+  // ============================================
+  // PAYWALL « CONFIANCE » (D1)
+  // ============================================
+
+  describe("getOfferings (offre courante absente)", () => {
+    it("signale une offre courante nulle au lieu de rester muet", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      mockPurchases.getOfferings.mockResolvedValueOnce({ current: null, all: {} });
+      const result = await revenueCatService.getOfferings();
+      expect(result.default).toBeNull();
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getOfferings", extra: { reason: "current-null" } }),
+      );
+    });
+  });
+
+  describe("getIntroEligibility", () => {
+    const productId = "suivibaby_premium_annual";
+
+    it.each([
+      [2, "eligible"],
+      [1, "ineligible"],
+      [3, "ineligible"],
+      [0, "unknown"],
+    ])("statut RevenueCat %s → %s", async (status, expected) => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({
+        [productId]: { status, description: "" },
+      });
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe(expected);
+      expect(mockPurchases.checkTrialOrIntroductoryPriceEligibility).toHaveBeenCalledWith([productId]);
+    });
+
+    it("produit absent de la réponse → unknown", async () => {
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockResolvedValueOnce({});
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+    });
+
+    it("erreur du SDK → unknown, signalée, jamais levée", async () => {
+      const { captureServiceError } = require("@/utils/errorReporting");
+      const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+      mockPurchases.checkTrialOrIntroductoryPriceEligibility.mockRejectedValueOnce(new Error("boom"));
+      await expect(revenueCatService.getIntroEligibility(productId)).resolves.toBe("unknown");
+      expect(captureServiceError).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({ operation: "getIntroEligibility" }),
+      );
+      spy.mockRestore();
     });
   });
 

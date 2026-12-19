@@ -28,23 +28,26 @@ describe("projectConfig, production", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-53723";
     expect(cfg().photosBucket()).toBe("samaye-53723-photos-eu");
-    expect(cfg().legacyPhotosBucket()).toBe("samaye-53723.firebasestorage.app");
-    expect(cfg().photoBuckets()).toEqual(["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"]);
+    expect(cfg().legacyPhotosBucket).toBeUndefined();
+    expect(cfg().photoBuckets()).toEqual(["samaye-53723-photos-eu"]);
     expect(cfg().functionsBaseUrl()).toBe("https://europe-west1-samaye-53723.cloudfunctions.net");
   });
 
-  it(".env.samaye-53723 holds exactly the production buckets", () => {
-    expect(readEnvFile("samaye-53723")).toEqual({
+  it(".env.samaye-53723 holds the production buckets, plus only the App Check switches", () => {
+    // Les interrupteurs App Check (ADR 0002) sont les seules autres clés admises.
+    const { APPCHECK_ENFORCE, APPCHECK_ENFORCE_FUNCTIONS, ...buckets } = readEnvFile("samaye-53723");
+    // LEGACY_PHOTOS_BUCKET retiré le 2026-12-02 avec les miroirs (SUIVI_ACTIONS 1.8).
+    expect(buckets).toEqual({
       PHOTOS_BUCKET: "samaye-53723-photos-eu",
-      LEGACY_PHOTOS_BUCKET: "samaye-53723.firebasestorage.app",
     });
+    if (APPCHECK_ENFORCE !== undefined) expect(APPCHECK_ENFORCE).toBe("true");
+    if (APPCHECK_ENFORCE_FUNCTIONS !== undefined) expect(APPCHECK_ENFORCE_FUNCTIONS).toMatch(/^[A-Za-z]+(,[A-Za-z]+)*$/);
   });
 
   it(".env.samaye-staging targets the staging project only", () => {
     const env = readEnvFile("samaye-staging");
     expect(env).toEqual({
       PHOTOS_BUCKET: "samaye-staging-photos-eu",
-      LEGACY_PHOTOS_BUCKET: "samaye-staging.firebasestorage.app",
     });
     expect(JSON.stringify(env)).not.toContain("53723");
   });
@@ -54,7 +57,7 @@ describe("projectConfig, resolution order", () => {
   it("derives everything from the staging project", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-staging";
-    expect(cfg().photoBuckets()).toEqual(["samaye-staging-photos-eu", "samaye-staging.firebasestorage.app"]);
+    expect(cfg().photoBuckets()).toEqual(["samaye-staging-photos-eu"]);
     expect(cfg().functionsBaseUrl()).toBe("https://europe-west1-samaye-staging.cloudfunctions.net");
   });
 
@@ -67,12 +70,12 @@ describe("projectConfig, resolution order", () => {
     expect(cfg().projectId()).toBe("from-config");
   });
 
-  it("lets the deployed param override the derived bucket", () => {
+  it("lets the deployed param override the derived EU bucket; no US bucket any more (1.9)", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-staging";
     process.env.PHOTOS_BUCKET = "custom-photos";
-    process.env.LEGACY_PHOTOS_BUCKET = "custom-legacy";
-    expect(cfg().photoBuckets()).toEqual(["custom-photos", "custom-legacy"]);
+    process.env.LEGACY_PHOTOS_BUCKET = "ignored-since-1.8";
+    expect(cfg().photoBuckets()).toEqual(["custom-photos"]);
   });
 
   it("throws instead of guessing when no project is known (never hit production by default)", () => {
@@ -83,14 +86,14 @@ describe("projectConfig, resolution order", () => {
 });
 
 describe("storage triggers use deploy-time params, not literals", () => {
-  it("binds the thumbnail and mirror triggers to the PHOTOS_BUCKET / LEGACY_PHOTOS_BUCKET params", () => {
+  it("binds the thumbnail triggers to the PHOTOS_BUCKET param; the legacy mirrors are gone (1.8)", () => {
     const thumbs = require("../thumbnails");
     const bucketOf = (fn) => String(fn.__endpoint.eventTrigger.eventFilters.bucket);
     expect(bucketOf(thumbs.generatePhotoThumbnail)).toBe("params.PHOTOS_BUCKET");
     expect(bucketOf(thumbs.deletePhotoThumbnail)).toBe("params.PHOTOS_BUCKET");
     const fns = require("../index");
-    expect(bucketOf(fns.mirrorLegacyPhotoUpload)).toBe("params.LEGACY_PHOTOS_BUCKET");
-    expect(bucketOf(fns.mirrorLegacyPhotoDelete)).toBe("params.LEGACY_PHOTOS_BUCKET");
+    expect(fns.mirrorLegacyPhotoUpload).toBeUndefined();
+    expect(fns.mirrorLegacyPhotoDelete).toBeUndefined();
   });
 
   it("keeps the source free of the production project id", () => {

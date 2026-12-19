@@ -13,6 +13,7 @@ import {
   orderBy,
   query,
   startAfter,
+  Timestamp,
   where,
 } from 'firebase/firestore';
 import type {
@@ -177,6 +178,20 @@ export function getEventsForExport(
   options: { authorUid?: string | null; type?: string } = {},
 ): Promise<ExportRead> {
   return readAllFromServer('events', eventFilters(childId, options.authorUid, options.type));
+}
+
+/**
+ * Événements d'un enfant sur une période, depuis le SERVEUR, pour le rapport
+ * pour le pédiatre (index childId + date existant). Parent seulement : tous
+ * les auteurs.
+ */
+export function getEventsForPeriod(childId: string, from: Date, to: Date): Promise<ExportRead> {
+  return readAllFromServer('events', [
+    where('childId', '==', childId),
+    where('date', '>=', Timestamp.fromDate(from)),
+    where('date', '<=', Timestamp.fromDate(to)),
+    orderBy('date', 'asc'),
+  ]);
 }
 
 /** J'aime de l'utilisateur sur un enfant, pour l'export. */

@@ -98,6 +98,7 @@ describe("eventsService", () => {
           childId: "child1",
           type: "biberon",
         }),
+        "user123",
       );
       expect(mockCallable).not.toHaveBeenCalled();
     });

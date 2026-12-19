@@ -52,7 +52,7 @@ describe("premiumGatingService", () => {
   describe("pdf_export_limit message", () => {
     it("states the PDF is Premium and never limits the JSON export", () => {
       const m = PAYWALL_MESSAGES.pdf_export_limit;
-      expect(m.title).toBe("Export PDF utilisé");
+      expect(m.title).toBe("Rapport offert déjà utilisé");
       expect(m.description).toContain("Premium");
       expect(m.description).toContain("JSON");
       expect(m.description).toContain("gratuit");

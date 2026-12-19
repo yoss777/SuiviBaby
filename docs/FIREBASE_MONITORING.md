@@ -160,74 +160,27 @@
 Les Cloud Functions wrappées par `withAppCheck()` participent à App Check.
 L'enforcement est piloté par deux variables d'env : `APPCHECK_ENFORCE_FUNCTIONS`
 (noms d'export séparés par des virgules : seules ces fonctions imposent App
-Check) et `APPCHECK_ENFORCE=true` (toutes les fonctions appelables). Sans
+Check, hors les trois exceptions) et `APPCHECK_ENFORCE=true` (toutes, sauf les trois exceptions de l'ADR). Sans
 variable (défaut), les requêtes sans token App Check sont acceptées mais
 loguées en `UNVERIFIED`. Une fonction imposée rejette toute requête sans
 token valide. Voir ADR 0002.
 
 ### Procédure d'activation
 
-**Préreq strict** : tous les builds en prod (≥ 1.0.3) doivent avoir
-l'attestation native App Check active (cf. `config/appCheck.ts`). Sans
-cela, l'activation bloque les clients légitimes.
+La procédure d'activation, de surveillance et de retour arrière est celle de
+`docs/adr/0002-app-check-enforcement.md`. Ne pas utiliser
+`firebase functions:config:unset appcheck.enforce` (configuration v1, sans effet sur les
+fonctions v2).
 
-1. **Audit logs (au moins 7 j)**
-   ```bash
-   ./scripts/auditAppCheck.sh 7d
-   ```
-   Le script doit retourner `STATUS: READY`. Si `NOT READY` : investiguer
-   les CFs > 0.5 % UNVERIFIED avant d'activer.
+### Suivi des refus
 
-2. **Activation progressive** — d'abord sur CFs critiques (impact coût) :
-   ```bash
-   # Les fonctions v2 lisent process.env : fichier d'environnement du projet
-   # (functions:config:set est l'ancienne configuration v1, sans effet ici)
-   # (revenueCatWebhook est un onRequest : App Check ne s'y applique pas)
-   echo "APPCHECK_ENFORCE_FUNCTIONS=transcribeAudio,parseVoiceCommand" >> functions/.env.samaye-53723
-   firebase deploy --only functions:transcribeAudio,functions:parseVoiceCommand
-   # La variable doit rester dans le fichier : la CI redéploie toutes les fonctions.
-   ```
-
-3. **Monitoring 24 h** sur Sentry + Cloud Logs :
-   - Aucun pic d'erreurs `unauthenticated` côté client
-   - Aucun pic d'erreurs `App Check token invalid` côté CF
-
-4. **Étendre à toutes les CFs** :
-   ```bash
-   firebase deploy --only functions
-   ```
-
-5. **Re-audit J+7** après l'extension complète :
-   ```bash
-   ./scripts/auditAppCheck.sh 7d
-   ```
-   Doit montrer 100 % VERIFIED.
-
-### Rollback (5 min)
-
-Si on observe un pic d'erreurs côté client après activation :
-```bash
-firebase functions:config:unset appcheck.enforce
-firebase deploy --only functions
-```
-
-Tant que Firebase n'a pas hard-deprecated les builds non-attestés, la
-bascule reste possible dans les deux sens.
-
-### CFs concernées
-
-Toutes les CFs `onCall` du fichier `functions/index.js` qui passent par
-`withAppCheck(...)`. Le webhook RevenuCat (`onRequest`) reste protégé
-indépendamment par son secret Bearer — App Check ne couvre pas ce cas
-par design (les webhooks viennent de fournisseurs externes).
-
-### Audit script
-
-`scripts/auditAppCheck.sh` :
-- requête `gcloud logging` sur la fenêtre demandée
-- agrège VERIFIED / UNVERIFIED par CF
-- exit non-zero si une CF dépasse le seuil de 0,5 %
-- utilisable en CI pour pré-vérifier toute bascule
+`node scripts/appCheckRefusals.mjs 24h` (fenêtres `1h` à `30d`, défaut `24h`, gcloud via la variable
+`GCLOUD` ou le PATH) compte par fonction et par plateforme les appels `VALID`, `MISSING` et
+`INVALID`, et les réponses 401 refusées par App Check. Il reste valable après l'activation,
+contrairement à `scripts/auditAppCheck.sh`. Sortie 0 : aucun appel non vérifié observé ;
+1 : au moins un appel non vérifié ou un 401 inexpliqué ; 2 : fenêtre invalide, lecture
+impossible, vide ou tronquée. Limite : un appel rejeté avant la vérification (requête mal
+formée, pré-vol CORS) n'écrit aucune ligne et n'est pas vu.
 
 ## 9. Sauvegardes, alertes et Sentry (audit A6 / A7, sprint 2)
 
@@ -266,6 +219,48 @@ gcloud firestore databases restore \
    ```
 2. Cloud Monitoring → Alertes : une règle par métrique (seuil > 0 sur 15 min),
    canal e-mail du propriétaire.
+4. App Check (préalable à l'activation, PR #140) : métrique `app_check_unverified`
+   (par fonction, et `enforced` vrai ou faux) et alerte « plus de 3 appels sans
+   preuve en 15 min ». Créées le 07/12/2026 par
+   `scripts/monitoring/app-check-unverified.sh`, qui crée ou met à jour.
+   **Après l'activation, cette métrique ne voit plus les refus** : firebase-functions
+   rejette avant le code de la fonction (jeton absent : 401 sans journal ; jeton
+   invalide : « Failed to validate AppCheck token. » puis 401). D'où la seconde
+   métrique `app_check_rejected` (401 des fonctions et ce journal, par service)
+   et son alerte « plus de 5 refus en 15 min ». Avant l'activation : 1 seul 401
+   en 7 jours (mesuré le 07/12), donc pas de fausse alerte attendue.
+   Côté builds Android : `scripts/release/verify-aab.sh` (appelé par `build-android.sh`) refuse un `.aab` sans App Check natif.
+5. Révocation des jetons (`revokeDeviceToken`, sans compte ni App Check) : plus de
+   plafond global avant la vérification (un flot de faux jetons bloquait les
+   vraies révocations). Métrique `revoke_proof_failed` (preuves invalides,
+   journalisées après la lecture) et alerte « plus de 100 en 15 min ».
+   Coût borné par un plafond en mémoire par instance (300/min, 2 instances), avant
+   tout accès Firestore. Compromis (ADR 0002) : un flot peut remplir ce plafond et
+   retarder de vraies révocations, que l'app retente pendant 30 jours. Les refus
+   pour débit sont journalisés (`outcome: rate_limited`, `limit: instance` ou `ip`) :
+   métrique `revoke_rate_limited` et alerte dès que le plafond par instance est
+   atteint (08/12/2026). Script : `scripts/monitoring/revoke-proof-failed.sh`.
+   Le document `rate_limits/revoke_global` de l'ancien plafond a reçu le 08/12 un
+   `expireAt` immédiat : la politique TTL le supprime (24 à 72 h).
+
+**Inventaire des métriques et alertes créées par script.** Les scripts créent ou
+mettent à jour (`scripts/monitoring/lib.sh`) : après une modification du dépôt,
+les relancer aligne la production. Si plusieurs alertes portent le même nom, le
+script s'arrête au lieu de choisir.
+
+| Métrique | Alerte | Script |
+|---|---|---|
+| `app_check_unverified` | plus de 3 en 15 min | `app-check-unverified.sh` |
+| `app_check_rejected` | plus de 5 en 15 min | `app-check-unverified.sh` |
+| `revoke_proof_failed` | plus de 100 en 15 min | `revoke-proof-failed.sh` |
+| `revoke_rate_limited` | plafond par instance atteint (au moins 1 en 15 min) | `revoke-proof-failed.sh` |
+
+| `functions_errors`, `webhook_5xx`, `scheduled_job_failures` | seuil > 0 sur 15 min (point 2) | **à la main** (point 1) : un écart avec la production ne se voit pas ; les passer dans un script à la prochaine modification |
+
+Relancer un script réécrit l'alerte entière, `enabled` et canaux compris : une
+alerte coupée exprès dans la console est réactivée. La couper dans le dépôt
+(`"enabled": false`) plutôt que dans la console.
+
 3. Facturation → Budgets : budget mensuel avec alertes à 50 %, 90 % et 100 %.
 
 ### Sentry en production

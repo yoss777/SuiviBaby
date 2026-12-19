@@ -38,7 +38,13 @@ import { useForegroundServerRefresh } from "@/hooks/useForegroundServerRefresh";
 import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
 import { useWeeklyInsightEvents, withLiveToday } from "@/hooks/useWeeklyInsightEvents";
-import { useReminderScheduler } from "@/hooks/useReminderScheduler";
+import { useExamRemindersAllChildren } from "@/hooks/useExamRemindersAllChildren";
+import { lastReminderTimestamps, useReminderScheduler, type LastTimestamps } from "@/hooks/useReminderScheduler";
+import { pruneExamReminders } from "@/services/examReminderService";
+import {
+  setExamRemindersSetting,
+  useExamRemindersSetting,
+} from "@/services/examReminderSettingStore";
 import { useSmartContent } from "@/hooks/useSmartContent";
 import { getWeeklyEventsCache } from "@/services/weeklyEventsCache";
 import { getOptimisticEntries, subscribe as subscribeOptimistic } from "@/services/optimisticEventsStore";
@@ -90,6 +96,7 @@ import {
 } from "react-native";
 import { HomeSkeleton } from "@/components/suivibaby/home/HomeSkeleton";
 import { HomeSmartContent } from "@/components/suivibaby/home/HomeSmartContent";
+import { HomeExamCard } from "@/components/suivibaby/home/HomeExamCard";
 import { HomeMilestoneCelebration } from "@/components/suivibaby/home/HomeMilestoneCelebration";
 import { homeStyles as styles } from "@/components/suivibaby/home/styles";
 import { startLoop } from "@/utils/motion";
@@ -205,7 +212,7 @@ export default function HomeDashboard() {
   const ripple = usePressRipple();
   const rippleBorderless = { ...ripple, borderless: true };
   const { push: guardedPush } = useGuardedNavigation();
-  const { activeChild, reminderPreferences } = useBaby();
+  const { activeChild, reminderPreferences, children: babyChildren } = useBaby();
   const { firstTrack } = useLocalSearchParams<{ firstTrack?: string }>();
   const [showFirstTrackGuide, setShowFirstTrackGuide] = useState(firstTrack === "true");
   const colorScheme = useColorScheme() ?? "light";
@@ -263,6 +270,10 @@ export default function HomeDashboard() {
   softDeletedIdsRef.current = softDeletedIds;
   const prefsCached = getPreferencesCache();
   const [tipsEnabled, setTipsEnabled] = useState(prefsCached?.tips ?? true);
+  // null tant que la préférence n'est pas lue : la carte ne planifie rien avant.
+  // Réglage partagé avec l'écran des notifications : le réactiver là-bas
+  // replanifie le rappel sans relancer l'app.
+  const examRemindersEnabled = useExamRemindersSetting();
   const [insightsEnabled, setInsightsEnabled] = useState(prefsCached?.insights ?? true);
   const [correlationsEnabled, setCorrelationsEnabled] = useState(prefsCached?.correlations ?? true);
 
@@ -317,6 +328,10 @@ export default function HomeDashboard() {
     vitamines: { count: 0 },
     vaccins: { count: 0 },
   });
+  // Derniers événements par catégorie de rappel, calculés sur la réponse du
+  // serveur (jamais sur les statistiques, vides puis tirées du seul cache du
+  // jour au démarrage) et rattachés à leur bébé.
+  const [reminderLast, setReminderLast] = useState<{ childId: string; last: LastTimestamps } | null>(null);
 
   // S7.6 : l'accueil ne porte plus le tick à la minute (chaque widget qui
   // affiche l'heure a le sien) ; il ne suit que le changement de jour.
@@ -559,13 +574,36 @@ export default function HomeDashboard() {
     );
   }, [todayStats, recentEvents]);
 
-  // Schedule/cancel local reminder notifications based on prefs + last event timestamps
+  // Enfants accessibles (clé stable) : rappels et rappels d'examen des autres annulés.
+  const childIdsKey = babyChildren.map((c) => c.id).sort().join(",");
+
+  // Rappels locaux : seulement quand le serveur a donné les derniers événements
+  // de l'enfant affiché (ni statistiques vides, ni celles d'un autre enfant).
   useReminderScheduler(
     activeChild?.id,
-    activeChild?.name,
     reminderPreferences,
-    todayStats,
+    reminderLast && reminderLast.childId === activeChild?.id ? reminderLast.last : null,
+    childIdsKey,
   );
+
+  // Rappels d'examen des autres enfants dont on est Parent : relus et replanifiés
+  // (la carte d'accueil ne suit que l'enfant affiché).
+  useExamRemindersAllChildren({
+    children: babyChildren,
+    activeChildId: activeChild?.id,
+    uid: auth.currentUser?.uid,
+    enabled: examRemindersEnabled,
+    quietHours: reminderPreferences.quietHours,
+  });
+
+  // Rappels d'examen des enfants qui ne sont plus accessibles : annulés.
+  // Liste vide ignorée (chargement en cours ; la déconnexion annule tout).
+  useEffect(() => {
+    if (!childIdsKey) return;
+    pruneExamReminders(childIdsKey.split(",")).catch((e) =>
+      captureServiceError(e, { service: "examReminders", operation: "prune" }),
+    );
+  }, [childIdsKey]);
 
   // Load tips preference from notification settings (re-check on screen focus)
   useFocusEffect(
@@ -575,10 +613,15 @@ export default function HomeDashboard() {
         .then((prefs) => {
           if (!mounted) return;
           setTipsEnabled((prev) => prev === prefs.tips ? prev : prefs.tips);
+          setExamRemindersSetting(prefs.examReminders ?? true);
           setInsightsEnabled((prev) => prev === (prefs.insights ?? true) ? prev : (prefs.insights ?? true));
           setCorrelationsEnabled((prev) => prev === (prefs.correlations ?? true) ? prev : (prefs.correlations ?? true));
         })
-        .catch(() => {});
+        .catch((e) => {
+          // Préférence illisible : on ne planifie rien et on n'annule rien (le
+          // réglage reste « non lu ») ; nouvel essai au prochain affichage.
+          captureServiceError(e, { service: "examReminders", operation: "readPreference" });
+        });
       return () => { mounted = false; };
     }, []),
   );
@@ -1785,6 +1828,7 @@ export default function HomeDashboard() {
       activeChild.id,
       (events) => {
         setFirestoreEvents(events);
+        setReminderLast({ childId: activeChild.id, last: lastReminderTimestamps(events) });
         serverChildRef.current = activeChild.id;
         // Journée vide : rien à fusionner, les données (vides) sont déjà justes.
         if (events.length === 0) setDataChildId(activeChild.id);
@@ -2454,6 +2498,18 @@ export default function HomeDashboard() {
               />
             </View>
           )}
+
+        {/* Calendrier des examens : de J-7 à la fin de la période (texte neutre) */}
+        {isDataLoaded && activeChild?.id ? (
+          <HomeExamCard
+            childId={activeChild.id}
+            birthDate={activeChild.birthDate}
+            isParent={canManageKnown && canManageContent}
+            colorScheme={colorScheme}
+            remindersEnabled={examRemindersEnabled}
+            quietHours={reminderPreferences.quietHours}
+          />
+        ) : null}
 
         {/* Smart Content: Insights + Correlations + Milestones */}
         {isDataLoaded && !smartContent.isLoading && (

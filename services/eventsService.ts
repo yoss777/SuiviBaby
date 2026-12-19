@@ -13,12 +13,12 @@ import {
   Timestamp,
   where,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/config/callable";
 import { AppState } from "react-native";
 import { auth, db, functions } from "../config/firebase";
 import { addBreadcrumb, captureServiceError } from "@/utils/errorReporting";
 import { generateIdempotencyKey } from "@/utils/idempotencyKey";
-import { failureReason, isConflictError, isNetworkError, isNotFoundError, isPermanentError } from "@/utils/networkError";
+import { failureReason, isConflictError, isNetworkError, isNotFoundError, isUnauthenticatedError, isPermanentError } from "@/utils/networkError";
 import { getTodayTypes } from "@/services/todayEventsCache";
 import { enqueueEvent, isOnline, mergeIntoQueuedCreate } from "./offlineQueueService";
 import {
@@ -247,6 +247,8 @@ export async function ajouterEvenement(
   childId: string,
   data: Omit<Event, "id" | "childId" | "userId" | "createdAt">,
 ): Promise<string> {
+  // Compte de la saisie, lu avant toute attente : jamais rangée sous un autre compte.
+  const senderUid = auth.currentUser?.uid;
   // La clé est fixée AVANT la mise en file : le rejeu hors ligne et un éventuel
   // nouvel essai envoient la même, le serveur ne crée l'événement qu'une fois.
   const payload = buildCreatePayload(childId, {
@@ -259,7 +261,7 @@ export async function ajouterEvenement(
   // Si offline, mettre en queue
   const online = await isOnline();
   if (!online) {
-    const offlineId = await enqueueEvent("create", payload);
+    const offlineId = await enqueueEvent("create", payload, senderUid);
     return offlineId;
   }
 
@@ -528,11 +530,12 @@ export async function modifierEvenement(
   expectedUpdatedAt?: number,
 ): Promise<void> {
   const payload = buildUpdatePayload(childId, id, data, expectedUpdatedAt);
+  const senderUid = auth.currentUser?.uid;
 
   // Si offline, mettre en queue
   const online = await isOnline();
   if (!online) {
-    await enqueueEvent("update", payload as Record<string, unknown>);
+    await enqueueEvent("update", payload as Record<string, unknown>, senderUid);
     return;
   }
 
@@ -548,9 +551,10 @@ export async function supprimerEvenement(
 ): Promise<DeleteOutcome> {
   // Si offline, mettre en queue : la suppression n'est PAS faite, l'appelant
   // doit le dire (« synchronisation en attente »).
+  const queuedBy = auth.currentUser?.uid;
   const online = await isOnline();
   if (!online) {
-    await enqueueEvent("delete", { childId, eventId: id });
+    await enqueueEvent("delete", { childId, eventId: id }, queuedBy);
     return "queued";
   }
 
@@ -559,12 +563,20 @@ export async function supprimerEvenement(
     { success: boolean; deleted: { event: number; likes: number; comments: number } }
   >(functions, "deleteEventCascade");
 
+  const senderUid = auth.currentUser?.uid;
   try {
     await deleteEvent({ childId, eventId: id });
   } catch (error) {
     // Suppression idempotente : « introuvable » = l'événement n'existe plus
     // (un envoi précédent a abouti, ou un autre appareil l'a supprimé).
-    if (!isNotFoundError(error)) throw error;
+    if (isNotFoundError(error)) return "deleted";
+    // Panne réseau ou refus App Check passager, même compte : comme pour les
+    // ajouts et modifications, la suppression part en file au lieu d'échouer.
+    if (shouldQueueFailedWrite(error, senderUid)) {
+      await enqueueEvent("delete", { childId, eventId: id }, senderUid);
+      return "queued";
+    }
+    throw error;
   }
   return "deleted";
 }
@@ -942,6 +954,16 @@ function runCallback(fn: (() => void) | undefined, operation: string) {
 }
 
 /**
+ * Panne réseau, ou refus `unauthenticated` alors que le même compte est toujours
+ * connecté (jeton App Check absent ou expiré) : la saisie est valide, elle part en
+ * file. Après un changement de compte, elle n'est jamais rangée sous le nouveau.
+ */
+function shouldQueueFailedWrite(error: unknown, senderUid: string | undefined): boolean {
+  if (isNetworkError(error)) return true;
+  return isUnauthenticatedError(error) && !!senderUid && auth.currentUser?.uid === senderUid;
+}
+
+/**
  * L'écriture n'a pu ni partir ni être mise en file : la signaler (entrée
  * annulée, message avec le type, Sentry) au lieu de la laisser croire réussie.
  */
@@ -1016,11 +1038,12 @@ export function ajouterEvenementOptimistic(
   const createFallback = { childId, retryData: optimisticEvent };
   // En vol : l'entrée n'est pas purgée comme « périmée » pendant les essais.
   setOptimisticInFlight(tempId, true);
+  const senderUid = auth.currentUser?.uid;
 
   void (async () => {
     try {
       if (!(await isOnline())) {
-        const queueId = await enqueueEvent('create', payload);
+        const queueId = await enqueueEvent('create', payload, senderUid);
         markOptimisticQueued(tempId);
         onCreateQueued(tempId, queueId);
         return;
@@ -1055,9 +1078,9 @@ export function ajouterEvenementOptimistic(
         );
       }
     } catch (error) {
-      if (isNetworkError(error)) {
+      if (shouldQueueFailedWrite(error, senderUid)) {
         try {
-          const queueId = await enqueueEvent('create', payload);
+          const queueId = await enqueueEvent('create', payload, senderUid);
           markOptimisticQueued(tempId);
           onCreateQueued(tempId, queueId);
         } catch (enqueueError) {
@@ -1152,10 +1175,12 @@ export function modifierEvenementOptimistic(
   };
   setOptimisticInFlight(operationId, true);
 
+  const senderUid = auth.currentUser?.uid;
+
   void (async () => {
     try {
       if (!(await isOnline())) {
-        await enqueueEvent('update', payload as Record<string, unknown>);
+        await enqueueEvent('update', payload as Record<string, unknown>, senderUid);
         markOptimisticQueued(operationId);
         return;
       }
@@ -1164,9 +1189,9 @@ export function modifierEvenementOptimistic(
       confirmOptimistic(operationId);
       runCallback(options?.onConfirmed, "onConfirmed");
     } catch (error) {
-      if (isNetworkError(error)) {
+      if (shouldQueueFailedWrite(error, senderUid)) {
         try {
-          await enqueueEvent('update', payload as Record<string, unknown>);
+          await enqueueEvent('update', payload as Record<string, unknown>, senderUid);
           markOptimisticQueued(operationId);
         } catch (enqueueError) {
           failWrite("update", operationId, enqueueError, eventType, options, true, updateFallback);

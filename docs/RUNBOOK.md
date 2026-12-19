@@ -13,7 +13,7 @@ les détails de configuration sont dans les documents liés, à ne pas recopier 
 | Plan des sprints et ce qui reste | [PLAN_SPRINTS_AUDIT.md](PLAN_SPRINTS_AUDIT.md) |
 
 Projets : production `samaye-53723` (alias `default` dans `.firebaserc`) ; staging
-`samaye-staging` (alias `staging`, **pas encore créé** au 2026-11-07, en attente du
+`samaye-staging` (alias `staging`, **pas encore créé** au 2026-11-24, en attente du
 go de Yoss, voir ENVIRONMENTS §1).
 
 ---
@@ -113,7 +113,8 @@ Mettre à jour `app_config/latest_version` (bannière de mise à jour, `minVersi
   en CI, il utilise le service account JSON (`GCP_SA_KEY`). Aucune clé d'écriture à
   fournir à la main.
 
-`minVersion` **force** la mise à jour : ne la relever qu'après publication effective
+`minVersion` affiche un bandeau de mise à jour sans fermeture, mais l'app reste utilisable :
+ne la relever qu'après publication effective
 (la version minimale est aujourd'hui 1.0.6, fixée le 2026-11-02 par décision de Yoss ;
 SUIVI 1.6).
 
@@ -214,7 +215,7 @@ l'alerte `webhook_5xx`. Procédure dans FIREBASE_MONITORING §6.4.
 | Local, non versionné | `.env`, dossier `secrets/` (clé Play) |
 
 Les clés Firebase web (`EXPO_PUBLIC_FIREBASE_*`) ne sont pas des secrets au sens
-strict : leur sécurité repose sur les règles et App Check.
+strict : leur sécurité repose sur les règles. App Check ne couvre pas Firestore ni Storage.
 
 ### 5.2 Procédure de rotation (générique, à valider au premier usage)
 
@@ -312,6 +313,21 @@ Puis retirer l'étape « Write service account key (fallback) » de
 
 ---
 
+## 6 bis. Rétractation et remboursement d'un achat
+
+Une demande arrive par le formulaire suivibaby.com/retractation (document `withdrawalRequests/{RET-…}`, copie au support), par la page de remboursement du store, ou par e-mail à support@suivibaby.com. Délai légal : remboursement au plus tard 14 jours après la réception de la rétractation (CGU §10, achats à partir du 02/01/2027).
+
+**Achat Google Play** (TESFA rembourse) :
+1. Retrouver l'achat : fiche client RevenueCat (App User ID = uid Firebase, ou recherche par e-mail/numéro de commande `GPA.…`).
+2. Play Console → Gestion des commandes → la commande → Rembourser, **en cochant le retrait du droit d'accès** (« Retirer le droit d'accès » / revoke). Sans cette case, le client est remboursé mais garde Premium : aucun événement n'atteint RevenueCat ni le webhook, et rien ne le signale.
+3. Alternative à valider au premier remboursement : la fiche RevenueCat (historique des transactions → Refund) devrait rembourser et retirer l'accès en une seule action. Tant que ce n'est pas vérifié sur un vrai remboursement Google Play, rester sur l'étape 2.
+4. Contrôler quelques minutes après : événement CANCELLATION/EXPIRATION dans RevenueCat, puis `subscriptions/{uid}` repassé à `tier: free` (ou à l'abonnement gardé à part dans `otherSubscription` s'il court encore, voir PR #182).
+5. Répondre au client en rappelant le numéro de demande.
+
+**Achat App Store** (Apple rembourse) : TESFA ne peut pas rembourser. Indiquer au client reportaproblem.apple.com. Apple retire l'accès automatiquement s'il rembourse (événement REFUND/CANCELLATION). S'il n'a pas remboursé dans les 14 jours suivant la rétractation, TESFA rembourse par virement et retire l'accès Premium à la main (fiche RevenueCat → révoquer, ou `subscriptions/{uid}` en `free`).
+
+**Abonnement rétracté après avoir commencé** : seule la part du service déjà fournie reste due (remboursement partiel au prorata ; Play Console permet un montant partiel).
+
 ## 7. Maintenance et scripts
 
 Les scripts de backfill (`backfillLastEventAt.js`, `backfillRetention.js`) font une
@@ -322,9 +338,9 @@ ou une session `gcloud`.
 | Fréquence | Script | Commande | Note |
 |---|---|---|---|
 | Chaque semaine | `scripts/backfillLastEventAt.js` | `node scripts/backfillLastEventAt.js --apply --recompute --project=samaye-53723` | D'abord sans `--apply` pour voir le nombre de corrections. `--project` obligatoire avec `--apply` (ENVIRONMENTS, maintenance). |
-| Chaque semaine, jusqu'à 1.9 | `scripts/migratePhotosToEu.mjs` | `node scripts/migratePhotosToEu.mjs` | Attendu : « 0 à copier ». Sinon relancer avec `--apply` (SUIVI 1.5). |
 | Une fois (à vérifier) | `scripts/backfillRetention.js` | `node scripts/backfillRetention.js` puis `--apply` | Renseigne `expireAt` sur les historiques anciens (TTL). Mode simulation par défaut. Statut d'exécution non noté : à vérifier avant de relancer. |
-| Pendant la transition App Check | `scripts/auditAppCheck.sh` | `./scripts/auditAppCheck.sh 7d` | Doit afficher `READY` (ADR 0002). |
+| Avant la bascule App Check | `scripts/auditAppCheck.sh` | `./scripts/auditAppCheck.sh 7d` | Indicatif : suivre la check-list de l'ADR 0002, ce script ne voit pas les refus après activation. |
+| Après l'activation d'App Check : 2 h, 48 h, J+7 | `scripts/appCheckRefusals.mjs` | `node scripts/appCheckRefusals.mjs 2h`, puis `48h`, puis `7d` | Lecture seule. Sortie 1 : appels non vérifiés, donc refusés ; voir le retour arrière de l'ADR 0002. |
 | Avant tout nouvel envoi de fiches | `scripts/compareTipsWithSeed.mjs` | `node scripts/compareTipsWithSeed.mjs` | Lecture seule. Le re-semis (`scripts/seedViaFirestore.mjs`) seulement sur accord. |
 | Lundi | (pas de script) | relire `docs/SUIVI_ACTIONS.md` | Le document demande une relecture chaque lundi. |
 
@@ -377,8 +393,8 @@ Retour arrière : redéployer la version précédente de `firestore.rules` (aucu
 | Date | Action | Référence |
 |---|---|---|
 | 2026-12-02 | Bascule finale : retirer `LEGACY_STORAGE_BUCKET` et les miroirs | SUIVI 1.8 |
-| 2026-12-07 | Revue des règles de transition et décision App Check | PLAN 12.7, ADR 0002 |
-| 2026-12-16 | Supprimer le bucket US (après purge des orphelins) | SUIVI 1.9 (action irréversible de Yoss) |
+| 2026-12-07 | Revue des règles de transition | PLAN 12.7 |
+| 2026-11-24 | App Check : 48 h d'observation et répétition faites ; reste la check-list de l'ADR 0002 | ADR 0002 |
 | 2027-01-15 | Réévaluation d'`expo-updates` (au plus tôt à la fin de S13.5) | ADR 0003 |
 
 ---

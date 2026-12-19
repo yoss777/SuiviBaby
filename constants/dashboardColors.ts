@@ -99,6 +99,8 @@ export const neutralColors = {
   // États
   success: "#22c55e", // green-500
   warning: "#f59e0b", // amber-500
+  // Icône/texte d'avertissement sur fond clair : amber-700, ≥ 4.5:1 sur blanc.
+  warningText: "#b45309",
   error: "#ef4444", // red-500
   // Aplat d'action destructive (Supprimer) sous texte blanc : red-600, 4.83:1
   // (error #ef4444 ne fait que 3.76:1 avec du blanc).
@@ -151,6 +153,7 @@ export const neutralColorsDark = {
 
   success: "#22c55e",
   warning: "#f59e0b",
+  warningText: "#f59e0b",
   error: "#ef4444",
   destructive: "#dc2626",
   onDestructive: "#ffffff",

@@ -6,9 +6,6 @@
   "targets": {
     "samaye-53723": {
       "storage": {
-        "legacy": [
-          "samaye-53723.firebasestorage.app"
-        ],
         "photos-eu": [
           "samaye-53723-photos-eu"
         ]
@@ -16,9 +13,6 @@
     },
     "samaye-staging": {
       "storage": {
-        "legacy": [
-          "samaye-staging.firebasestorage.app"
-        ],
         "photos-eu": [
           "samaye-staging-photos-eu"
         ]

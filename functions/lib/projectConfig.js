@@ -11,8 +11,6 @@ const { defineString } = require("firebase-functions/params");
 
 /** Bucket EU des photos (déclencheurs `generatePhotoThumbnail`, `deletePhotoThumbnail`). */
 const PHOTOS_BUCKET_PARAM = defineString("PHOTOS_BUCKET");
-/** Ancien bucket par défaut (déclencheurs `mirrorLegacyPhoto*`). */
-const LEGACY_PHOTOS_BUCKET_PARAM = defineString("LEGACY_PHOTOS_BUCKET");
 
 /** Identifiant du projet déployé ; lève plutôt que de deviner un projet. */
 function projectId() {
@@ -32,14 +30,13 @@ function photosBucket() {
   return process.env.PHOTOS_BUCKET || `${projectId()}-photos-eu`;
 }
 
-/** Ancien bucket par défaut du projet. */
-function legacyPhotosBucket() {
-  return process.env.LEGACY_PHOTOS_BUCKET || `${projectId()}.firebasestorage.app`;
-}
-
-/** Tous les buckets de photos (une suppression doit les viser tous). */
+/**
+ * Tous les buckets de photos (une suppression doit les viser tous). L'ancien
+ * bucket US n'y figure plus depuis l'étape 1 de sa suppression
+ * (SUIVI_ACTIONS 1.9, docs/MIGRATION_PHOTOS_EU.md étape 9).
+ */
 function photoBuckets() {
-  return [photosBucket(), legacyPhotosBucket()];
+  return [photosBucket()];
 }
 
 /** URL publique d'une fonction HTTPS europe-west1 du projet. */
@@ -49,10 +46,8 @@ function functionsBaseUrl() {
 
 module.exports = {
   PHOTOS_BUCKET_PARAM,
-  LEGACY_PHOTOS_BUCKET_PARAM,
   projectId,
   photosBucket,
-  legacyPhotosBucket,
   photoBuckets,
   functionsBaseUrl,
 };

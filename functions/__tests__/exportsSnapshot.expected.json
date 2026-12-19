@@ -73,6 +73,22 @@
       "retryConfig": {}
     }
   },
+  "computeConversionMetricsWeekly": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 300,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "0 6 * * 1",
+      "retryConfig": {
+        "retryCount": 2
+      },
+      "timeZone": "Europe/Paris"
+    }
+  },
   "consumeUsageQuota": {
     "concurrency": 50,
     "platform": "gcfv2",
@@ -237,34 +253,6 @@
   },
   "handleReportCreated": {
     "nonTrigger": "function"
-  },
-  "mirrorLegacyPhotoDelete": {
-    "platform": "gcfv2",
-    "region": [
-      "us-central1"
-    ],
-    "labels": {},
-    "eventTrigger": {
-      "eventType": "google.cloud.storage.object.v1.deleted",
-      "eventFilters": {
-        "bucket": "params.LEGACY_PHOTOS_BUCKET"
-      },
-      "retry": false
-    }
-  },
-  "mirrorLegacyPhotoUpload": {
-    "platform": "gcfv2",
-    "region": [
-      "us-central1"
-    ],
-    "labels": {},
-    "eventTrigger": {
-      "eventType": "google.cloud.storage.object.v1.finalized",
-      "eventFilters": {
-        "bucket": "params.LEGACY_PHOTOS_BUCKET"
-      },
-      "retry": false
-    }
   },
   "onReportCreated": {
     "platform": "gcfv2",
@@ -514,6 +502,7 @@
     }
   },
   "resolveReport": {
+    "maxInstances": 2,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
@@ -548,6 +537,25 @@
       "retryConfig": {}
     }
   },
+  "retryWithdrawalAcknowledgements": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 120,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "every 15 minutes",
+      "retryConfig": {},
+      "timeZone": "Europe/Paris"
+    }
+  },
   "revenueCatWebhook": {
     "platform": "gcfv2",
     "region": [
@@ -563,6 +571,7 @@
   },
   "revokeDeviceToken": {
     "maxInstances": 2,
+    "concurrency": 20,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
@@ -593,6 +602,25 @@
       "cors": "default"
     }
   },
+  "sendTrialEndingReminders": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 300,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "every day 10:00",
+      "retryConfig": {},
+      "timeZone": "Europe/Paris"
+    }
+  },
   "sendWeeklyRecap": {
     "availableMemoryMb": 256,
     "timeoutSeconds": 300,
@@ -616,6 +644,7 @@
     }
   },
   "setAdminClaim": {
+    "maxInstances": 2,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
@@ -634,6 +663,20 @@
     }
   },
   "setMemberRole": {
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "labels": {},
+    "callableTrigger": {},
+    "callableOptions": {
+      "enforceAppCheck": false,
+      "consumeAppCheckToken": false,
+      "cors": "default"
+    }
+  },
+  "startPediatricReport": {
+    "concurrency": 50,
     "platform": "gcfv2",
     "region": [
       "europe-west1"
@@ -773,5 +816,25 @@
       "consumeAppCheckToken": false,
       "cors": "default"
     }
+  },
+  "withdrawalRequest": {
+    "availableMemoryMb": 256,
+    "timeoutSeconds": 30,
+    "maxInstances": 5,
+    "concurrency": 20,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      },
+      {
+        "key": "RECAP_UNSUBSCRIBE_SECRET"
+      }
+    ],
+    "labels": {},
+    "httpsTrigger": {}
   }
 }

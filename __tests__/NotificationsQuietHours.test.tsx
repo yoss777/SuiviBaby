@@ -24,6 +24,10 @@ jest.mock("@/services/userPreferencesService", () => ({
   mettreAJourPreferencesNotifications: (...a: unknown[]) => mockMettreAJour(...a),
   obtenirPreferencesNotificationsEnCache: () => Promise.resolve(null),
 }));
+const mockCancelAllExam = jest.fn();
+jest.mock("@/services/examReminderService", () => ({
+  cancelAllExamReminders: (...a: unknown[]) => mockCancelAllExam(...a),
+}));
 jest.mock("expo-notifications", () => ({
   getPermissionsAsync: jest.fn(() => Promise.resolve({ status: "granted" })),
   requestPermissionsAsync: jest.fn(() => Promise.resolve({ status: "granted" })),
@@ -174,5 +178,49 @@ describe("réglage « Pas de rappels la nuit »", () => {
     await renderScreen();
     expect(screen.getByLabelText("Début des heures calmes")).toBeTruthy();
     expect(screen.getByLabelText("Fin des heures calmes")).toBeTruthy();
+  });
+});
+
+describe("réglage « Rappel des examens »", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockMettreAJour.mockResolvedValue(true);
+    mockCancelAllExam.mockResolvedValue(undefined);
+  });
+
+  it("activé par défaut ; le couper enregistre et annule les rappels déjà planifiés", async () => {
+    await renderScreen();
+    const sw = screen.getByRole("switch", { name: "Rappel des examens" });
+    expect(sw.props.value).toBe(true);
+    await act(async () => {
+      fireEvent(sw, "valueChange", false);
+    });
+    expect(mockMettreAJour).toHaveBeenLastCalledWith({ examReminders: false });
+    expect(mockCancelAllExam).toHaveBeenCalled();
+    // L'accueil est prévenu (il replanifiera dès la réactivation).
+    expect(require("@/services/examReminderSettingStore").getExamRemindersSetting()).toBe(false);
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", true);
+    });
+    expect(require("@/services/examReminderSettingStore").getExamRemindersSetting()).toBe(true);
+  });
+
+  it("réactivé alors que les notifications sont refusées : l'appli le dit", async () => {
+    const Notifications = require("expo-notifications");
+    Notifications.getPermissionsAsync.mockResolvedValueOnce({ status: "denied" });
+    await renderScreen({ ...stored(defaultQh), examReminders: false } as never);
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", true);
+    });
+    expect(mockShowToast).toHaveBeenLastCalledWith(expect.stringMatching(/Autorisez les notifications/));
+  });
+
+  it("coupé mais un rappel n'a pas pu être annulé : l'appli le dit", async () => {
+    mockCancelAllExam.mockRejectedValueOnce(new Error("cancel failed"));
+    await renderScreen();
+    await act(async () => {
+      fireEvent(screen.getByRole("switch", { name: "Rappel des examens" }), "valueChange", false);
+    });
+    expect(mockShowToast).toHaveBeenLastCalledWith(expect.stringMatching(/n’a pas pu être annulé/));
   });
 });

@@ -6,19 +6,22 @@ import Purchases, {
   type CustomerInfo,
   type PurchasesOffering,
   type PurchasesPackage,
+  INTRO_ELIGIBILITY_STATUS,
   LOG_LEVEL,
 } from "react-native-purchases";
+import { auth } from "@/config/firebase";
 import { captureServiceError } from "@/utils/errorReporting";
+import type { IntroEligibility } from "@/utils/premiumOffer";
 
 // ============================================
 // CONFIG
 // ============================================
 
-// Clés RevenuCat par plateforme
-// TODO: remplacer par les vraies clés quand les apps seront créées dans App Store Connect / Google Play Console
+// Clés SDK publiques RevenueCat (projet SuiviBaby, apps créées le 17/12/2026).
+// Elles sont faites pour être embarquées dans l'app ; la clé secrète sk_ ne doit jamais être ici.
 const RC_API_KEYS: Record<string, string> = {
-  ios: "appl_PLACEHOLDER", // Remplacer par la clé iOS RevenuCat
-  android: "goog_PLACEHOLDER", // Remplacer par la clé Android RevenuCat
+  ios: "appl_EeoPuHswMjOgYjPafgkiJUixXsT",
+  android: "goog_FXjgAWuDzAhYKLkFmcBNVlzOZXd",
   test: "test_BHbHbhlPMXdgMEKwlhISZchIPkO", // Test Store (simulateur uniquement)
 };
 
@@ -43,6 +46,28 @@ export const ENTITLEMENT_FAMILY = "family";
 
 let isInitialized = false;
 let initPromise: Promise<void> | null = null;
+/**
+ * Compte Firebase auquel les achats doivent être rattachés. Retenu même quand
+ * Purchases.logIn échoue (hors connexion au démarrage) : l'achat et la
+ * restauration refont alors l'identification avant de passer par le store.
+ */
+let expectedAppUserId: string | null = null;
+
+/** Achat ou restauration refusés : RevenueCat n'a pas pu identifier le compte. */
+export class RevenueCatIdentityError extends Error {
+  readonly isRevenueCatIdentityError = true;
+  readonly cause: unknown;
+  constructor(cause?: unknown) {
+    super("RevenueCat : compte non identifié, achat bloqué");
+    this.name = "RevenueCatIdentityError";
+    this.cause = cause;
+  }
+}
+
+/** Sans instanceof : fiable même si la sous-classe d'Error est mal transpilée. */
+export function isRevenueCatIdentityError(error: unknown): error is RevenueCatIdentityError {
+  return (error as { isRevenueCatIdentityError?: unknown } | null)?.isRevenueCatIdentityError === true;
+}
 
 /**
  * Initialise le SDK RevenuCat. À appeler une seule fois au démarrage.
@@ -52,13 +77,15 @@ export function initRevenueCat(userId?: string): Promise<void> {
   if (isInitialized) return Promise.resolve();
   if (initPromise) return initPromise;
 
-  initPromise = (async () => {
+  // Sans await dans le corps, un échec se produit pendant l'appel : remettre
+  // initPromise à null dans le catch était aussitôt écrasé et bloquait toute
+  // nouvelle tentative jusqu'au redémarrage. On le libère après coup.
+  const attempt = (async (): Promise<boolean> => {
     try {
       const apiKey = getApiKey();
       if (!apiKey) {
         console.warn("[RevenueCat] No valid API key for this platform — skipping init");
-        isInitialized = false;
-        return;
+        return false;
       }
 
       if (__DEV__) {
@@ -71,12 +98,16 @@ export function initRevenueCat(userId?: string): Promise<void> {
       });
 
       isInitialized = true;
+      return true;
     } catch (error) {
       console.error("[RevenueCat] Init failed:", error);
       captureServiceError(error, { service: "revenueCat", operation: "initRevenueCat" });
-      initPromise = null;
+      return false;
     }
   })();
+  initPromise = attempt.then((ok) => {
+    if (!ok) initPromise = null;
+  });
 
   return initPromise;
 }
@@ -85,9 +116,12 @@ export function initRevenueCat(userId?: string): Promise<void> {
  * Identifie l'utilisateur après login (merge anonymous → authenticated).
  */
 export async function loginRevenueCat(userId: string): Promise<CustomerInfo | null> {
+  expectedAppUserId = userId;
   if (!isInitialized) return null;
   try {
     const { customerInfo } = await Purchases.logIn(userId);
+    // Compte changé pendant l'appel : cette réponse ne concerne plus personne.
+    if (expectedAppUserId !== userId) return null;
     return customerInfo;
   } catch (error) {
     console.error("[RevenueCat] Login failed:", error);
@@ -102,6 +136,7 @@ export async function loginRevenueCat(userId: string): Promise<CustomerInfo | nu
  * "LogOut was called but the current user is anonymous" qui pollue les logs.
  */
 export async function logoutRevenueCat(): Promise<void> {
+  expectedAppUserId = null;
   if (!isInitialized) return;
   try {
     if (await Purchases.isAnonymous()) return;
@@ -128,6 +163,25 @@ export async function getCustomerInfo(): Promise<CustomerInfo | null> {
     captureServiceError(error, { service: "revenueCat", operation: "getCustomerInfo" });
     return null;
   }
+}
+
+/** Abonnement du store encore en cours (à résilier) et page pour le gérer. */
+export interface StoreSubscriptionInfo {
+  hasActiveSubscription: boolean;
+  /** Page de gestion du store où l'abonnement a été pris (null si inconnue). */
+  managementURL: string | null;
+}
+
+/**
+ * Abonnement renouvelable encore actif, quel que soit le droit affiché : un
+ * achat « À vie » peut cohabiter avec un annuel pas encore résilié. Un
+ * abonnement résilié mais pas échu compte encore (le store l'affiche).
+ */
+export function getStoreSubscriptionInfo(customerInfo: CustomerInfo): StoreSubscriptionInfo {
+  return {
+    hasActiveSubscription: (customerInfo.activeSubscriptions ?? []).length > 0,
+    managementURL: customerInfo.managementURL ?? null,
+  };
 }
 
 /**
@@ -200,7 +254,15 @@ export function getBillingPeriodFromCustomerInfo(
 
   if (!entitlement) return "unknown";
 
-  const productId = entitlement.productIdentifier;
+  // Sur Google Play, productIdentifier est l'ID de l'abonnement ("premium") :
+  // la période est dans le forfait de base (productPlanIdentifier, ex. "annual").
+  const productId = [
+    entitlement.productIdentifier,
+    entitlement.productPlanIdentifier,
+  ]
+    .filter(Boolean)
+    .join(":")
+    .toLowerCase();
   if (productId.includes("lifetime")) return "lifetime";
   if (productId.includes("annual")) return "annual";
   if (productId.includes("monthly")) return "monthly";
@@ -225,6 +287,15 @@ export async function getOfferings(): Promise<{
     await initRevenueCat();
     if (!isInitialized) return { default: null, family: null };
     const offerings = await Purchases.getOfferings();
+    if (!offerings.current) {
+      // Pas d'erreur levée, mais l'écran Premium n'a aucun prix à afficher :
+      // offre courante absente du tableau de bord ou produits non récupérés.
+      captureServiceError(new Error("RevenueCat : offerings.current est null"), {
+        service: "revenueCat",
+        operation: "getOfferings",
+        extra: { reason: "current-null" },
+      });
+    }
     return {
       default: offerings.current,
       family: offerings.all["family"] ?? null,
@@ -233,6 +304,55 @@ export async function getOfferings(): Promise<{
     console.error("[RevenueCat] getOfferings failed:", error);
     captureServiceError(error, { service: "revenueCat", operation: "getOfferings" });
     return { default: null, family: null };
+  }
+}
+
+/**
+ * Éligibilité du compte à l'essai gratuit (offre d'introduction) d'un produit.
+ * Ne lève jamais : en cas d'erreur, renvoie « unknown », et l'écran affiche
+ * alors le prix normal, sans essai.
+ * Sur Android, RevenueCat renvoie toujours « unknown » : voir `trialShownFor`.
+ */
+export async function getIntroEligibility(productId: string): Promise<IntroEligibility> {
+  try {
+    await initRevenueCat();
+    if (!isInitialized) return "unknown";
+    const result = await Purchases.checkTrialOrIntroductoryPriceEligibility([productId]);
+    switch (result[productId]?.status) {
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE:
+        return "eligible";
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_INELIGIBLE:
+      case INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS:
+        return "ineligible";
+      default:
+        return "unknown";
+    }
+  } catch (error) {
+    console.error("[RevenueCat] checkTrialOrIntroductoryPriceEligibility failed:", error);
+    captureServiceError(error, { service: "revenueCat", operation: "getIntroEligibility" });
+    return "unknown";
+  }
+}
+
+/**
+ * Sans cette vérification, un achat fait après un logIn échoué partait sous un
+ * identifiant anonyme : le webhook ne savait pas à quel compte l'attribuer
+ * (constaté en 1.0.35 après un démarrage hors connexion).
+ */
+async function ensureIdentified(): Promise<void> {
+  // Repli sur la session Firebase : un achat ne part jamais en anonyme si un
+  // compte est connecté, même avant le premier loginRevenueCat.
+  const userId = expectedAppUserId ?? auth.currentUser?.uid ?? null;
+  if (!userId) return;
+  try {
+    if ((await Purchases.getAppUserID()) === userId) return;
+    await Purchases.logIn(userId);
+    if ((await Purchases.getAppUserID()) !== userId) {
+      throw new Error("RevenueCat : logIn sans effet");
+    }
+  } catch (error) {
+    captureServiceError(error, { service: "revenueCat", operation: "ensureIdentified" });
+    throw new RevenueCatIdentityError(error);
   }
 }
 
@@ -247,6 +367,7 @@ export async function purchasePackage(
     if (!isInitialized) {
       throw new Error("RevenueCat non configuré : achat impossible");
     }
+    await ensureIdentified();
     const { customerInfo } = await Purchases.purchasePackage(pkg);
     return { success: true, customerInfo };
   } catch (error: any) {
@@ -255,7 +376,9 @@ export async function purchasePackage(
       return { success: false, customerInfo: null };
     }
     console.error("[RevenueCat] Purchase failed:", error);
-    captureServiceError(error, { service: "revenueCat", operation: "purchasePackage" });
+    if (!isRevenueCatIdentityError(error)) {
+      captureServiceError(error, { service: "revenueCat", operation: "purchasePackage" });
+    }
     throw error;
   }
 }
@@ -284,6 +407,11 @@ const CONFIGURATION_CODES = new Set(["11", "14", "23"]);
 
 /** Cause d'un échec de « Restaurer mes achats » (codes RevenueCat). */
 export function classifyRestoreError(error: unknown): RestoreFailureKind {
+  // L'identification se refait en ligne : son échec est presque toujours réseau.
+  if (isRevenueCatIdentityError(error)) {
+    const kind = classifyRestoreError(error.cause);
+    return kind === "other" ? "network" : kind;
+  }
   const raw = (error as { code?: string | number } | null | undefined)?.code;
   const code = raw === undefined || raw === null ? "" : String(raw);
   const readable = String(
@@ -333,10 +461,13 @@ export async function restorePurchases(): Promise<CustomerInfo | null> {
   try {
     await initRevenueCat();
     if (!isInitialized) return null;
+    await ensureIdentified();
     return await Purchases.restorePurchases();
   } catch (error) {
     console.error("[RevenueCat] Restore failed:", error);
-    captureServiceError(error, { service: "revenueCat", operation: "restorePurchases" });
+    if (!isRevenueCatIdentityError(error)) {
+      captureServiceError(error, { service: "revenueCat", operation: "restorePurchases" });
+    }
     throw error;
   }
 }

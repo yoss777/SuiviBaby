@@ -468,6 +468,17 @@ describe("4.10 revenueCatWebhook TRANSFER", () => {
     expect(docs.has("revenuecat_webhook_events/t-1")).toBe(true);
   });
 
+  it("mesure O3 : les dates du premier essai et du premier paiement suivent l'achat, sans double compte", async () => {
+    const docs = memoryStore({
+      "subscriptions/old": { ...premiumSub, firstTrialStartedAt: 500, firstPaidAt: 900 },
+      "subscriptions/new": { firstTrialStartedAt: 700, sandboxFirstTrialStartedAt: 100 },
+    });
+    await run(transfer());
+    expect(docs.get("subscriptions/new")).toMatchObject({ tier: "premium", firstTrialStartedAt: 500, firstPaidAt: 900, sandboxFirstTrialStartedAt: 100 });
+    expect(docs.get("subscriptions/old").firstTrialStartedAt).toBeUndefined();
+    expect(docs.get("subscriptions/old").firstPaidAt).toBeUndefined();
+  });
+
   it("is idempotent: a replay changes nothing", async () => {
     const docs = memoryStore({ "subscriptions/old": premiumSub });
     await run(transfer());

@@ -116,6 +116,11 @@ service cloud.firestore {
           allergyAt(a, 12) && allergyAt(a, 13) && allergyAt(a, 14);
       }
 
+      // Terme de naissance (semaines d'aménorrhée), facultatif : entier 22–44 ou null.
+      function validTermWeeks(t) {
+        return t == null || (t is int && t >= 22 && t <= 44);
+      }
+
       // Helper: enfant non soft-deleted
       function isNotDeleted() {
         return !('deletedAt' in resource.data) || resource.data.deletedAt == null;
@@ -136,7 +141,8 @@ service cloud.firestore {
         request.resource.data.name is string &&
         request.resource.data.name.size() > 0 &&
         request.resource.data.birthDate is timestamp &&
-        (!('allergies' in request.resource.data) || validAllergies(request.resource.data.allergies));
+        (!('allergies' in request.resource.data) || validAllergies(request.resource.data.allergies)) &&
+        (!('termWeeks' in request.resource.data) || validTermWeeks(request.resource.data.termWeeks));
 
       // Modification : owner ou admin uniquement, bloqué si soft-deleted.
       // ownerId et deletedAt ne changent que côté serveur (transfert de
@@ -148,7 +154,10 @@ service cloud.firestore {
         isOwner(childId) || isAdmin(childId)
       ) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'ownerlessSince', 'deletedAt', 'lastEventAt']) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['allergies']) ||
-          validAllergies(request.resource.data.allergies));
+          validAllergies(request.resource.data.allergies)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['termWeeks']) ||
+          !('termWeeks' in request.resource.data) ||
+          validTermWeeks(request.resource.data.termWeeks));
 
       // Suppression : uniquement via CF (purge RGPD) — plus de delete direct client
       allow delete: if false;
@@ -232,6 +241,35 @@ service cloud.firestore {
         allow create, update: if sessionId == 'nursing' &&
           canWriteEvents(childId) &&
           validLiveNursing(request.resource.data);
+        allow delete: if false;
+      }
+
+      // Examens obligatoires notés (calendrier, docs/strategie/CALENDRIER_EXAMENS_CADRAGE.md).
+      // Exception documentée à la règle « événements écrits par le serveur » : un
+      // document par examen (clé de la table officielle), écrit par un Parent.
+      // Donnée de santé (RGPD art. 9), reprise par l'export et la suppression.
+      match /exams/{examKey} {
+        function validExamKey(k) {
+          return k in ['j8', 's2', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm12', 'm13', 'm16',
+            'm24', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a11', 'a15'];
+        }
+        // L'enfant (et non le document de l'examen) ne doit pas être supprimé.
+        function childActive() {
+          let child = get(/databases/$(database)/documents/children/$(childId)).data;
+          return !('deletedAt' in child) || child.deletedAt == null;
+        }
+        function validExam(d) {
+          return d.keys().hasOnly(['doneAt', 'hidden', 'markedBy', 'updatedAt']) &&
+            (d.doneAt == null || (d.doneAt is timestamp && d.doneAt <= request.time && d.doneAt > timestamp.date(2000, 1, 1))) &&
+            d.hidden is bool &&
+            !(d.hidden && d.doneAt != null) &&
+            d.markedBy == request.auth.uid &&
+            d.updatedAt == request.time;
+        }
+
+        allow read: if hasAccess(childId) && childActive();
+        allow create, update: if (isOwner(childId) || isAdmin(childId)) && childActive() &&
+          validExamKey(examKey) && validExam(request.resource.data);
         allow delete: if false;
       }
     }
@@ -640,6 +678,12 @@ service cloud.firestore {
 
     // Rate limiting pour les Cloud Functions (géré côté serveur uniquement)
     match /rate_limits/{userId} {
+      allow read, write: if false;
+    }
+
+    // Demandes de rétractation du site (fonction withdrawalRequest, Admin SDK) :
+    // nom, e-mail et achat d'un consommateur, sans compte. Aucun accès client.
+    match /withdrawalRequests/{requestId} {
       allow read, write: if false;
     }
 

@@ -7,6 +7,7 @@ const { isEntitledStatus, subscriptionStateFrom } = require("./subscription");
 const { BATCH_LIMIT } = require("../shared/batch");
 const { logExpireAt } = require("../shared/logging");
 
+
 /**
  * cleanupExpiredSubscriptions — B4.S5.
  *
@@ -93,6 +94,39 @@ function isRevenueCatUid(value) {
 }
 
 /**
+ * uid Firebase de l'événement. Un achat fait avant que l'app ait pu appeler
+ * Purchases.logIn (hors connexion) porte un app_user_id anonyme ; le uid peut
+ * alors figurer en alias (aliases / original_app_user_id). On ne devine
+ * jamais : plusieurs uid possibles → aucun choix (droit au mauvais compte).
+ * @returns {{ uid: string } | { reason: "anonymous" | "ambiguous" }}
+ */
+function resolveAppUserId(event) {
+  const direct = event.app_user_id;
+  if (typeof direct === "string" && direct && !direct.startsWith("$RCAnonymous")) {
+    return { uid: direct }; // format contrôlé ensuite, comme avant
+  }
+  const candidates = [
+    ...new Set(
+      [...(Array.isArray(event.aliases) ? event.aliases.slice(0, 50) : []), event.original_app_user_id].filter(
+        isRevenueCatUid,
+      ),
+    ),
+  ];
+  if (candidates.length === 1) return { uid: candidates[0] };
+  return { reason: candidates.length === 0 ? "anonymous" : "ambiguous" };
+}
+
+/**
+ * Le document porte un droit « À vie » encore valable : produit dont l'identifiant
+ * contient « lifetime » (achat du store ou droit promotionnel nommé ainsi).
+ */
+function holdsLifetime(data, now) {
+  return (data.tier || "free") !== "free" &&
+    data.billingPeriod === "lifetime" &&
+    isEntitledStatus(subscriptionStateFrom({ exists: true, data: () => data }), now);
+}
+
+/**
  * RevenueCat TRANSFER: the purchases of one or more app_user_ids moved to
  * others (login on a device that had an anonymous or another id). The event
  * carries `transferred_from` / `transferred_to` and no `app_user_id`, so it
@@ -104,6 +138,89 @@ function isRevenueCatUid(value) {
  * entitlement_ids / expiration are used when present; otherwise there is
  * nothing to move and the next RENEWAL event re-establishes the state.
  */
+// ============================================
+// MESURE O3 : premier essai, premier paiement
+// ============================================
+const O3_MIN_PURCHASE_MS = Date.UTC(2020, 0, 1);
+const O3_FIRST_FIELDS = ["firstTrialStartedAt", "firstPaidAt", "sandboxFirstTrialStartedAt", "sandboxFirstPaidAt"];
+
+/**
+ * Champs O3 à écrire pour cet événement : date d'achat du premier essai
+ * (INITIAL_PURCHASE en période TRIAL) et du premier paiement (achat ou
+ * renouvellement en période NORMAL). Les achats de test (SANDBOX : TestFlight,
+ * testeurs, examen des stores) vont dans des champs à part, pour mesurer le
+ * lancement discret sans fausser la mesure réelle. Une date aberrante (avant
+ * 2020 ou après l'événement) est remplacée par celle de l'événement.
+ */
+function conversionFirsts(event, eventTs, existingData) {
+  const out = {};
+  const periodType = typeof event.period_type === "string" ? event.period_type : null;
+  if (periodType !== "TRIAL" && periodType !== "NORMAL") return out;
+  const refMs = eventTs ?? Date.now();
+  const raw = event.purchased_at_ms;
+  const purchasedMs = Number.isFinite(raw) && raw >= O3_MIN_PURCHASE_MS && raw <= refMs + 24 * 60 * 60 * 1000
+    ? raw
+    : refMs;
+  const prefix = event.environment === "SANDBOX" ? "sandboxF" : "f";
+  const keep = (field) => {
+    const name = `${prefix}${field}`;
+    if (typeof existingData[name] !== "number" || purchasedMs < existingData[name]) out[name] = purchasedMs;
+  };
+  if (event.type === "INITIAL_PURCHASE" && periodType === "TRIAL") keep("irstTrialStartedAt");
+  if (["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE"].includes(event.type) && periodType === "NORMAL") {
+    keep("irstPaidAt");
+  }
+  return out;
+}
+
+/** Dates O3 les plus anciennes parmi plusieurs abonnements (TRANSFER). */
+function oldestConversionFirsts(datas) {
+  const out = {};
+  for (const field of O3_FIRST_FIELDS) {
+    const values = datas.map((d) => d && d[field]).filter((v) => typeof v === "number");
+    if (values.length > 0) out[field] = Math.min(...values);
+  }
+  return out;
+}
+
+/** Types de période RevenueCat (period_type) gardés dans subscriptions/{uid}. */
+const PERIOD_TYPES = ["TRIAL", "INTRO", "NORMAL", "PROMOTIONAL", "PREPAID"];
+
+/**
+ * Type de période (TRIAL, NORMAL…) et dernier prix payé, pour le rappel J-3
+ * de fin d'essai. Le prix est celui de la devise d'achat
+ * (price_in_purchased_currency), pas event.price qui est en dollars ; il n'est
+ * gardé que s'il est positif (un essai coûte 0) et avec son produit, pour ne
+ * pas l'annoncer sur un autre abonnement.
+ */
+function pricingFields(event) {
+  const out = {};
+  if (PERIOD_TYPES.includes(event.period_type)) out.periodType = event.period_type;
+  const amount = event.price_in_purchased_currency;
+  const currency = event.currency;
+  if (Number.isFinite(amount) && amount > 0 && typeof currency === "string" && /^[A-Z]{3}$/.test(currency)) {
+    out.priceAmount = amount;
+    out.priceCurrency = currency;
+    if (typeof event.product_id === "string" && event.product_id) out.priceProductId = event.product_id;
+  }
+  return out;
+}
+
+/** Champs du rappel de fin d'essai qui suivent un droit transféré. */
+const TRANSFER_TRIAL_FIELDS = ["periodType", "priceAmount", "priceCurrency", "priceProductId", "trialReminderSentAt"];
+
+/**
+ * Champs du rappel de fin d'essai à écrire sur la destination d'un TRANSFER :
+ * la valeur de la source, sinon un effacement explicite. Sans cela, le merge
+ * garderait un ancien « TRIAL », un ancien prix ou un ancien marqueur de la
+ * destination (rappel envoyé à tort, ou jamais).
+ */
+function carriedTrialFields(source) {
+  return Object.fromEntries(
+    TRANSFER_TRIAL_FIELDS.map((f) => [f, source[f] !== undefined ? source[f] : admin.firestore.FieldValue.delete()]),
+  );
+}
+
 async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
   const fromIds = [...new Set((Array.isArray(event.transferred_from) ? event.transferred_from : []).filter(isRevenueCatUid))].slice(0, 20);
   const toIds = [...new Set((Array.isArray(event.transferred_to) ? event.transferred_to : []).filter(isRevenueCatUid))].slice(0, 20);
@@ -173,7 +290,13 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
       let moved = null;
       if (entitled.length > 0) {
         const { tier, status, billingPeriod, expiresAt, productId } = entitled[0].data;
-        moved = { tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }) };
+        // Le type de période, le prix et le marqueur du rappel suivent le droit.
+        moved = {
+          tier, status, billingPeriod: billingPeriod || "unknown", ...(expiresAt && { expiresAt }), ...(productId && { productId }),
+          ...carriedTrialFields(entitled[0].data),
+          // L'abonnement gardé à part derrière un achat à vie suit le droit.
+          otherSubscription: entitled[0].data.otherSubscription ?? admin.firestore.FieldValue.delete(),
+        };
       } else if (Array.isArray(event.entitlement_ids) && event.entitlement_ids.length > 0) {
         const ids = event.entitlement_ids;
         const tier = ids.includes("family") ? "family" : ids.includes("premium") ? "premium" : null;
@@ -186,24 +309,46 @@ async function handleRevenueCatTransfer(db, event, eventId, eventTs, res) {
             billingPeriod: productId.includes("lifetime") ? "lifetime" : productId.includes("annual") ? "annual" : productId.includes("monthly") ? "monthly" : "unknown",
             ...(Number.isFinite(expiryMs) && expiryMs > 0 && { expiresAt: new Date(expiryMs).toISOString() }),
             ...(productId && { productId }),
+            ...carriedTrialFields(pricingFields(event)),
+            otherSubscription: admin.firestore.FieldValue.delete(),
           };
         }
       }
       if (!moved) return;
 
       // Sources lose the entitlement (unless a later event already updated them).
+      // Les dates O3 quittent les sources (sinon l'essai compterait deux fois).
       for (const { uid, data } of sources) {
-        if ((data.tier || "free") === "free" || isNewerThanEvent(data)) continue;
-        tx.set(db.doc(`subscriptions/${uid}`), { tier: "free", status: "expired", ...stamp }, { merge: true });
+        if (targets.includes(uid)) continue;
+        const dropFirsts = Object.fromEntries(
+          O3_FIRST_FIELDS.filter((f) => typeof data[f] === "number").map((f) => [f, admin.firestore.FieldValue.delete()]),
+        );
+        if ((data.tier || "free") === "free" || isNewerThanEvent(data)) {
+          if (Object.keys(dropFirsts).length > 0) tx.set(db.doc(`subscriptions/${uid}`), dropFirsts, { merge: true });
+          continue;
+        }
+        tx.set(db.doc(`subscriptions/${uid}`), {
+          tier: "free", status: "expired", ...stamp, ...dropFirsts,
+          otherSubscription: admin.firestore.FieldValue.delete(),
+        }, { merge: true });
       }
+      // Mesure O3 : le premier essai et le premier paiement suivent l'achat
+      // (dates les plus anciennes entre sources et destination).
+      const sourceFirsts = sources.map(({ data }) => data);
       // Destinations receive it, except one that already holds a longer entitlement.
       for (const { uid, data } of targetSnaps) {
-        if (isNewerThanEvent(data)) continue;
+        const firsts = oldestConversionFirsts([...sourceFirsts, data]);
+        const firstsPatch = Object.fromEntries(Object.entries(firsts).filter(([k, v]) => v !== data[k]));
         const holdsLonger = (data.tier || "free") !== "free" &&
           isEntitledStatus(subscriptionStateFrom({ exists: true, data: () => data }), now) &&
           expiryOf(data) >= expiryOf(moved);
-        if (holdsLonger) continue;
-        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...stamp, transferredFrom: fromIds }, { merge: true });
+        if (isNewerThanEvent(data) || holdsLonger) {
+          if (Object.keys(firstsPatch).length > 0) tx.set(db.doc(`subscriptions/${uid}`), firstsPatch, { merge: true });
+          continue;
+        }
+        // Droit sans date de fin : l'ancienne date de la destination est effacée.
+        const expiryPatch = moved.expiresAt ? {} : { expiresAt: admin.firestore.FieldValue.delete() };
+        tx.set(db.doc(`subscriptions/${uid}`), { ...moved, ...expiryPatch, ...stamp, transferredFrom: fromIds, ...firstsPatch }, { merge: true });
       }
     });
   } catch (err) {
@@ -308,16 +453,22 @@ const revenueCatWebhook = onRequest(
       return;
     }
 
-    const appUserId = event.app_user_id;
-    if (!appUserId || (typeof appUserId === "string" && appUserId.startsWith("$RCAnonymous"))) {
-      // Ignorer les utilisateurs anonymes
-      res.status(200).send("OK - skipped anonymous");
+    const resolved = resolveAppUserId(event);
+    if (!resolved.uid) {
+      // Achat impossible à rattacher : tracé avec de quoi le retrouver dans
+      // RevenueCat et le rattacher à la main (achat anonyme constaté en 1.0.35).
+      const grantsAccess = ["INITIAL_PURCHASE", "RENEWAL", "NON_RENEWING_PURCHASE", "PRODUCT_CHANGE", "UNCANCELLATION"].includes(event.type);
+      const detail = `${resolved.reason} ${event.type} event=${eventId ?? "?"} product=${event.product_id ?? "?"} store=${event.store ?? "?"} env=${event.environment ?? "?"} app_user_id=${event.app_user_id ?? "?"}`;
+      if (grantsAccess) console.error(`revenueCatWebhook: UNATTRIBUTED PURCHASE (${detail}), skipping`);
+      else console.warn(`revenueCatWebhook: unattributed event (${detail}), skipping`);
+      res.status(200).send(resolved.reason === "ambiguous" ? "OK - ambiguous user" : "OK - skipped anonymous");
       return;
     }
+    const appUserId = resolved.uid;
     // app_user_id = uid Firebase : refuser tout ce qui pourrait former un
     // autre chemin Firestore (ex. "a/b") dans subscriptions/{appUserId}.
     if (typeof appUserId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(appUserId)) {
-      console.warn("revenueCatWebhook: invalid app_user_id, skipping");
+      console.warn(`revenueCatWebhook: invalid app_user_id (event=${eventId ?? "?"}, type=${event.type}), skipping`);
       res.status(200).send("OK - invalid user id");
       return;
     }
@@ -410,12 +561,37 @@ const revenueCatWebhook = onRequest(
     else if (productId.includes("annual")) billingPeriod = "annual";
     else if (productId.includes("monthly")) billingPeriod = "monthly";
 
+    // Mesure O3 (rapport gratuit → essai, docs/strategie/MESURE_O3.md) : dates
+    // du premier essai et du premier paiement. Seule une date plus ancienne
+    // remplace la valeur gardée (événements livrés dans le désordre).
+    const firstsFor = (existingData) => conversionFirsts(event, eventTs, existingData);
+    const pricing = pricingFields(event);
+
+    // Date de fin absente de l'événement. Elle n'est effacée que pour un droit
+    // sans fin par nature (achat non renouvelable, produit à vie, droit
+    // promotionnel) : gardée par le merge, cleanupExpiredSubscriptions la lirait
+    // comme expirée et couperait l'accès. Pour les autres (CANCELLATION,
+    // BILLING_ISSUE, EXPIRATION…), la date connue est gardée telle quelle.
+    // TEMPORARY_ENTITLEMENT_GRANT (panne du store) n'efface jamais : un droit
+    // temporaire ne doit pas devenir permanent si l'achat n'est pas confirmé.
+    const endlessByNature =
+      status === "active" &&
+      eventType !== "TEMPORARY_ENTITLEMENT_GRANT" &&
+      (eventType === "NON_RENEWING_PURCHASE" ||
+        billingPeriod === "lifetime" ||
+        event.period_type === "PROMOTIONAL" ||
+        event.store === "PROMOTIONAL");
+    const expiryPatch = expiresAt
+      ? { expiresAt }
+      : endlessByNature ? { expiresAt: admin.firestore.FieldValue.delete() } : {};
+
     const subscriptionData = {
       tier,
       status,
       billingPeriod,
-      ...(expiresAt && { expiresAt }),
+      ...expiryPatch,
       ...(productId && { productId }),
+      ...pricing,
       ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
       updatedAt: admin.firestore.Timestamp.now(),
       lastEvent: eventType,
@@ -450,14 +626,111 @@ const revenueCatWebhook = onRequest(
         // Ne pas écraser l'état avec un event plus ancien que le dernier traité
         // (RevenueCat ne garantit pas l'ordre de livraison ni des retries).
         // On compare les horodatages des events, pas l'heure de traitement.
+        const firsts = firstsFor(existingData);
         if (eventTs !== null &&
             typeof existingData.lastEventTimestampMs === "number" &&
             existingData.lastEventTimestampMs > eventTs) {
           console.log(`revenueCatWebhook: skipping out-of-order event for ${appUserId}`);
+          // L'état n'est pas écrasé, mais un premier essai arrivé en retard compte.
+          if (Object.keys(firsts).length > 0) tx.set(subRef, firsts, { merge: true });
           return;
         }
 
-        tx.set(subRef, subscriptionData, { merge: true });
+        // Achat « À vie » : un abonnement souscrit à côté (annuel ou mensuel
+        // gardé par le store) ne doit ni le remplacer ni, en expirant, faire
+        // repasser le compte en gratuit. Son état est gardé à part, pour
+        // reprendre la main si l'achat à vie est remboursé.
+        if (billingPeriod !== "lifetime" && holdsLifetime(existingData, Date.now())) {
+          const prev = existingData.otherSubscription;
+          if (eventTs !== null && typeof prev?.lastEventTimestampMs === "number" &&
+              prev.lastEventTimestampMs > eventTs) {
+            console.log(`revenueCatWebhook: out-of-order ${eventType} for the subscription kept beside a lifetime purchase of ${appUserId}, skipping`);
+            if (Object.keys(firsts).length > 0) tx.set(subRef, firsts, { merge: true });
+            return;
+          }
+          console.log(`revenueCatWebhook: ${eventType} (${productId || "no product"}) kept beside the lifetime purchase of ${appUserId}`);
+          tx.set(subRef, {
+            otherSubscription: {
+              tier,
+              status,
+              billingPeriod,
+              productId: productId || null,
+              // Un abonnement fini n'a plus de date à faire valoir.
+              expiresAt: expiresAt ?? (tier === "free" ? null : prev?.expiresAt ?? null),
+              lastEvent: eventType,
+              lastEventTimestampMs: eventTs,
+            },
+            updatedAt: admin.firestore.Timestamp.now(),
+            ...firsts,
+          }, { merge: true });
+          return;
+        }
+        if (billingPeriod === "lifetime" && tier === "free") {
+          // Retrait d'un achat à vie que le document ne porte pas (il porte un
+          // abonnement en cours) : l'abonnement n'est pas touché.
+          if (existingData.billingPeriod && existingData.billingPeriod !== "lifetime" &&
+              (existingData.tier || "free") !== "free") {
+            console.warn(`revenueCatWebhook: ${eventType} of a lifetime purchase while ${appUserId} holds a ${existingData.billingPeriod} subscription, subscription kept`);
+            if (Object.keys(firsts).length > 0) tx.set(subRef, firsts, { merge: true });
+            return;
+          }
+          // Achat à vie remboursé ou retiré : l'abonnement gardé à part reprend
+          // s'il court encore.
+          const other = existingData.otherSubscription;
+          const otherEnd = other?.expiresAt ? Date.parse(other.expiresAt) : NaN;
+          if (other && other.tier && other.tier !== "free" &&
+              ["active", "cancelled", "billing_issue"].includes(other.status) &&
+              Number.isFinite(otherEnd) && otherEnd > Date.now()) {
+            console.log(`revenueCatWebhook: lifetime purchase of ${appUserId} withdrawn, ${other.billingPeriod} subscription restored`);
+            // Seuls les champs de l'abonnement : le prix et le type de période
+            // de l'achat à vie ne doivent pas le suivre.
+            const del = admin.firestore.FieldValue.delete();
+            tx.set(subRef, {
+              tier: other.tier,
+              status: other.status,
+              billingPeriod: other.billingPeriod || "unknown",
+              expiresAt: other.expiresAt,
+              productId: other.productId || del,
+              periodType: del,
+              priceAmount: del,
+              priceCurrency: del,
+              priceProductId: del,
+              ...(eventTs !== null && { lastEventTimestampMs: eventTs }),
+              updatedAt: admin.firestore.Timestamp.now(),
+              lastEvent: eventType,
+              otherSubscription: del,
+              ...firsts,
+            }, { merge: true });
+            return;
+          }
+          if (holdsLifetime(existingData, Date.now())) {
+            console.warn(`revenueCatWebhook: lifetime purchase of ${appUserId} withdrawn, no running subscription to restore (${other ? `${other.status}, ends ${other.expiresAt ?? "unknown"}` : "none kept"}), account becomes free`);
+          }
+        }
+
+        // Achat à vie par un abonné : son abonnement en cours est gardé à part.
+        const keepOther =
+          billingPeriod === "lifetime" && tier !== "free" &&
+          existingData.billingPeriod && existingData.billingPeriod !== "lifetime" &&
+          (existingData.tier || "free") !== "free"
+            ? {
+                otherSubscription: {
+                  tier: existingData.tier,
+                  status: existingData.status || "active",
+                  billingPeriod: existingData.billingPeriod,
+                  productId: existingData.productId || null,
+                  expiresAt: typeof existingData.expiresAt === "string" ? existingData.expiresAt : null,
+                  lastEvent: existingData.lastEvent || null,
+                  lastEventTimestampMs: typeof existingData.lastEventTimestampMs === "number" ? existingData.lastEventTimestampMs : null,
+                },
+              }
+            : {};
+        // Un achat à vie remboursé sans abonnement à reprendre : plus rien à garder.
+        const dropOther = billingPeriod === "lifetime" && tier === "free" && existingData.otherSubscription
+          ? { otherSubscription: admin.firestore.FieldValue.delete() }
+          : {};
+
+        tx.set(subRef, { ...subscriptionData, ...keepOther, ...dropOther, ...firsts }, { merge: true });
       });
     } catch (err) {
       console.error(`revenueCatWebhook: processing failed for event ${eventId ?? "(no id)"}:`, err);
@@ -495,4 +768,7 @@ const revenueCatWebhook = onRequest(
 module.exports = {
   cleanupExpiredSubscriptions,
   revenueCatWebhook,
+  conversionFirsts,
+  oldestConversionFirsts,
+  pricingFields,
 };

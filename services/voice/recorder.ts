@@ -9,7 +9,7 @@ import {
   type RecordingOptions,
 } from "expo-audio";
 import * as FileSystem from "expo-file-system/legacy";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/config/callable";
 import { Platform } from "react-native";
 import { captureServiceError } from "@/utils/errorReporting";
 
@@ -295,7 +295,12 @@ async function transcribeAudioFile(audioUri: string): Promise<string> {
       throw new Error(error.message || "Limite de transcriptions atteinte.");
     }
     if (error?.code === "functions/unauthenticated") {
-      throw new Error("Vous devez être connecté pour utiliser la voix.");
+      // Peut être un refus App Check : à voir dans Sentry une fois la voix imposée.
+      captureServiceError(new Error("Transcription refusée : unauthenticated"), {
+        service: "voiceRecorder",
+        operation: "transcribeUnauthenticated",
+      });
+      throw new Error("Voix non vérifiée. Réessayez, ou reconnectez-vous si cela continue.");
     }
     throw error;
   }

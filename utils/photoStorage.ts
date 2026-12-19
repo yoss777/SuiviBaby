@@ -1,19 +1,17 @@
 import { auth } from "@/config/firebase";
-import { defaultStorageBucket, getFirebaseWebConfig } from "@/config/firebaseEnv";
+import { getFirebaseWebConfig } from "@/config/firebaseEnv";
 
 const webConfig = getFirebaseWebConfig();
 
 /**
- * Photos live in the EU bucket (europe-west1). The legacy US bucket is kept,
- * and mirrored server-side, until older app versions are gone
- * (docs/MIGRATION_PHOTOS_EU.md).
+ * Photos live in the EU bucket (europe-west1), following APP_ENV (production:
+ * samaye-53723-photos-eu). The legacy US bucket is no longer used by the app
+ * (2026-12-02, SUIVI_ACTIONS 1.8): every photo was copied to the EU, and the
+ * server still deletes any US copy until the bucket is removed (1.9).
  */
-// Both follow APP_ENV (production: samaye-53723-photos-eu and
-// samaye-53723.firebasestorage.app).
 export const FIREBASE_STORAGE_BUCKET = webConfig.storageBucket as string;
-export const LEGACY_STORAGE_BUCKET = defaultStorageBucket(webConfig.projectId as string);
-/** Every bucket a photo copy may live in during the migration. */
-export const PHOTO_STORAGE_BUCKETS = [FIREBASE_STORAGE_BUCKET, LEGACY_STORAGE_BUCKET];
+/** Every bucket the app deletes photo copies from. */
+export const PHOTO_STORAGE_BUCKETS = [FIREBASE_STORAGE_BUCKET];
 
 const TOKEN_CACHE_TTL_MS = 50 * 60 * 1000;
 

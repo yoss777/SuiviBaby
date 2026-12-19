@@ -1,8 +1,7 @@
 // Miniatures des photos de jalons (S7.3).
 //
-// À chaque photo écrite dans `children/{childId}/jalons/{nom}` du bucket EU
-// (envoi direct de l'app, ou copie depuis l'ancien bucket par
-// mirrorLegacyPhotoUpload), on génère une miniature JPEG dont le plus petit
+// À chaque photo écrite par l'app dans `children/{childId}/jalons/{nom}` du
+// bucket EU, on génère une miniature JPEG dont le plus petit
 // côté fait 400 px dans `children/{childId}/thumbs/{nom}.jpg`. Les grilles de
 // l'app (Souvenirs, Moments, Jalons) chargent cette miniature (~30 Ko) au lieu
 // de la photo (~300 Ko). Quand la photo est supprimée, sa miniature part avec.

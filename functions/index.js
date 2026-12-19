@@ -42,10 +42,18 @@ exports.parseVoiceCommand = voiceParse.parseVoiceCommand;
 const billingUsage = require("./src/billing/usage");
 exports.consumeUsageQuota = billingUsage.consumeUsageQuota;
 exports.getUsageQuotaStatus = billingUsage.getUsageQuotaStatus;
+exports.startPediatricReport = billingUsage.startPediatricReport;
 
 const billingRevenuecat = require("./src/billing/revenuecat");
 exports.cleanupExpiredSubscriptions = billingRevenuecat.cleanupExpiredSubscriptions;
 exports.revenueCatWebhook = billingRevenuecat.revenueCatWebhook;
+
+// Rappel J-3 avant la fin de l'essai (D1 du board) : e-mail et push, une fois.
+const billingTrialReminder = require("./src/billing/trialReminder");
+exports.sendTrialEndingReminders = billingTrialReminder.sendTrialEndingReminders;
+
+const billingConversion = require("./src/billing/conversionMetrics");
+exports.computeConversionMetricsWeekly = billingConversion.computeConversionMetricsWeekly;
 
 const billingReferral = require("./src/billing/referral");
 exports.ensureReferralCode = billingReferral.ensureReferralCode;
@@ -95,8 +103,6 @@ exports.reconcileAccessIndexNightly = adminMaintenance.reconcileAccessIndexNight
 const mediaPhotos = require("./src/media/photos");
 exports.deletePhotoThumbnail = mediaPhotos.deletePhotoThumbnail;
 exports.generatePhotoThumbnail = mediaPhotos.generatePhotoThumbnail;
-exports.mirrorLegacyPhotoDelete = mediaPhotos.mirrorLegacyPhotoDelete;
-exports.mirrorLegacyPhotoUpload = mediaPhotos.mirrorLegacyPhotoUpload;
 
 const sharedPhotos = require("./src/shared/photos");
 exports.photoRefToPath = sharedPhotos.photoRefToPath;
@@ -114,3 +120,8 @@ exports.onWidgetConsentChanged = widgetWipe.onWidgetConsentChanged;
 // hors ligne ou forcée, surtout sur iPhone.
 const notificationsDeviceToken = require("./src/notifications/deviceToken");
 exports.revokeDeviceToken = notificationsDeviceToken.revokeDeviceToken;
+// Fonction de rétractation (art. L221-21 du Code de la consommation) : page
+// https://suivibaby.com/retractation, réécriture Hosting /api/retractation.
+const legalWithdrawal = require("./src/legal/withdrawal");
+exports.withdrawalRequest = legalWithdrawal.withdrawalRequest;
+exports.retryWithdrawalAcknowledgements = legalWithdrawal.retryWithdrawalAcknowledgements;

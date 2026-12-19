@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -68,6 +69,11 @@ export async function getAllChildAccess(
 }
 
 /** Lit tous les documents d'accès d'un enfant. */
+/** Documents d'accès d'un enfant, depuis le serveur (échoue hors ligne). */
+export function getAccessDocsFromServer(childId: string): Promise<QuerySnapshot<DocumentData>> {
+  return getDocsFromServer(collection(db, 'children', childId, 'access'));
+}
+
 export function getAccessDocs(childId: string): Promise<QuerySnapshot<DocumentData>> {
   return getDocs(collection(db, 'children', childId, 'access'));
 }

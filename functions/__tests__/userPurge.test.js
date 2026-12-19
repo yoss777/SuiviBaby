@@ -33,6 +33,8 @@ function seed() {
     "events/e2": { childId: "c2", userId: UID, type: "temperature", valeur: 38.4, photos: ["children/c2/jalons/b.jpg"] },
     "events/e3": { childId: "c2", userId: OTHER, type: "biberon" },
     "children/c2/live/nursing": { updatedBy: UID, leftSeconds: 30, rightSeconds: 0, v: 1 },
+    "children/c2/exams/m2": { doneAt: "2026-10-20", hidden: false, markedBy: UID },
+    "children/c2/exams/m3": { doneAt: null, hidden: true, markedBy: OTHER },
     "shareInvitations/i1": { inviterEmail: "p1@t.com", childId: "c2" },
   };
   // One document per collection that stores data by uid.
@@ -99,6 +101,8 @@ describe("processScheduledDeletions → purgeUserData (audit A3)", () => {
     expect(docs.get("events/e2")).toEqual({ childId: "c2", userId: DELETED_USER_ID, type: "temperature", valeur: 38.4 });
     expect(docs.get("events/e3")).toMatchObject({ userId: OTHER });
     expect(docs.has("children/c2/live/nursing")).toBe(false);
+    expect(docs.get("children/c2/exams/m2")).toEqual({ doneAt: "2026-10-20", hidden: false, markedBy: DELETED_USER_ID });
+    expect(docs.get("children/c2/exams/m3")).toEqual({ doneAt: null, hidden: true, markedBy: OTHER });
   });
 
   it("enfant partagé : une tétée en cours sans auteur (écriture actuelle) reste avec l'enfant", async () => {
@@ -205,12 +209,14 @@ const NOT_PURGED_BY_UID = {
   users: "deleted last by purgeUserData (carries pendingDeletion)",
   children: "deleted with the child when the user was its only member",
   access: "children/{id}/access: removed per member in purgeUserData",
+  exams: "children/{id}/exams: deleted with the child (deleteChildDataBatched); markedBy anonymised in purgeUserData for shared children",
   live: "children/{id}/live: deleted with the child (deleteChildDataBatched); sessions last written by the user removed in purgeUserData for shared children",
   user_child_access: "index entries removed per child in purgeUserData",
   events: "deleted with the child, or anonymised (DELETED_USER_ID) in shared children",
   shareInvitations: "removed by inviter / invited e-mail in purgeUserData",
   consent_records: "kept 5 years after deletion as proof of consent (GDPR art. 7.1): purgeUserData only sets expireAt, a TTL deletes them",
   adminAuditLog: "kept on purpose: investigation trail of admin actions",
+  withdrawalRequests: "consumer withdrawal requests from the website (no uid, keyed by request number): kept as proof of the contract, erased by TTL (expireAt) after 5 years",
   revenuecat_webhook_events: "event ids only, no personal data; TTL 30 days",
   widget_fanout: "widget send coalescing marker per child (token, time, expireAt): no personal data, server-only, deleted with the child (deleteChildDataBatched) and by TTL within 24 h",
   deleted_idem: "tombstones of deleted idempotent events: hashed id + deletedAt only, no personal data (server-only, denied by firestore.rules)",

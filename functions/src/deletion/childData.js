@@ -50,8 +50,9 @@ async function deleteChildDataBatched(db, childId) {
 
   // Subcollections: Firestore keeps them when the child document is deleted.
   // access: members ; live: session in progress shared by the household
-  // (tétée en cours, carries the uid of whoever wrote it last).
-  for (const sub of ["access", "live"]) {
+  // (tétée en cours, carries the uid of whoever wrote it last) ; exams:
+  // dates des examens obligatoires notés (données de santé).
+  for (const sub of ["access", "live", "exams"]) {
     const snap = await db.collection("children").doc(childId).collection(sub).get();
     if (!snap.empty) {
       const batch = db.batch();

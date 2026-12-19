@@ -5,7 +5,15 @@ import { getNeutralColors } from "@/constants/dashboardColors";
 import { Colors } from "@/constants/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/contexts/AuthContext";
-import { BabyProvider } from "@/contexts/BabyContext";
+import { BabyProvider, useBaby } from "@/contexts/BabyContext";
+import { captureServiceError } from "@/utils/errorReporting";
+import {
+  completeNotificationTap,
+  peekNotificationTap,
+  queueNotificationTap,
+  subscribeNotificationTaps,
+  TAP_CHILD_WAIT_MS,
+} from "@/services/notificationTapStore";
 import { ModalHost, ModalProvider, showAppAlert } from "@/contexts/ModalContext";
 import { MomentsNotificationProvider } from "@/contexts/MomentsNotificationContext";
 import { ThemeProvider as AppThemeProvider } from "@/contexts/ThemeContext";
@@ -20,7 +28,7 @@ import { Stack, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -75,14 +83,14 @@ Sentry.init({
 // Configurer le handler de notifications locales (rappels)
 setupNotificationHandler();
 
+// Initialiser App Check avant tout appel Functions, y compris ceux de la file.
+void ensureFirebaseAppCheck();
+
 // Démarrer la synchronisation automatique de la queue offline
 startAutoSync();
 
 // Purge les anciens fichiers d'export (données de santé) restés dans le cache.
 void cleanupStaleExports();
-
-// Initialiser App Check le plus tôt possible pour les appels Functions.
-void ensureFirebaseAppCheck();
 
 export const unstable_settings = {
   anchor: "(drawer)",
@@ -175,19 +183,64 @@ function AppNavigation() {
   const colorScheme = useColorScheme() ?? "light";
   const router = useRouter();
 
-  // Handle tap on a notification → navigate to the relevant screen
+  // Enfants connus (refs : l'écouteur n'est pas réabonné à chaque mise à jour).
+  const { children: babyChildren, activeChild, setActiveChild } = useBaby();
+  const babyRef = useRef({ babyChildren, activeChild, setActiveChild });
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data as
-          | { route?: string }
-          | undefined;
-        if (data?.route) {
-          router.push(data.route as any);
+    babyRef.current = { babyChildren, activeChild, setActiveChild };
+  }, [babyChildren, activeChild, setActiveChild]);
+
+  // Nouvelle tentative quand la liste des enfants change (enfant arrivé après le toucher).
+  const applyTapRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    applyTapRef.current();
+  }, [babyChildren]);
+
+  // Toucher de notification : mis en attente, puis appliqué quand le démarrage
+  // est arrivé sur l'accueil (après biométrie et consentement, sans être écrasé).
+  useEffect(() => {
+    const apply = () => {
+      const tap = peekNotificationTap();
+      if (!tap) return;
+      // Les rappels n'affichent plus le prénom (E6) : le toucher ouvre
+      // l'enfant concerné, pas l'enfant actif du moment.
+      const { babyChildren: list, activeChild: current, setActiveChild: select } = babyRef.current;
+      if (tap.childId && tap.childId !== current?.id) {
+        const target = list.find((c) => c.id === tap.childId);
+        if (!target) {
+          // Enfant pas encore chargé : on attend la prochaine mise à jour de la
+          // liste. Toujours inconnu après le délai (supprimé, autre compte) : on
+          // reste sur l'accueil plutôt que d'ouvrir l'écran d'un autre enfant.
+          if (Date.now() - (tap.queuedAt ?? 0) > TAP_CHILD_WAIT_MS) completeNotificationTap(tap.key);
+          return;
         }
-      },
-    );
-    return () => subscription.remove();
+        select(target);
+      }
+      completeNotificationTap(tap.key);
+      if (tap.route) router.push(tap.route as any);
+    };
+    applyTapRef.current = apply;
+    const handle = (response: Notifications.NotificationResponse) => {
+      const data = (response.notification.request.content.data ?? {}) as { route?: string; childId?: string };
+      if (!data.route && !data.childId) return;
+      queueNotificationTap({
+        key: `${response.notification.request.identifier}:${response.notification.date}`,
+        childId: data.childId,
+        route: data.route,
+      });
+    };
+    const unsubscribeStore = subscribeNotificationTaps(apply);
+    // App lancée par le toucher : la réponse est arrivée avant l'écouteur.
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) handle(response);
+      })
+      .catch((e) => captureServiceError(e, { service: "notifications", operation: "lastResponse" }));
+    const subscription = Notifications.addNotificationResponseReceivedListener(handle);
+    return () => {
+      subscription.remove();
+      unsubscribeStore();
+    };
   }, [router]);
 
   // Intercepter les deep links Firebase (reset password)

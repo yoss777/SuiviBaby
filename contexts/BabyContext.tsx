@@ -20,6 +20,8 @@ export interface Child {
   gender?: 'male' | 'female';
   photoUri?: string;
   allergies?: string[];
+  /** Terme de naissance en semaines d'aménorrhée (facultatif, rapport pour le pédiatre). */
+  termWeeks?: number | null;
 }
 
 const DEFAULT_REMINDERS: ReminderPreferences = {

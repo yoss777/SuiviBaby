@@ -114,11 +114,10 @@ const checkAndSendReminders = onSchedule(
           continue;
         }
 
-        // Récupérer le nom de l'enfant (et lastEventAt) : une seule lecture
+        // Fiche de l'enfant (lastEventAt) : une seule lecture
         const childDoc = await db.doc(`children/${childId}`).get();
         if (!childDoc.exists) continue;
         const childData = childDoc.data();
-        const childName = childData.name || "Bébé";
 
         // 4. Pour chaque catégorie avec threshold > 0
         for (const category of Object.keys(REMINDER_CATEGORIES)) {
@@ -157,7 +156,8 @@ const checkAndSendReminders = onSchedule(
           const messages = tokenDocs.map(({ token }) => ({
             to: token,
             sound: "default",
-            title: `Rappel ${label} — ${childName}`,
+            // Jamais de prénom : visible sur l'écran verrouillé (décision E6).
+            title: `Rappel ${label}`,
             body: `Plus de ${elapsedHours}h depuis le dernier ${label}`,
             data: {
               type: "reminder",
