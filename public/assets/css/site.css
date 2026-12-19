@@ -236,9 +236,9 @@ button { font: inherit; color: inherit; }
 .phone__notch { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: 92px; height: 26px; border-radius: 20px; background: #0d1118; z-index: 3; }
 .hero__visual { position: relative; }
 .hero-video { margin: 0; }
-/* Vidéo filmée sur un téléphone 20:9 (720 × 1600) : l'écran prend son format. */
+/* Vidéo filmée sur le téléphone (1080 × 2400), sans barres système : 810 × 1644. */
 .phone--video { aspect-ratio: auto; }
-.phone--video .phone__screen { height: auto; aspect-ratio: 540 / 1084; background: #f6f7fb; }
+.phone--video .phone__screen { height: auto; aspect-ratio: 810 / 1644; background: #f6f7fb; }
 @media (max-width: 920px) { .phone--video { width: min(290px, 76vw); } }
 .phone__video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ic { width: 1em; height: 1em; fill: currentColor; display: inline-block; flex: none; }

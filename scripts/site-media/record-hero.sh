@@ -20,6 +20,8 @@ RAW="${1:?Usage : record-hero.sh <fichier.mp4> [secondes]}"
 SECONDS_LIMIT="${2:-120}"
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 REMOTE=/sdcard/hero-raw.mp4
+# Résolution réelle de l'écran du Samsung (S21 Ultra) : prise en HD.
+SIZE="${SIZE:-1080x2400}"
 
 # La prise brute montre tout l'écran (heure, notifications) : hors du dépôt.
 case "$(cd "$(dirname "$RAW")" 2>/dev/null && pwd)/" in
@@ -52,7 +54,7 @@ trap '"$ADB" shell rm -f "$REMOTE" >/dev/null 2>&1 || true' EXIT
 trap 'stop_recorder' INT
 
 echo "Prise de ${SECONDS_LIMIT} s en cours (Ctrl+C pour l'arrêter plus tôt)…"
-"$ADB" shell screenrecord --size 720x1600 --bit-rate 4000000 --time-limit "$SECONDS_LIMIT" "$REMOTE" \
+"$ADB" shell screenrecord --size "$SIZE" --bit-rate 12000000 --time-limit "$SECONDS_LIMIT" "$REMOTE" \
   || echo "(enregistreur arrêté)"
 trap - INT
 wait_recorder
