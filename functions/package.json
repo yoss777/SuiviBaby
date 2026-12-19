@@ -18,7 +18,7 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "firebase-functions-test": "^3.4.1",
+    "firebase-functions-test": "^4.0.0",
     "jest": "^30.3.0"
   }
 }
