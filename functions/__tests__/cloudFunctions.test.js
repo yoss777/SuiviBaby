@@ -2315,7 +2315,10 @@ describe("validateReferralCode — one referral per account (audit A2)", () => {
 
   it("rewards both users, records the use and counts it for the referrer", async () => {
     const docs = referralStore({ "referral_codes/SAM-AAAA-BBBB": { uid: "parrain" } });
-    await expect(redeem("filleul", "sam-aaaa-bbbb")).resolves.toMatchObject({ success: true });
+    const result = await redeem("filleul", "sam-aaaa-bbbb");
+    expect(result).toMatchObject({ success: true, filleulRewarded: true, message: "1 mois Premium offert !" });
+    expect(Date.parse(result.expiresAt)).toBeGreaterThan(Date.now() + 27 * 86400000);
+    expect(result).not.toHaveProperty("parrainUid");
     expect(docs.get("referrals/filleul")).toMatchObject({ parrainUid: "parrain", filleulUid: "filleul" });
     expect(docs.get("user_promos/parrain").referralCount).toBe(1);
     expect(docs.get("subscriptions/filleul")).toMatchObject({ tier: "premium", source: "referral_reward" });
@@ -2360,6 +2363,22 @@ describe("validateReferralCode — one referral per account (audit A2)", () => {
     expect(docs.get("subscriptions/parrain")).toEqual({ tier: "family", status: "active" });
   });
 
+  it("tells a user with unlimited access that no month was added", async () => {
+    const docs = referralStore({
+      "referral_codes/SAM-AAAA-BBBB": { uid: "parrain" },
+      "subscriptions/filleul": { tier: "family", status: "active" },
+    });
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).resolves.toMatchObject({ success: true, filleulRewarded: false, expiresAt: null });
+    expect(docs.get("subscriptions/filleul")).toEqual({ tier: "family", status: "active" });
+    expect(docs.get("subscriptions/parrain")).toMatchObject({ source: "referral_reward" });
+  });
+
+  it("marks an unverified e-mail so the app can offer verification", async () => {
+    referralStore();
+    await expect(fns.validateReferralCode({ auth: { uid: "u1", token: {} }, data: { referralCode: "SAM-AAAA-BBBB" }, app: true }))
+      .rejects.toMatchObject({ code: "failed-precondition", details: { reason: "email-not-verified" } });
+  });
+
   it("refuses an old code shared by two accounts (one copied it)", async () => {
     referralStore({
       "user_promos/parrain": { referralCode: "SAM-PARR-X1Y2" },
@@ -2370,8 +2389,8 @@ describe("validateReferralCode — one referral per account (audit A2)", () => {
 
   it("still accepts a code created by the app before the fix", async () => {
     const docs = referralStore({ "user_promos/parrain": { referralCode: "SAM-PARR-X1Y2" } });
-    await expect(redeem("filleul", "SAM-PARR-X1Y2")).resolves.toMatchObject({ parrainUid: "parrain" });
-    expect(docs.has("referrals/filleul")).toBe(true);
+    await expect(redeem("filleul", "SAM-PARR-X1Y2")).resolves.toMatchObject({ success: true });
+    expect(docs.get("referrals/filleul")).toMatchObject({ parrainUid: "parrain" });
   });
 });
 

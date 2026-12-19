@@ -998,6 +998,18 @@ export default function PremiumScreen() {
               Restaurer mes achats
             </Text>
           </TouchableOpacity>
+          {currentTier === "free" ? (
+            <TouchableOpacity
+              style={styles.restoreButton}
+              onPress={() => router.push("/settings/referral-code" as any)}
+              accessibilityRole="button"
+              accessibilityLabel="Saisir un code de parrainage"
+            >
+              <Text style={[styles.restoreText, { color: nc.todayAccent }]}>
+                J&apos;ai un code de parrainage
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           {showCancelSubscriptionLink(currentTier, holdsLifetime, storeSubscription) ? (
             <TouchableOpacity
               style={styles.restoreButton}
