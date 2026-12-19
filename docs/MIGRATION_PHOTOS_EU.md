@@ -94,7 +94,10 @@ second chargement à chaque affichage).
    aucune.
 8. **Textes** : politiques de confidentialité du site et de l'app, « photos
    stockées dans l'UE (europe-west1) » ; retirer le transfert US pour les photos.
-9. **Supprimer l'ancien bucket** (2026-12-16, accord de Yoss du 2026-12-02) : d'abord
+9. ✅ **Ancien bucket supprimé** le 2026-12-19 (confirmation de Yoss le jour même) :
+   suppression serveur retirée et déployée (PR #197), script relancé (« 0 à copier »),
+   scan Firestore sans référence au bucket US, 52 objets puis le bucket supprimés
+   (contrôle : 404), cible `legacy` retirée. Plan suivi : d'abord
    retirer `legacyPhotosBucket()` de `photoBuckets()` (`functions/lib/projectConfig.js`)
    et déployer, puis relancer le script, purger les objets orphelins, supprimer le
    bucket, enfin retirer la cible `legacy` de `firebase.json` et `.firebaserc`.
