@@ -74,3 +74,6 @@ secrets/
 # Local Expo modules: Gradle build output
 modules/*/android/build/
 modules/*/android/.cxx/
+
+# Python
+__pycache__/
