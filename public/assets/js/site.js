@@ -233,6 +233,57 @@
     onReduceMotion(sync);
   }
 
+  /* ---------- Inclinaison du téléphone du haut de page ----------
+     Ordinateur seulement (souris), jamais avec « réduire les animations ».
+     4° au plus, lissé à chaque image, puis arrêté dès que l'angle est atteint ;
+     revenu droit, le téléphone perd sa transformation (vidéo nette au repos). */
+  let tiltEl = $(".phone--tilt");
+  let tiltZone = $(".hero");
+  let finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+  if (tiltEl && tiltZone) {
+    let MAX = 4;
+    let target = { x: 0, y: 0 };
+    let cur = { x: 0, y: 0 };
+    let raf = 0;
+    let last = 0;
+    let center = null; // centre du téléphone au repos, en coordonnées de page
+    let measure = function () {
+      let r = tiltEl.getBoundingClientRect();
+      center = { x: r.left + r.width / 2 + window.scrollX, y: r.top + r.height / 2 + window.scrollY };
+    };
+    let step = function (now) {
+      // Lissage indépendant de la fréquence de l'écran (60 ou 120 Hz).
+      let k = 1 - Math.pow(0.88, Math.min(4, (now - (last || now)) / 16.7 || 1));
+      last = now;
+      cur.x += (target.x - cur.x) * k;
+      cur.y += (target.y - cur.y) * k;
+      let settled = Math.abs(target.x - cur.x) < 0.05 && Math.abs(target.y - cur.y) < 0.05;
+      if (settled) { cur.x = target.x; cur.y = target.y; raf = 0; last = 0; }
+      else raf = requestAnimationFrame(step);
+      tiltEl.style.setProperty("--rx", cur.x.toFixed(2) + "deg");
+      tiltEl.style.setProperty("--ry", cur.y.toFixed(2) + "deg");
+      if (settled && cur.x === 0 && cur.y === 0) tiltEl.classList.remove("is-tilting");
+    };
+    let aim = function (x, y) {
+      target.x = x; target.y = y;
+      if (x || y) tiltEl.classList.add("is-tilting");
+      if (!raf) raf = requestAnimationFrame(step);
+    };
+    let active = function () { return !reduceMotion && finePointer.matches; };
+    tiltZone.addEventListener("pointerenter", function () { if (!cur.x && !cur.y) measure(); }, { passive: true });
+    window.addEventListener("resize", function () { center = null; }, { passive: true });
+    tiltZone.addEventListener("pointermove", function (e) {
+      if (!active() || e.pointerType !== "mouse") return;
+      if (!center) measure();
+      // Position de la souris par rapport au centre du téléphone, bornée à ±1.
+      let dx = Math.max(-1, Math.min(1, (e.pageX - center.x) / (window.innerWidth / 2)));
+      let dy = Math.max(-1, Math.min(1, (e.pageY - center.y) / (window.innerHeight / 2)));
+      aim(-dy * MAX, dx * MAX);
+    }, { passive: true });
+    tiltZone.addEventListener("pointerleave", function () { aim(0, 0); }, { passive: true });
+    onReduceMotion(function (on) { if (on) aim(0, 0); });
+  }
+
   /* ---------- Année du copyright ---------- */
   $$("[data-year]").forEach(function (el) { el.textContent = String(new Date().getFullYear()); });
 })();
