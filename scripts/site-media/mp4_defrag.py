@@ -17,6 +17,8 @@ def _boxes(b, o, e):
             hdr = 16
         elif size == 0:
             size = e - o
+        if size < hdr or o + size > e:
+            raise ValueError(f"boîte {typ!r} tronquée ou mal formée")
         yield typ, o, o + hdr, o + size
         o += size
 
@@ -26,6 +28,13 @@ def _find(b, o, e, typ):
         if t == typ:
             return s, c, end
     return None
+
+
+def _need(b, o, e, typ):
+    found = _find(b, o, e, typ)
+    if found is None:
+        raise ValueError(f"boîte {typ.decode()} absente")
+    return found
 
 
 def _box(typ, payload):
@@ -39,21 +48,25 @@ def _full(typ, payload, version=0, flags=0):
 def defragment(data: bytes) -> bytes:
     """Renvoie le MP4 classique (une seule piste vidéo attendue)."""
     top = list(_boxes(data, 0, len(data)))
-    ftyp = next(data[s:e] for t, s, c, e in top if t == b"ftyp")
-    _, mc, me = next((s, c, e) for t, s, c, e in top if t == b"moov")
+    ftyp_s, _, ftyp_e = _need(data, 0, len(data), b"ftyp")
+    ftyp = data[ftyp_s:ftyp_e]
+    _, mc, me = _need(data, 0, len(data), b"moov")
     traks = [x for x in _boxes(data, mc, me) if x[0] == b"trak"]
     if len(traks) != 1:
         raise ValueError("une seule piste attendue")
     _, ts, tc, te = traks[0]
-    trex = _find(data, *_find(data, mc, me, b"mvex")[1:], b"trex")
+    trex = _need(data, *_need(data, mc, me, b"mvex")[1:], b"trex")
     d_dur, d_size, d_flags = struct.unpack(">III", data[trex[1] + 12:trex[1] + 24])
 
     durs, sizes, flags, ctss, chunks = [], [], [], [], []
     for t, s, c, e in top:
         if t != b"moof":
             continue
-        _, fc, fe = _find(data, c, e, b"traf")
-        _, hc, he = _find(data, fc, fe, b"tfhd")
+        trafs = [x for x in _boxes(data, c, e) if x[0] == b"traf"]
+        if len(trafs) != 1:
+            raise ValueError("un seul traf par fragment attendu (une seule piste)")
+        _, _, fc, fe = trafs[0]
+        _, hc, he = _need(data, fc, fe, b"tfhd")
         tf = struct.unpack(">I", data[hc:hc + 4])[0] & 0xFFFFFF
         p = hc + 8
         base = s
@@ -95,24 +108,27 @@ def defragment(data: bytes) -> bytes:
                 if i == 0 and first_flags is not None:
                     sf = first_flags
                 durs.append(sd); sizes.append(ss); flags.append(sf); ctss.append(sc)
-                chunks.append(data[pos:pos + ss])
+                chunk = data[pos:pos + ss]
+                if len(chunk) != ss:
+                    raise ValueError("échantillon tronqué : prise incomplète")
+                chunks.append(chunk)
                 pos += ss
     if not sizes:
         raise ValueError("aucun échantillon")
 
     # Old trak pieces kept as is.
-    _, mdc, mde = _find(data, tc, te, b"mdia")
-    mdhd = _find(data, mdc, mde, b"mdhd")
+    _, mdc, mde = _need(data, tc, te, b"mdia")
+    mdhd = _need(data, mdc, mde, b"mdhd")
     v = data[mdhd[1]]
     timescale = struct.unpack(">I", data[mdhd[1] + (20 if v else 12):mdhd[1] + (24 if v else 16)])[0]
-    hdlr = data[slice(*_find(data, mdc, mde, b"hdlr")[0::2])]
-    _, mic, mie = _find(data, mdc, mde, b"minf")
-    vmhd = data[slice(*_find(data, mic, mie, b"vmhd")[0::2])]
-    dinf = data[slice(*_find(data, mic, mie, b"dinf")[0::2])]
-    _, sbc, sbe = _find(data, mic, mie, b"stbl")
-    stsd = data[slice(*_find(data, sbc, sbe, b"stsd")[0::2])]
-    mvhd_s, mvhd_c, mvhd_e = _find(data, mc, me, b"mvhd")
-    tkhd_s, tkhd_c, tkhd_e = _find(data, tc, te, b"tkhd")
+    hdlr = data[slice(*_need(data, mdc, mde, b"hdlr")[0::2])]
+    _, mic, mie = _need(data, mdc, mde, b"minf")
+    vmhd = data[slice(*_need(data, mic, mie, b"vmhd")[0::2])]
+    dinf = data[slice(*_need(data, mic, mie, b"dinf")[0::2])]
+    _, sbc, sbe = _need(data, mic, mie, b"stbl")
+    stsd = data[slice(*_need(data, sbc, sbe, b"stsd")[0::2])]
+    mvhd_s, mvhd_c, mvhd_e = _need(data, mc, me, b"mvhd")
+    tkhd_s, tkhd_c, tkhd_e = _need(data, tc, te, b"tkhd")
     mvhd_v = data[mvhd_c]
     movie_ts = struct.unpack(">I", data[mvhd_c + (20 if mvhd_v else 12):mvhd_c + (24 if mvhd_v else 16)])[0]
 
@@ -152,6 +168,8 @@ def defragment(data: bytes) -> bytes:
     stts_r = runs(durs)
     stts = _full(b"stts", struct.pack(">I", len(stts_r)) + b"".join(struct.pack(">II", n, d) for n, d in stts_r))
     sync = [i + 1 for i, f in enumerate(flags) if not (f >> 16) & 1]
+    if not sync or sync[0] != 1:
+        raise ValueError("la vidéo ne commence pas par une image clé")
     stss = _full(b"stss", struct.pack(">I", len(sync)) + b"".join(struct.pack(">I", i) for i in sync))
     ctts = b""
     if any(ctss):
