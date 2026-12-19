@@ -981,7 +981,7 @@ vieux client. Rattrapage : `backfillLastEventAt.js --apply --recompute
 fonctions pour tout : verrouiller `events` en écriture.
 
 Tâches datées :
-- [ ] **12.7** (revue le 2026-12-07) retirer les deux règles de transition de
+- [x] **12.7** ✅ 2026-12-19 (PR #154, décision de Yoss : anciennes versions abandonnées, sans attendre `minVersion`) (revue le 2026-12-07) retirer les deux règles de transition de
   `firestore.rules` (création de code de partage et changement de rôle par le
   client, apps ≤ 1.0.9) dès que `app_config.minVersion` > 1.0.9, avec leurs
   tests (`firestore.rules.test.ts`, `multiUser.rules.test.ts`).
