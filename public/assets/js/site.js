@@ -284,6 +284,54 @@
     onReduceMotion(function (on) { if (on) aim(0, 0); });
   }
 
+  /* ---------- Agrandissement des captures ----------
+     Chaque capture des fonctionnalités devient un bouton qui l'ouvre en grand
+     dans une fenêtre <dialog> native (Échap, clic à côté ou « Fermer »). */
+  let shots = $$(".feature__visual .phone__screen > img");
+  if (shots.length && typeof HTMLDialogElement === "function") {
+    let box = document.createElement("dialog");
+    box.className = "lightbox";
+    box.setAttribute("aria-label", "Capture agrandie");
+    box.innerHTML =
+      '<button class="lightbox__close" type="button">Fermer</button>' +
+      '<figure class="lightbox__figure"><img class="lightbox__img" alt=""><figcaption class="lightbox__caption"></figcaption></figure>';
+    document.body.appendChild(box);
+    let bigImg = $(".lightbox__img", box);
+    let caption = $(".lightbox__caption", box);
+    let opener = null;
+    let close = function () { if (box.open) box.close(); };
+    box.addEventListener("close", function () {
+      root.classList.toggle("has-lightbox", false);
+      if (opener) opener.focus();
+    });
+    // Clic sur le fond (hors de l'image et du bouton) : fermer.
+    box.addEventListener("click", function (e) {
+      if (e.target === box || e.target.classList.contains("lightbox__figure")) close();
+    });
+    $(".lightbox__close", box).addEventListener("click", close);
+    shots.forEach(function (img) {
+      let btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "zoom";
+      btn.setAttribute("aria-label", "Agrandir la capture : " + img.alt);
+      img.parentNode.insertBefore(btn, img);
+      btn.appendChild(img);
+      let badge = document.createElement("span");
+      badge.className = "zoom__badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+      btn.appendChild(badge);
+      btn.addEventListener("click", function () {
+        opener = btn;
+        bigImg.src = img.currentSrc || img.src;
+        bigImg.alt = img.alt;
+        caption.textContent = img.alt;
+        root.classList.toggle("has-lightbox", true);
+        box.showModal();
+      });
+    });
+  }
+
   /* ---------- Année du copyright ---------- */
   $$("[data-year]").forEach(function (el) { el.textContent = String(new Date().getFullYear()); });
 })();
