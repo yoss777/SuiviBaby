@@ -240,6 +240,15 @@ button { font: inherit; color: inherit; }
 .phone--video { aspect-ratio: auto; }
 .phone--video .phone__screen { height: auto; aspect-ratio: 810 / 1644; background: #f6f7fb; }
 @media (max-width: 920px) { .phone--video { width: min(290px, 76vw); } }
+/* Inclinaison au survol (ordinateur seulement) : site.js règle --rx/--ry de
+   quelques degrés selon la souris. Sans souris ou
+   avec « réduire les animations », le téléphone reste fixe. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .phone--tilt {
+    transform: perspective(1400px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    will-change: transform;
+  }
+}
 .phone__video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ic { width: 1em; height: 1em; fill: currentColor; display: inline-block; flex: none; }
 

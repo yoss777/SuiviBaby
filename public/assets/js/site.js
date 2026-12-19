@@ -233,6 +233,45 @@
     onReduceMotion(sync);
   }
 
+  /* ---------- Inclinaison du téléphone du haut de page ----------
+     Ordinateur seulement (souris), jamais avec « réduire les animations ».
+     4° au plus, lissé à chaque image puis arrêté dès que l'angle est atteint. */
+  let tiltEl = $(".phone--tilt");
+  let tiltZone = $(".hero");
+  let finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+  if (tiltEl && tiltZone) {
+    let MAX = 4;
+    let target = { x: 0, y: 0 };
+    let cur = { x: 0, y: 0 };
+    let raf = 0;
+    let step = function () {
+      cur.x += (target.x - cur.x) * 0.12;
+      cur.y += (target.y - cur.y) * 0.12;
+      if (Math.abs(target.x - cur.x) < 0.01 && Math.abs(target.y - cur.y) < 0.01) {
+        cur.x = target.x; cur.y = target.y; raf = 0;
+      } else {
+        raf = requestAnimationFrame(step);
+      }
+      tiltEl.style.setProperty("--rx", cur.x.toFixed(2) + "deg");
+      tiltEl.style.setProperty("--ry", cur.y.toFixed(2) + "deg");
+    };
+    let aim = function (x, y) {
+      target.x = x; target.y = y;
+      if (!raf) raf = requestAnimationFrame(step);
+    };
+    let active = function () { return !reduceMotion && finePointer.matches; };
+    tiltZone.addEventListener("pointermove", function (e) {
+      if (!active() || e.pointerType !== "mouse") return;
+      let r = tiltEl.getBoundingClientRect();
+      // Position de la souris par rapport au centre du téléphone, bornée à ±1.
+      let dx = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (window.innerWidth / 2)));
+      let dy = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (window.innerHeight / 2)));
+      aim(-dy * MAX, dx * MAX);
+    });
+    tiltZone.addEventListener("pointerleave", function () { aim(0, 0); });
+    onReduceMotion(function (on) { if (on) aim(0, 0); });
+  }
+
   /* ---------- Année du copyright ---------- */
   $$("[data-year]").forEach(function (el) { el.textContent = String(new Date().getFullYear()); });
 })();
