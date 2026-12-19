@@ -1884,7 +1884,7 @@ describe("resolveReport (B6.S7 atomic claim)", () => {
 describe("photo deletion when a child is purged", () => {
   const { mockStorage, mockBucket } = require("./setup");
 
-  it("wipes children/{childId}/ in both the EU and the legacy US bucket", async () => {
+  it("wipes children/{childId}/ in the EU bucket only (legacy US bucket retired)", async () => {
     const requestRef = {
       id: "req1",
       get: jest.fn().mockResolvedValue(doc({ status: "approved", childId: "c1" })),
@@ -1909,7 +1909,9 @@ describe("photo deletion when a child is purged", () => {
     await fns.purgeDeletedChildren();
 
     const buckets = mockStorage.bucket.mock.calls.map((call) => call[0]);
-    expect(buckets).toEqual(expect.arrayContaining(["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"]));
+    expect(buckets).toContain("samaye-53723-photos-eu");
+    // Ancien bucket US retiré des suppressions avant sa suppression (1.9).
+    expect(buckets).not.toContain("samaye-53723.firebasestorage.app");
     expect(mockBucket.getFiles).toHaveBeenCalledWith({ prefix: "children/c1/" });
   });
 });

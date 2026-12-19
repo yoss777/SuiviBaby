@@ -28,8 +28,8 @@ describe("projectConfig, production", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-53723";
     expect(cfg().photosBucket()).toBe("samaye-53723-photos-eu");
-    expect(cfg().legacyPhotosBucket()).toBe("samaye-53723.firebasestorage.app");
-    expect(cfg().photoBuckets()).toEqual(["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"]);
+    expect(cfg().legacyPhotosBucket).toBeUndefined();
+    expect(cfg().photoBuckets()).toEqual(["samaye-53723-photos-eu"]);
     expect(cfg().functionsBaseUrl()).toBe("https://europe-west1-samaye-53723.cloudfunctions.net");
   });
 
@@ -57,7 +57,7 @@ describe("projectConfig, resolution order", () => {
   it("derives everything from the staging project", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-staging";
-    expect(cfg().photoBuckets()).toEqual(["samaye-staging-photos-eu", "samaye-staging.firebasestorage.app"]);
+    expect(cfg().photoBuckets()).toEqual(["samaye-staging-photos-eu"]);
     expect(cfg().functionsBaseUrl()).toBe("https://europe-west1-samaye-staging.cloudfunctions.net");
   });
 
@@ -70,12 +70,12 @@ describe("projectConfig, resolution order", () => {
     expect(cfg().projectId()).toBe("from-config");
   });
 
-  it("lets the deployed param override the derived EU bucket; the legacy one is always derived", () => {
+  it("lets the deployed param override the derived EU bucket; no US bucket any more (1.9)", () => {
     clearEnv();
     process.env.GCLOUD_PROJECT = "samaye-staging";
     process.env.PHOTOS_BUCKET = "custom-photos";
     process.env.LEGACY_PHOTOS_BUCKET = "ignored-since-1.8";
-    expect(cfg().photoBuckets()).toEqual(["custom-photos", "samaye-staging.firebasestorage.app"]);
+    expect(cfg().photoBuckets()).toEqual(["custom-photos"]);
   });
 
   it("throws instead of guessing when no project is known (never hit production by default)", () => {
