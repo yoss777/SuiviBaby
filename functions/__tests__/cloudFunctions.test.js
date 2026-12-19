@@ -1909,7 +1909,9 @@ describe("photo deletion when a child is purged", () => {
     await fns.purgeDeletedChildren();
 
     const buckets = mockStorage.bucket.mock.calls.map((call) => call[0]);
-    expect(buckets).toEqual(expect.arrayContaining(["samaye-53723-photos-eu", "samaye-53723.firebasestorage.app"]));
+    expect(buckets).toContain("samaye-53723-photos-eu");
+    // Ancien bucket US retiré des suppressions avant sa suppression (1.9).
+    expect(buckets).not.toContain("samaye-53723.firebasestorage.app");
     expect(mockBucket.getFiles).toHaveBeenCalledWith({ prefix: "children/c1/" });
   });
 });
