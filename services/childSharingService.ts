@@ -444,6 +444,8 @@ export async function cleanupAlreadyLinkedInvitations(
   invitedEmail?: string,
 ): Promise<number> {
   const user = auth.currentUser;
+  // Sa propre adresse non vérifiée : la recherche serait refusée (R15).
+  if (!invitedEmail && user && !canQueryByEmail(user)) return 0;
   const email = (invitedEmail ?? user?.email ?? "").toLowerCase();
   if (!email || !user?.uid) return 0;
 

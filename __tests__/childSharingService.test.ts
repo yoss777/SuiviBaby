@@ -887,6 +887,15 @@ describe("childSharingService", () => {
 
       expect(count).toBe(0);
     });
+
+    it("skips the query for an unverified own email (rule R15)", async () => {
+      getAuthMock().currentUser = { uid: "test-uid", email: "test@example.com", emailVerified: false };
+
+      const count = await cleanupAlreadyLinkedInvitations();
+
+      expect(count).toBe(0);
+      expect(getDocs).not.toHaveBeenCalled();
+    });
   });
 
   // ─── listenToPendingInvitations ───────────────────────────────────────
