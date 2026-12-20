@@ -194,7 +194,7 @@ export default function ReferralCodeScreen() {
             ? `Premium est actif jusqu'au ${end}.`
             : "Premium est actif pour un mois."
           : outcome === "pending"
-            ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu très prochainement."} Il démarrera de lui-même, sans rien à faire de votre côté.`
+            ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Le début peut être décalé de quelques heures. Vous n'avez rien à faire.`
             : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
       return (
         <View style={cardStyle}>
@@ -346,9 +346,9 @@ export default function ReferralCodeScreen() {
             >
               <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
               <Text style={[styles.infoText, { color: nc.textStrong }]}>
-                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois démarre quand
-                votre compte a 24 heures, et s&apos;arrête de lui-même : aucun paiement n&apos;est
-                demandé.
+                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois est prévu une
+                fois votre compte âgé de 24 heures, et s&apos;arrête de lui-même : aucun paiement
+                n&apos;est demandé.
               </Text>
             </View>
           </ScrollView>

@@ -382,6 +382,7 @@
     "nonTrigger": "function"
   },
   "processReferralRewards": {
+    "timeoutSeconds": 300,
     "platform": "gcfv2",
     "region": [
       "europe-west1"

@@ -10,6 +10,7 @@ const { Resend } = require("resend");
 const { DELETED_USER_ID } = require("../lib/userPurge");
 const {
   REFERRAL_DAILY_CAP,
+  alertIfNearDailyCap,
   grantReferral,
   nextUtcDayStart,
   runReferralRewards,
@@ -90,6 +91,7 @@ describe("validateReferralCode — saisie", () => {
   it("rewards an account older than 24 h immediately, the month starting now", async () => {
     const docs = memoryStore({ ...CODE });
     account("filleul", 3 * DAY);
+    account("parrain", 30 * DAY);
     const before = Date.now();
     const result = await redeem("filleul", "SAM-AAAA-BBBB");
     const after = Date.now();
@@ -188,10 +190,38 @@ describe("grantReferral — versement", () => {
   });
 
   it("extends a referral month still running instead of cutting it", async () => {
-    const running = { tier: "premium", status: "active", source: "referral_reward", expiresAt: iso(T + 10 * DAY) };
+    const running = { tier: "premium", status: "active", source: "referral_reward", expiresAt: iso(T + 10 * DAY), referralRewardEnd: iso(T + 10 * DAY) };
     const docs = memoryStore({ "referrals/f": pending("p", T), "subscriptions/p": running });
     await grantReferral(admin.firestore(), "f", T);
     expect(docs.get("subscriptions/p").expiresAt).toBe(plusOneMonth(T + 10 * DAY));
+  });
+
+  it("never touches a paid plan bought after a referral month (source left by the webhook merge)", async () => {
+    // Mois offert, puis achat : RevenueCat change tier / expiresAt, pas source.
+    const premium = { tier: "premium", status: "active", source: "referral_reward", billingPeriod: "yearly", expiresAt: iso(T + 300 * DAY), referralRewardEnd: iso(T + 5 * DAY) };
+    const family = { tier: "family", status: "active", source: "referral_reward", billingPeriod: "yearly", expiresAt: iso(T + 300 * DAY), referralRewardEnd: iso(T + 5 * DAY) };
+    const docs = memoryStore({ "referrals/f": pending("p", T), "subscriptions/p": premium, "subscriptions/f": family });
+    await expect(grantReferral(admin.firestore(), "f", T)).resolves.toMatchObject({ filleulRewarded: false, parrainRewarded: false });
+    expect(docs.get("subscriptions/p")).toEqual(premium);
+    expect(docs.get("subscriptions/f")).toEqual(family);
+  });
+
+  it("restarts from now a referral month that already ended, and from now for a grandfathered one never", async () => {
+    const ended = { tier: "premium", status: "active", source: "referral_reward", expiresAt: iso(T - DAY), referralRewardEnd: iso(T - DAY) };
+    // Ancien abonné (grandfathered: true) dont le document porte encore un mois offert.
+    const grandfathered = { tier: "premium", status: "active", grandfathered: true, source: "referral_reward", expiresAt: iso(T + DAY), referralRewardEnd: iso(T + DAY) };
+    const docs = memoryStore({ "referrals/f": pending("p", T), "subscriptions/f": ended, "subscriptions/p": grandfathered });
+    await expect(grantReferral(admin.firestore(), "f", T)).resolves.toMatchObject({ filleulRewarded: true, parrainRewarded: false });
+    expect(docs.get("subscriptions/f").expiresAt).toBe(plusOneMonth(T));
+    expect(docs.get("subscriptions/p")).toEqual(grandfathered);
+  });
+
+  it("counts a referral where only one side was paid", async () => {
+    const paid = { tier: "premium", status: "active", billingPeriod: "monthly", expiresAt: iso(T + 20 * DAY) };
+    const docs = memoryStore({ "referrals/f": pending("p", T), "subscriptions/f": paid });
+    await expect(grantReferral(admin.firestore(), "f", T)).resolves.toMatchObject({ filleulRewarded: false, parrainRewarded: true });
+    expect(docs.get(`referral_daily/${utcDay(T)}`).granted).toBe(1);
+    expect(docs.get("subscriptions/f")).toEqual(paid);
   });
 
   it("pays only the referred user when the referrer's account was deleted", async () => {
@@ -267,6 +297,12 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     expect(docs.get("subscriptions/f2").expiresAt).toBe(plusOneMonth(nextDay));
   });
 
+  it("reports every referral held back by the cap", async () => {
+    const docs = memoryStore(seedDue(4, { [`referral_daily/${day}`]: { granted: 28 } }));
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ rewarded: 2, deferred: 2, backlog: 2 });
+    expect(docs.get("referrals/f3").status).toBe("pending");
+  });
+
   it("answers the user with the next UTC day when the cap is reached at entry", async () => {
     const now = Date.now();
     const docs = memoryStore({ ...CODE, [`referral_daily/${utcDay(now)}`]: { granted: REFERRAL_DAILY_CAP } });
@@ -296,6 +332,58 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     expect(docs.has("subscriptions/p0")).toBe(false);
   });
 
+  it("pays only the referred user when the referrer's account is gone or locked", async () => {
+    const docs = memoryStore({ "referrals/f0": pending("gone", T - HOUR), "referrals/f1": pending("locked", T - HOUR) });
+    accounts.f0 = { creationTime: new Date(T - 2 * DAY).toUTCString() };
+    accounts.f1 = { creationTime: new Date(T - 2 * DAY).toUTCString() };
+    accounts.locked = { creationTime: new Date(T - 90 * DAY).toUTCString(), disabled: true };
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ rewarded: 2 });
+    expect(docs.get("subscriptions/f0")).toMatchObject({ source: "referral_reward" });
+    expect(docs.get("subscriptions/f1")).toMatchObject({ source: "referral_reward" });
+    expect(docs.has("subscriptions/gone")).toBe(false);
+    expect(docs.has("subscriptions/locked")).toBe(false);
+  });
+
+  it("moves a locked or failing referral back in the queue so it never blocks the others", async () => {
+    const docs = memoryStore({
+      "referrals/locked": pending("p0", T - 3 * HOUR),
+      "referrals/broken": pending("p1", T - 2 * HOUR),
+      "referrals/ok": pending("p2", T - HOUR),
+    });
+    accounts.locked = { creationTime: new Date(T - 2 * DAY).toUTCString(), disabled: true };
+    accounts.ok = { creationTime: new Date(T - 2 * DAY).toUTCString() };
+    const auth = admin.auth();
+    const real = auth.getUser;
+    auth.getUser = jest.fn(async (uid) => {
+      if (uid === "broken") throw Object.assign(new Error("Auth unavailable"), { code: "auth/internal-error" });
+      return real(uid);
+    });
+    admin.auth.mockReturnValue(auth);
+    const stats = await runReferralRewards(admin.firestore(), T);
+
+    expect(stats).toMatchObject({ due: 3, rewarded: 1, skipped: 1, failed: 1 });
+    expect(docs.get("referrals/ok").status).toBe("rewarded");
+    for (const uid of ["locked", "broken"]) {
+      expect(docs.get(`referrals/${uid}`)).toMatchObject({ status: "pending", attempts: 1 });
+      expect(docs.get(`referrals/${uid}`).eligibleAt.toMillis()).toBe(T + 6 * HOUR);
+    }
+    // Plus rien d'échu avant 6 h.
+    await expect(runReferralRewards(admin.firestore(), T + HOUR)).resolves.toMatchObject({ due: 0 });
+  });
+
+  it("fails the run when every due referral failed (visible in Cloud Scheduler)", async () => {
+    memoryStore({ "referrals/a": pending("p", T - HOUR) });
+    admin.auth.mockReturnValue({ getUser: jest.fn().mockRejectedValue(Object.assign(new Error("down"), { code: "auth/internal-error" })) });
+    await expect(runReferralRewards(admin.firestore(), T)).rejects.toThrow("all 1 due referrals failed");
+  });
+
+  it("does not cancel a referral already rewarded when the account disappears", async () => {
+    const docs = memoryStore({ "referrals/f": { parrainUid: "p", status: "rewarded" } });
+    const { grantDueReferral } = require("../src/billing/referralRewards");
+    await expect(grantDueReferral(admin.firestore(), "f", T)).resolves.toEqual({ status: "missing" });
+    expect(docs.get("referrals/f")).toEqual({ parrainUid: "p", status: "rewarded" });
+  });
+
   it("sends one alert a day at 80 % of the cap", async () => {
     memoryStore(seedDue(2, { [`referral_daily/${day}`]: { granted: 22 } }));
     await runReferralRewards(admin.firestore(), T);
@@ -305,6 +393,39 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     // Exécution suivante, même jour : pas de second e-mail.
     await runReferralRewards(admin.firestore(), T + HOUR);
     expect(sentEmails()).toHaveLength(1);
+  });
+
+  it("alerts again when the cap is reached, with the backlog", async () => {
+    memoryStore(seedDue(3, { [`referral_daily/${day}`]: { granted: 28, alert80SentAt: ts(T - HOUR) } }));
+    await runReferralRewards(admin.firestore(), T);
+    expect(sentEmails()).toHaveLength(1);
+    expect(sentEmails()[0][0].subject).toContain("Plafond atteint");
+    expect(sentEmails()[0][0].html).toContain("<strong>1</strong>");
+  });
+
+  it("retries an alert Resend refused, without sending twice once delivered", async () => {
+    const docs = memoryStore({ [`referral_daily/${day}`]: { granted: 24 } });
+    Resend.mockImplementationOnce(() => ({ emails: { send: jest.fn(async () => ({ error: { name: "validation_error", message: "domain" } })) } }));
+    await expect(alertIfNearDailyCap(admin.firestore(), day, T)).resolves.toEqual([]);
+    expect(docs.get(`referral_daily/${day}`).alert80SentAt).toBeUndefined();
+    expect(docs.get(`referral_daily/${day}`).alert80ClaimedAt).toBeUndefined();
+
+    await expect(alertIfNearDailyCap(admin.firestore(), day, T + HOUR)).resolves.toEqual(["alert80"]);
+    await expect(alertIfNearDailyCap(admin.firestore(), day, T + 2 * HOUR)).resolves.toEqual([]);
+  });
+
+  it("does not send while another run holds a recent claim", async () => {
+    memoryStore({ [`referral_daily/${day}`]: { granted: 25, alert80ClaimedAt: ts(T - 60 * 1000) } });
+    await expect(alertIfNearDailyCap(admin.firestore(), day, T)).resolves.toEqual([]);
+    expect(sentEmails()).toHaveLength(0);
+  });
+
+  it("catches up yesterday's alert just after midnight UTC", async () => {
+    const justAfterMidnight = nextUtcDayStart(T) + 10 * 60 * 1000;
+    memoryStore({ [`referral_daily/${day}`]: { granted: 26 } });
+    await runReferralRewards(admin.firestore(), justAfterMidnight);
+    expect(sentEmails()).toHaveLength(1);
+    expect(sentEmails()[0][0].subject).toContain(day);
   });
 
   it("sends no alert below 80 %", async () => {

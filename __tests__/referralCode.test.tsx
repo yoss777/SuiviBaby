@@ -133,12 +133,12 @@ describe("referral code service", () => {
     });
   });
 
-  it("formats the planned time in French, minutes only when not on the hour", () => {
-    const at = (h: number, m: number) => new Date(2026, 11, 21, h, m).toISOString();
-    expect(formatPlannedAt(at(14, 5))).toBe("21 décembre à 14 h 05");
-    expect(formatPlannedAt(at(9, 0))).toBe("21 décembre à 9 h");
-    expect(formatPlannedAt(null)).toBeNull();
-    expect(formatPlannedAt("pas une date")).toBeNull();
+  it("formats the planned day in French, nothing for a past or unreadable date", () => {
+    const now = new Date(2026, 11, 20, 10, 0).getTime();
+    expect(formatPlannedAt(new Date(2026, 11, 21, 14, 5).toISOString(), now)).toBe("21 décembre");
+    expect(formatPlannedAt(new Date(2026, 11, 19, 14, 5).toISOString(), now)).toBeNull();
+    expect(formatPlannedAt(null, now)).toBeNull();
+    expect(formatPlannedAt("pas une date", now)).toBeNull();
   });
 
   it("flags an already referred account and an unverified e-mail", async () => {
@@ -197,15 +197,24 @@ describe("referral code screen", () => {
     expect(mockCallable).not.toHaveBeenCalled();
   });
 
-  it("says the code is accepted and when the month is planned for a new account", async () => {
-    const plannedAt = new Date(2026, 11, 21, 14, 5).toISOString();
+  it("says the code is accepted and the planned day, without a firm promise", async () => {
+    const plannedAt = new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString();
+    const day = new Date(plannedAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
     mockCallable.mockResolvedValue({ data: { success: true, status: "pending", filleulRewarded: false, expiresAt: null, plannedAt } });
     render(<ReferralCodeScreen />);
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("Code accepté")).toBeTruthy();
-    expect(screen.getByText(/prévu à partir du 21 décembre à 14 h 05/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`prévu à partir du ${day}\\. Le début peut être décalé`))).toBeTruthy();
     expect(screen.queryByText("1 mois Premium offert")).toBeNull();
+  });
+
+  it("says « prochainement » when the planned time is missing", async () => {
+    mockCallable.mockResolvedValue({ data: { success: true, status: "pending", filleulRewarded: false, expiresAt: null, plannedAt: null } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText(/prévu prochainement/)).toBeTruthy();
   });
 
   it("says the current subscription is kept when no month was added", async () => {

@@ -4,7 +4,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { withAppCheck } = require("../shared/appCheck");
 const { checkRateLimit } = require("../shared/rateLimit");
 const { assertVerifiedEmail } = require("../shared/validation");
-const { eligibleAtFor, grantReferral } = require("./referralRewards");
+const { eligibleAtFor, grantDueReferral } = require("./referralRewards");
 
 // Referral codes are created by the server only (audit A2): the client can no
 // longer write referralCode / referredBy / referralCount (firestore.rules), and
@@ -130,7 +130,7 @@ const validateReferralCode = onCall(
     try {
       creationTime = (await admin.auth().getUser(filleulUid))?.metadata?.creationTime ?? null;
     } catch (error) {
-      console.warn("validateReferralCode: creation time unavailable, waiting 24 h from now", error?.code ?? error);
+      console.error(`validateReferralCode: creation time unavailable for ${filleulUid}, waiting 24 h from now`, error);
     }
     const eligibleMs = eligibleAtFor(creationTime, nowMs);
 
@@ -164,9 +164,9 @@ const validateReferralCode = onCall(
     let result = { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };
     if (eligibleMs <= nowMs) {
       try {
-        result = await grantReferral(db, filleulUid, nowMs);
+        result = await grantDueReferral(db, filleulUid, nowMs);
       } catch (error) {
-        console.error("validateReferralCode: immediate grant failed, left pending", error?.message ?? error);
+        console.error(`validateReferralCode: immediate grant failed for ${filleulUid}, left pending for the hourly job`, error);
         result = { status: "pending", reason: "waiting", plannedAtMs: nowMs + 60 * 60 * 1000 };
       }
     }

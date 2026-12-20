@@ -25,6 +25,8 @@ const REFERRAL_DAILY_ALERT_AT = 24;
 const REFERRAL_WAIT_MS = 24 * 60 * 60 * 1000;
 // Parrainages traités par exécution de la tâche horaire.
 const JOB_BATCH_LIMIT = 100;
+// Période de la tâche (schedule "every 60 minutes").
+const JOB_PERIOD_MS = 60 * 60 * 1000;
 
 const ALERT_FROM = "Suivi Baby <noreply@suivibaby.com>";
 const ALERT_TO = "contact@suivibaby.com";
@@ -57,6 +59,22 @@ function eligibleAtFor(creationTime, nowMs) {
 }
 
 /**
+ * Le document décrit-il encore un mois de parrainage, et rien d'autre ? Le
+ * webhook RevenueCat écrit en merge sans toucher à `source` : après un achat,
+ * `source` peut rester "referral_reward". Le mois offert garde donc sa propre
+ * fin (referralRewardEnd) ; un achat change expiresAt (ou tier) et le
+ * document n'est plus traité comme un simple mois offert.
+ */
+function isPureReferralMonth(data, state) {
+  return data.source === "referral_reward"
+    && state.status === "active"
+    && state.tier === "premium"
+    && !state.grandfathered
+    && typeof data.referralRewardEnd === "string"
+    && data.referralRewardEnd === data.expiresAt;
+}
+
+/**
  * Nouvelle fin du droit pour un compte, ou null s'il ne reçoit rien :
  * - accès illimité payant (abonnement, essai, à vie, grandfathered) : jamais
  *   écrasé ;
@@ -66,7 +84,7 @@ function eligibleAtFor(creationTime, nowMs) {
 function rewardEndFor(subSnap, nowMs) {
   const data = subSnap.exists ? subSnap.data() || {} : {};
   const state = subscriptionStateFrom(subSnap);
-  if (data.source === "referral_reward" && state.status === "active" && !state.grandfathered) {
+  if (isPureReferralMonth(data, state)) {
     const currentEnd = Date.parse(state.expiresAt);
     return oneMonthAfter(Number.isFinite(currentEnd) && currentEnd > nowMs ? currentEnd : nowMs);
   }
@@ -75,11 +93,14 @@ function rewardEndFor(subSnap, nowMs) {
 }
 
 function rewardDoc(nowMs, endMs) {
+  const end = new Date(endMs).toISOString();
   return {
     tier: "premium",
     status: "active",
     startDate: new Date(nowMs).toISOString(),
-    expiresAt: new Date(endMs).toISOString(),
+    expiresAt: end,
+    // Fin propre au mois offert : voir isPureReferralMonth.
+    referralRewardEnd: end,
     source: "referral_reward",
   };
 }
@@ -91,7 +112,7 @@ function rewardDoc(nowMs, endMs) {
  * - { status: "pending", plannedAtMs, reason: "waiting" | "daily-cap" } ;
  * - { status: "missing" } ou { status: <statut déjà atteint> } : rien à faire.
  */
-async function grantReferral(db, filleulUid, nowMs) {
+async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) {
   const Timestamp = admin.firestore.Timestamp;
   return db.runTransaction(async (tx) => {
     const referralRef = db.doc(`referrals/${filleulUid}`);
@@ -113,7 +134,7 @@ async function grantReferral(db, filleulUid, nowMs) {
       return { status: "pending", reason: "daily-cap", plannedAtMs: nextUtcDayStart(nowMs) };
     }
 
-    const parrainUid = typeof data.parrainUid === "string" && data.parrainUid !== DELETED_USER_ID
+    const parrainUid = payParrain && typeof data.parrainUid === "string" && data.parrainUid !== DELETED_USER_ID
       ? data.parrainUid
       : null;
     const filleulSubRef = db.doc(`subscriptions/${filleulUid}`);
@@ -158,7 +179,7 @@ async function grantReferral(db, filleulUid, nowMs) {
       // Hors de la requête de la tâche (where eligibleAt <= now).
       eligibleAt: admin.firestore.FieldValue.delete(),
     });
-    return { status: "rewarded", filleulRewarded, parrainRewarded, expiresAt, day, grantedToday: counted ? grantedToday + 1 : grantedToday };
+    return { status: "rewarded", paidNow: true, filleulRewarded, parrainRewarded, expiresAt, day, grantedToday: counted ? grantedToday + 1 : grantedToday };
   });
 }
 
@@ -184,71 +205,131 @@ async function filleulAccountState(uid) {
   }
 }
 
-/**
- * Alerte quand le plafond du jour atteint 80 %. Le marqueur alertSentAt est
- * posé dans une transaction avant l'envoi : une seule alerte par jour, même
- * si plusieurs exécutions se chevauchent.
- */
-async function alertIfNearDailyCap(db, day) {
-  const ref = db.doc(`referral_daily/${day}`);
-  const granted = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.exists ? snap.data() || {} : {};
-    const count = Number(data.granted) || 0;
-    if (count < REFERRAL_DAILY_ALERT_AT || data.alertSentAt) return null;
-    tx.set(ref, { alertSentAt: admin.firestore.Timestamp.now() }, { merge: true });
-    return count;
-  });
-  if (granted === null) return false;
+// Niveaux d'alerte du plafond du jour : 80 % puis plafond atteint.
+const ALERT_LEVELS = [
+  { at: REFERRAL_DAILY_ALERT_AT, key: "alert80" },
+  { at: REFERRAL_DAILY_CAP, key: "alertCap" },
+];
+// Une réservation d'envoi plus vieille que ça est considérée comme perdue.
+const ALERT_CLAIM_TTL_MS = 30 * 60 * 1000;
 
+/** Resend signale un refus (domaine, quota…) dans le résultat, sans lever. */
+async function sendAlertEmail(subject, html) {
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    console.error(`referralRewards: ALERT ${granted}/${REFERRAL_DAILY_CAP} referrals rewarded on ${day} (no RESEND_API_KEY, e-mail not sent)`);
-    return true;
+  if (!apiKey) throw new Error("RESEND_API_KEY missing");
+  const result = await newResend(apiKey).emails.send({ from: ALERT_FROM, to: ALERT_TO, subject, html });
+  if (result?.error) {
+    throw new Error(`Resend: ${result.error.name ?? "error"} ${result.error.message ?? ""}`.trim());
   }
-  try {
-    await newResend(apiKey).emails.send({
-      from: ALERT_FROM,
-      to: ALERT_TO,
-      subject: `[Parrainage] ${granted}/${REFERRAL_DAILY_CAP} récompenses versées le ${day}`,
-      html: `
-        <p>Le plafond quotidien des parrainages récompensés approche : <strong>${granted} sur ${REFERRAL_DAILY_CAP}</strong> le ${day} (jour UTC).</p>
-        <p>Au-delà de ${REFERRAL_DAILY_CAP}, les parrainages restent en attente et sont versés le jour suivant.</p>
-        <p>À vérifier dans la console Firebase : collection <code>referrals</code> (champ <code>rewardedAt</code>) et <code>referral_daily/${day}</code>.</p>
-      `,
+}
+
+/**
+ * Alertes du plafond du jour (80 %, puis plafond atteint), une fois chacune
+ * par jour. L'envoi est réservé dans une transaction ({key}ClaimedAt) pour
+ * qu'une exécution concurrente n'envoie pas en double ; {key}SentAt n'est
+ * posé qu'après un envoi réussi. Un échec libère la réservation : l'heure
+ * suivante réessaie. Renvoie les niveaux envoyés.
+ */
+async function alertIfNearDailyCap(db, day, nowMs = Date.now(), backlog = null) {
+  const Timestamp = admin.firestore.Timestamp;
+  const ref = db.doc(`referral_daily/${day}`);
+  const sent = [];
+  for (const level of ALERT_LEVELS) {
+    const claimed = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.exists ? snap.data() || {} : {};
+      const count = Number(data.granted) || 0;
+      if (count < level.at || data[`${level.key}SentAt`]) return null;
+      const claimedMs = data[`${level.key}ClaimedAt`]?.toMillis?.();
+      if (Number.isFinite(claimedMs) && nowMs - claimedMs < ALERT_CLAIM_TTL_MS) return null;
+      tx.set(ref, { [`${level.key}ClaimedAt`]: Timestamp.fromMillis(nowMs) }, { merge: true });
+      return count;
     });
-  } catch (error) {
-    console.error("referralRewards: alert e-mail failed", error?.message ?? error);
+    if (claimed === null) continue;
+
+    const reached = level.key === "alertCap";
+    const subject = reached
+      ? `[Parrainage] Plafond atteint : ${claimed}/${REFERRAL_DAILY_CAP} récompenses le ${day}`
+      : `[Parrainage] ${claimed}/${REFERRAL_DAILY_CAP} récompenses versées le ${day}`;
+    const html = `
+      <p>${reached ? "Le plafond quotidien des parrainages récompensés est atteint" : "Le plafond quotidien des parrainages récompensés approche"} :
+      <strong>${claimed} sur ${REFERRAL_DAILY_CAP}</strong> le ${day} (jour UTC).</p>
+      <p>Au-delà de ${REFERRAL_DAILY_CAP}, les parrainages restent en attente et sont versés le jour suivant.</p>
+      ${Number.isFinite(backlog) ? `<p>Parrainages échus encore en attente : <strong>${backlog}</strong>.</p>` : ""}
+      <p>À vérifier dans la console Firebase : collection <code>referrals</code> et <code>referral_daily/${day}</code>.
+      Un pic venant d'un même parrain ou de comptes créés ensemble signale un abus.</p>
+    `;
+    try {
+      await sendAlertEmail(subject, html);
+      await ref.set({ [`${level.key}SentAt`]: Timestamp.fromMillis(nowMs) }, { merge: true });
+      sent.push(level.key);
+    } catch (error) {
+      console.error(`referralRewards: ALERT ${level.key} ${claimed}/${REFERRAL_DAILY_CAP} on ${day} NOT SENT, retry next run`, error);
+      await ref.set({ [`${level.key}ClaimedAt`]: admin.firestore.FieldValue.delete() }, { merge: true });
+    }
   }
-  return true;
+  return sent;
+}
+
+/** Compte Auth : "active" | "disabled" | "missing" (null : uid supprimé ou absent). */
+async function accountState(uid) {
+  if (!uid || uid === DELETED_USER_ID) return "missing";
+  return filleulAccountState(uid);
+}
+
+/**
+ * Parrainage échu qu'on ne peut pas verser maintenant (compte verrouillé,
+ * erreur) : repoussé de RETRY_DELAY_MS pour ne pas bloquer la tête de file.
+ */
+const RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
+async function deferReferral(db, filleulUid, nowMs, reason) {
+  const ref = db.doc(`referrals/${filleulUid}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data()?.status !== "pending") return;
+    tx.update(ref, {
+      eligibleAt: admin.firestore.Timestamp.fromMillis(nowMs + RETRY_DELAY_MS),
+      attempts: (Number(snap.data()?.attempts) || 0) + 1,
+      lastSkipReason: reason,
+    });
+  });
+}
+
+/**
+ * Vérifie les comptes puis verse : filleul supprimé → annulé ; filleul
+ * verrouillé (suppression en cours) → repoussé ; parrain supprimé ou
+ * verrouillé → seul le filleul est payé.
+ */
+async function grantDueReferral(db, filleulUid, nowMs) {
+  const filleul = await accountState(filleulUid);
+  if (filleul === "missing") {
+    const cancelled = await cancelPendingReferral(db, filleulUid);
+    if (cancelled) console.log(`referralRewards: ${filleulUid} cancelled (account deleted)`);
+    return { status: cancelled ? "cancelled" : "missing" };
+  }
+  if (filleul === "disabled") {
+    await deferReferral(db, filleulUid, nowMs, "filleul-disabled");
+    return { status: "pending", reason: "filleul-disabled" };
+  }
+  const referral = await db.doc(`referrals/${filleulUid}`).get();
+  const parrainUid = referral.exists ? referral.data()?.parrainUid : null;
+  const parrain = await accountState(parrainUid);
+  return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active" });
 }
 
 /** Une exécution de la tâche : verse les parrainages échus, dans l'ordre. */
 async function runReferralRewards(db, nowMs) {
   const Timestamp = admin.firestore.Timestamp;
-  const due = await db
-    .collection("referrals")
-    .where("eligibleAt", "<=", Timestamp.fromMillis(nowMs))
-    .orderBy("eligibleAt")
-    .limit(JOB_BATCH_LIMIT)
-    .get();
+  const dueQuery = db.collection("referrals").where("eligibleAt", "<=", Timestamp.fromMillis(nowMs));
+  const due = await dueQuery.orderBy("eligibleAt").limit(JOB_BATCH_LIMIT).get();
 
   const stats = { due: due.size, rewarded: 0, cancelled: 0, skipped: 0, deferred: 0, failed: 0 };
   for (const [index, referral] of due.docs.entries()) {
     const filleulUid = referral.id;
     try {
-      const account = await filleulAccountState(filleulUid);
-      if (account === "missing") {
-        if (await cancelPendingReferral(db, filleulUid)) stats.cancelled += 1;
-        continue;
-      }
-      // Suppression en cours (compte verrouillé par purgeUserData) : rien.
-      if (account === "disabled") {
-        stats.skipped += 1;
-        continue;
-      }
-      const result = await grantReferral(db, filleulUid, nowMs);
-      if (result.status === "rewarded") stats.rewarded += 1;
+      const result = await grantDueReferral(db, filleulUid, nowMs);
+      if (result.status === "rewarded" && result.paidNow) stats.rewarded += 1;
+      else if (result.status === "cancelled") stats.cancelled += 1;
       else if (result.reason === "daily-cap") {
         // Les suivants attendent aussi le jour UTC suivant.
         stats.deferred = due.size - index;
@@ -256,16 +337,38 @@ async function runReferralRewards(db, nowMs) {
       } else stats.skipped += 1;
     } catch (error) {
       stats.failed += 1;
-      console.error(`referralRewards: ${filleulUid} failed`, error?.message ?? error);
+      console.error(`referralRewards: ${filleulUid} failed, retry in ${RETRY_DELAY_MS / 3600000} h`, error);
+      await deferReferral(db, filleulUid, nowMs, "error").catch((e) => console.error("referralRewards: defer failed", e));
     }
   }
-  await alertIfNearDailyCap(db, utcDay(nowMs));
-  console.log("referralRewards:", JSON.stringify(stats));
-  return stats;
+
+  let backlog = null;
+  if (stats.deferred > 0 || due.size === JOB_BATCH_LIMIT) {
+    try {
+      backlog = (await dueQuery.count().get()).data().count;
+    } catch (error) {
+      console.error("referralRewards: backlog count failed", error);
+    }
+  }
+  // Aujourd'hui, et la veille juste après minuit : un versement immédiat
+  // (validateReferralCode) après le dernier passage du jour est rattrapé.
+  for (const day of new Set([utcDay(nowMs - JOB_PERIOD_MS), utcDay(nowMs)])) {
+    try {
+      await alertIfNearDailyCap(db, day, nowMs, backlog);
+    } catch (error) {
+      console.error(`referralRewards: daily cap alert check failed for ${day}`, error);
+    }
+  }
+  console.log("referralRewards:", JSON.stringify({ ...stats, backlog }));
+  // Panne générale (Auth, Firestore) : la tâche échoue, visible dans Cloud Scheduler.
+  if (stats.due > 0 && stats.failed === stats.due) {
+    throw new Error(`referralRewards: all ${stats.due} due referrals failed`);
+  }
+  return { ...stats, backlog };
 }
 
 const processReferralRewards = onSchedule(
-  { schedule: "every 60 minutes", region: "europe-west1", secrets: ["RESEND_API_KEY"] },
+  { schedule: "every 60 minutes", region: "europe-west1", timeoutSeconds: 300, secrets: ["RESEND_API_KEY"] },
   async () => {
     await runReferralRewards(admin.firestore(), Date.now());
   },
@@ -279,6 +382,7 @@ module.exports = {
   REFERRAL_WAIT_MS,
   alertIfNearDailyCap,
   eligibleAtFor,
+  grantDueReferral,
   grantReferral,
   nextUtcDayStart,
   processReferralRewards,

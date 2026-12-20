@@ -297,14 +297,17 @@ export interface ReferralRedeemResult {
   plannedAt: string | null;
 }
 
-/** "21 décembre à 14 h 05" (heure locale), or null for a missing / invalid date. */
-export function formatPlannedAt(plannedAt: string | null): string | null {
+/**
+ * "21 décembre" : jour local prévu pour le mois en attente. null si la date
+ * manque, est illisible ou déjà passée (l'écran dit alors « prochainement »).
+ * Pas d'heure : la tâche passe toutes les heures et le plafond du jour peut
+ * décaler le versement.
+ */
+export function formatPlannedAt(plannedAt: string | null, nowMs: number = Date.now()): string | null {
   if (!plannedAt) return null;
   const date = new Date(plannedAt);
-  if (Number.isNaN(date.getTime())) return null;
-  const day = date.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
-  const minutes = date.getMinutes();
-  return `${day} à ${date.getHours()} h${minutes ? ` ${String(minutes).padStart(2, "0")}` : ""}`;
+  if (Number.isNaN(date.getTime()) || date.getTime() <= nowMs) return null;
+  return date.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
 }
 
 /**
