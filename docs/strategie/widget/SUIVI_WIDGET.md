@@ -6,7 +6,8 @@ La 1.0.39 conserve le widget actuel sur iPhone et Android sous réserve de la re
 Le chrono des sessions reste gratuit. Le petit widget iPhone conserve le choix de la session dans
 l’app. Les nouveaux boutons et les autres évolutions sont candidats à la 1.1.1.
 
-**Prochaine action** — Identifier les deux versions de test et réserver deux téléphones pour
+**Prochaine action** — W0 lancé le 20/12 : tests automatisés (R01) et réglages (R02) relevés. Reste à Yoss :
+relever version et build sur les deux téléphones, créer les comptes de test, réserver deux téléphones pour
 l’essai de 24 h. Le premier essai long doit finir avant le lancement discret du 7 janvier.
 
 Ce fichier suit la mise en production et la suite du chantier. Le [plan de novembre](PLAN_ACTION_WIDGET.md)
@@ -21,7 +22,7 @@ Les sprints W7 et W8 dépendent de la décision du 4 mars. Aucune date de sortie
 
 | Sprint | Période | Responsable proposé | Livrable attendu | État |
 |---|---|---|---|---|
-| W0 | 21–24 déc. | Développement + Yoss | Versions identifiées, comptes et appareils prêts | À faire |
+| W0 | 21–24 déc. | Développement + Yoss | Versions identifiées, comptes et appareils prêts | En cours (lancé le 20/12) |
 | W1 | 25–31 déc. | Yoss + développement | Résultats de confidentialité et d’expiration | À faire |
 | W2 | 1–6 janv. | Yoss + développement | Actions et synchronisation validées avant les tests parents | À faire |
 | W3 | 7–12 janv. | Yoss + parents volontaires | Retours d’usage et recette d’accessibilité | À faire |
@@ -45,14 +46,29 @@ recette de la 1.0.39 n’est acquise. Les contrôles historiques 5 à 8 et 29 so
 - [ ] Relever le commit, le numéro de compilation, le modèle, la version du système et le canal de distribution sur chaque téléphone.
 - [ ] Préparer deux comptes parents de test A et B, un proche C en lecture seule et deux enfants fictifs X et Y. Partager X avec B et C. Garder Y privé pour A.
 - [ ] Préparer un compte de test distinct pour le retrait de consentement. Utiliser uniquement des données fictives.
-- [ ] Relever en lecture seule les réglages effectifs de `app_config/widgetPush` pour les comptes de test, notamment `enabled`, `ios`, `wipe`, `allowUids` et `minConsentVersion`. Consigner les effets sans recopier les identifiants.
+- [x] Relever en lecture seule les réglages effectifs de `app_config/widgetPush` pour les comptes de test, notamment `enabled`, `ios`, `wipe`, `allowUids` et `minConsentVersion`. Consigner les effets sans recopier les identifiants.
 - [ ] Installer depuis TestFlight et la piste de test Google Play. Couvrir une mise à jour avec widget déjà posé et une installation neuve. Essayer les trois tailles iPhone, les deux formats verrouillés et le redimensionnement Android.
-- [ ] Relancer les suites ciblées ci-dessous. Ouvrir une anomalie pour tout échec reproductible.
+- [x] Relancer les suites ciblées ci-dessous. Ouvrir une anomalie pour tout échec reproductible.
+
+**Réglages effectifs relevés le 20/12 (R02, lecture seule, valables pour tous les comptes)** :
+
+| Réglage | Valeur | Effet |
+|---|---|---|
+| `enabled` | `true` | Envois du widget actifs |
+| `ios` | `false` | iPhone : aucune notification silencieuse ; le widget iPhone ne se met à jour que par l'app (ouverture, arrière-plan, minuterie du widget). Android : envois en temps réel |
+| `allowUids` | absent | Aucune restriction de destinataires (tous les membres avec consentement valide) |
+| `wipe` | absent | Effacement à distance actif (seul `false` le coupe) |
+| `minConsentVersion` | absent | Consentement santé exigé : version 2.2 ou plus (`functions/src/shared/consent.js`) |
+
+Les comptes de test A, B, C n'existent pas encore : leurs droits seront vérifiés à leur création.
 
 | Appareil | Modèle et système | Version et compilation | Commit | Canal | Réglages effectifs | Date |
 |---|---|---|---|---|---|---|
-| iPhone | — | — | — | TestFlight | — | — |
-| Samsung | — | — | — | Google Play test | — | — |
+| iPhone | — (à relever par Yoss : Réglages → Général → Informations) | — (TestFlight : version et build installés) | — | TestFlight | R02 | — |
+| Samsung | — (non branché en USB le 20/12) | — (Play : Paramètres → Applications → SuiviBaby) | — | Google Play test | R02 | — |
+
+Code de référence au 20/12 : `main` 5b9a418, version déclarée 1.0.38 (la 1.0.39 n'est pas encore compilée).
+Tant qu'elle manque, W0 se fait en « répétition » sur la 1.0.38 installée.
 
 Depuis la racine du dépôt, avec les dépendances de l’app et des fonctions installées, lancer les deux commandes.
 
@@ -210,7 +226,8 @@ copier de jeton, d’adresse, de prénom réel ou de données de santé dans le 
 | Réf. | Date | Version, compilation ou commit | Appareil | Cas | Attendu et observé | Verdict | Preuve anonymisée ou anomalie |
 |---|---|---|---|---|---|---|---|
 | R00 | 20/12/2026 | b4fcebe | Tests automatisés | Widget | 282 tests app et 137 serveur réussis | OK | 16 suites app et 3 serveur, avant la 1.0.39 |
-| R01 | — | — | — | — | — | — | — |
+| R01 | 20/12/2026 | 5b9a418 (1.0.38 déclarée) | Tests automatisés | Widget, W0 | 282 tests app (16 suites) et 137 serveur (3 suites) réussis | OK | Répétition avant la 1.0.39 |
+| R02 | 20/12/2026 | Production | Configuration | `app_config/widgetPush` | Lecture seule : `enabled: true`, `ios: false`, autres réglages absents (valeurs par défaut) | OK | Voir W0, aucun identifiant recopié |
 
 ## Registre des anomalies
 
