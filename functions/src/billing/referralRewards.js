@@ -34,6 +34,9 @@ const REFERRAL_DAILY_ALERT_AT = 24;
 const REFERRAL_PARRAIN_DAILY_CAP = 3;
 // Attente d'un premier enfant après l'échéance ; au-delà, le parrainage expire.
 const REFERRAL_CHILD_MAX_WAIT_MS = 90 * 24 * 60 * 60 * 1000;
+// Durée de vie des compteurs par parrain (referral_daily/{jour}/parrains,
+// uid pseudonyme) : effacés par TTL, inutiles une fois le jour passé.
+const PARRAIN_COUNTER_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 // Nouvel essai quand le filleul n'a pas encore d'enfant.
 const CHILD_RETRY_MS = 24 * 60 * 60 * 1000;
 // Âge minimal du compte filleul avant le versement.
@@ -118,51 +121,76 @@ function rewardEndFor(subSnap, nowMs) {
 
 /**
  * Interrupteur app_config/referral, lisible par l'app (masquer la carte ou la
- * saisie sans nouvelle version). Absent = tout est ouvert.
+ * saisie sans nouvelle version). Champ absent = ouvert.
  * - acceptCodes: false → plus aucun nouveau code accepté ;
  * - payouts: false → aucun versement (incident) : les parrainages attendent.
+ * Une valeur qui n'est pas un booléen (faute de frappe en console : "false",
+ * 0) ferme, et le signale : un incident ne doit pas laisser verser.
  */
 async function referralConfig(db) {
   const data = (await db.doc("app_config/referral").get()).data() || {};
-  return { acceptCodes: data.acceptCodes !== false, payouts: data.payouts !== false };
+  const flag = (name) => {
+    const value = data[name];
+    if (value === undefined || value === true) return true;
+    if (value === false) return false;
+    console.error(`referralRewards: app_config/referral.${name} is not a boolean (${JSON.stringify(value)}), treated as false`);
+    return false;
+  };
+  return { acceptCodes: flag("acceptCodes"), payouts: flag("payouts") };
 }
 
-/** Enfants indexés pour un compte (user_child_access, peut survivre à une révocation). */
-async function indexedChildIds(db, uid) {
-  const snap = await db.collection("user_child_access").where("userId", "==", uid).get();
-  return snap.docs.map((d) => d.data()?.childId).filter((id) => typeof id === "string" && id.length > 0);
+// Au-delà, le contrôle du foyer n'est pas fait à moitié : le dossier est
+// mis de côté (erreur, nouvel essai dans 6 h, visible dans les journaux).
+const MAX_CHILDREN_CHECKED = 100;
+
+/**
+ * Enfants suivis par un compte, d'après les documents d'accès eux-mêmes
+ * (children/{id}/access/{uid}, écrits par le serveur ou au bootstrap du
+ * créateur, jamais supprimables par l'intéressé) et non d'après l'index
+ * user_child_access, que l'utilisateur peut effacer.
+ * → [{ childId, role }] ; lève au-delà de MAX_CHILDREN_CHECKED.
+ */
+async function followedChildren(db, uid) {
+  const snap = await db.collectionGroup("access").where("userId", "==", uid).limit(MAX_CHILDREN_CHECKED + 1).get();
+  const children = snap.docs
+    .map((d) => ({ parts: d.ref.path.split("/"), role: d.data()?.role ?? null }))
+    .filter(({ parts }) => parts.length === 4 && parts[0] === "children" && parts[3] === uid)
+    .map(({ parts, role }) => ({ childId: parts[1], role }));
+  if (children.length > MAX_CHILDREN_CHECKED) {
+    throw new Error(`referralRewards: ${uid} follows more than ${MAX_CHILDREN_CHECKED} children, household check skipped`);
+  }
+  return children;
 }
 
 /**
- * Les deux comptes ont-ils accès au même enfant, quel que soit le rôle ?
- * L'index des deux comptes donne les enfants candidats ; le document d'accès
- * (source de vérité) doit exister des deux côtés.
+ * Le parrain a-t-il accès à l'un des enfants suivis par le filleul, quel que
+ * soit le rôle ? Un enfant supprimé compte encore : il désigne le même foyer.
+ * Une lecture groupée, bornée par MAX_CHILDREN_CHECKED.
  */
-async function sharesAChild(db, aUid, bUid) {
-  if (!aUid || !bUid || bUid === DELETED_USER_ID || aUid === bUid) return false;
-  const childIds = new Set([...(await indexedChildIds(db, aUid)), ...(await indexedChildIds(db, bUid))]);
-  for (const childId of childIds) {
-    const [a, b] = await Promise.all([
-      db.doc(`children/${childId}/access/${aUid}`).get(),
-      db.doc(`children/${childId}/access/${bUid}`).get(),
-    ]);
-    if (a.exists && b.exists) return true;
-  }
-  return false;
+async function sharesAChild(db, filleulUid, parrainUid, filleulChildren = null) {
+  if (!filleulUid || !parrainUid || parrainUid === DELETED_USER_ID || filleulUid === parrainUid) return false;
+  const childIds = (filleulChildren || (await followedChildren(db, filleulUid))).map((c) => c.childId);
+  if (childIds.length === 0) return false;
+  const snaps = await db.getAll(...childIds.map((id) => db.doc(`children/${id}/access/${parrainUid}`)));
+  return snaps.some((snap) => snap.exists);
 }
 
+// Rôles qui valent « enfant de son foyer » : créateur (owner) ou parent
+// (admin, co-parent invité). Un proche ou une nounou (contributor) ne suffit
+// pas : sinon un seul enfant inviterait des comptes jetables.
+const PARENT_ROLES = new Set(["owner", "admin"]);
+
 /**
- * Le compte a-t-il accès au suivi d'un enfant non supprimé (créé par lui ou
- * partagé avec lui) ? Filtre les comptes jetables sans refuser la saisie.
+ * Le filleul est-il parent d'un enfant non supprimé (créateur, ou co-parent
+ * invité) ? Filtre les comptes jetables sans refuser la saisie.
  */
-async function hasAChild(db, uid) {
-  for (const childId of await indexedChildIds(db, uid)) {
-    const access = await db.doc(`children/${childId}/access/${uid}`).get();
-    if (!access.exists) continue;
-    const child = await db.doc(`children/${childId}`).get();
-    if (child.exists && !child.data()?.deletedAt) return true;
-  }
-  return false;
+async function hasAChild(db, uid, followed = null) {
+  const childIds = (followed || (await followedChildren(db, uid)))
+    .filter((c) => PARENT_ROLES.has(c.role))
+    .map((c) => c.childId);
+  if (childIds.length === 0) return false;
+  const snaps = await db.getAll(...childIds.map((id) => db.doc(`children/${id}`)));
+  return snaps.some((snap) => snap.exists && !snap.data()?.deletedAt);
 }
 
 function rewardDoc(nowMs, endMs) {
@@ -247,7 +275,15 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) 
     const filleulRewarded = filleulEnd !== null;
     const parrainRewarded = parrainEnd !== null;
 
-    if (filleulRewarded) tx.set(filleulSubRef, rewardDoc(nowMs, filleulEnd), { merge: true });
+    if (filleulRewarded) {
+      // firstReferralRewardAt : entrée de cohorte immuable pour la revue de
+      // mai (conversion après le mois offert), jamais réécrite ensuite.
+      const firstAt = filleulSub.exists ? filleulSub.data()?.firstReferralRewardAt : undefined;
+      tx.set(filleulSubRef, {
+        ...rewardDoc(nowMs, filleulEnd),
+        ...(firstAt ? {} : { firstReferralRewardAt: new Date(nowMs).toISOString() }),
+      }, { merge: true });
+    }
     if (parrainRewarded) {
       tx.set(parrainSubRef, rewardDoc(nowMs, parrainEnd), { merge: true });
       // referralCount = mois réellement versés au parrain (lu par la carte,
@@ -260,7 +296,12 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) 
       tx.set(dailyRef, { granted: grantedToday + 1, updatedAt: Timestamp.fromMillis(nowMs) }, { merge: true });
     }
     if (parrainDailyRef) {
-      tx.set(parrainDailyRef, { granted: parrainToday + 1, updatedAt: Timestamp.fromMillis(nowMs) }, { merge: true });
+      // expireAt : TTL (firestore.indexes.json, groupe « parrains »).
+      tx.set(parrainDailyRef, {
+        granted: parrainToday + 1,
+        updatedAt: Timestamp.fromMillis(nowMs),
+        expireAt: Timestamp.fromMillis(nowMs + PARRAIN_COUNTER_TTL_MS),
+      }, { merge: true });
     }
     const expiresAt = filleulRewarded ? new Date(filleulEnd).toISOString() : null;
     tx.update(referralRef, {
@@ -473,12 +514,21 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
   if (Number.isFinite(eligibleMs) && eligibleMs > nowMs) {
     return { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };
   }
-  if (await sharesAChild(db, filleulUid, parrainUid)) {
+  const followed = await followedChildren(db, filleulUid);
+  if (await sharesAChild(db, filleulUid, parrainUid, followed)) {
     const refused = await refuseReferral(db, filleulUid, nowMs, "same-household");
-    if (refused.status === "refused") console.log(`referralRewards: ${filleulUid} refused (same household)`);
+    if (refused.status === "refused") {
+      console.warn(`referralRewards: REFUSED same household, filleul=${filleulUid} parrain=${parrainUid}`);
+    }
     return refused;
   }
-  if (!(await hasAChild(db, filleulUid))) return holdForChild(db, filleulUid, nowMs);
+  if (!(await hasAChild(db, filleulUid, followed))) {
+    const held = await holdForChild(db, filleulUid, nowMs);
+    if (held.status === "expired") {
+      console.warn(`referralRewards: EXPIRED without a child after ${REFERRAL_CHILD_MAX_WAIT_MS / 86400000} days, filleul=${filleulUid} parrain=${parrainUid}`);
+    }
+    return held;
+  }
   const parrain = await accountState(db, parrainUid);
   return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active" });
 }
@@ -487,14 +537,16 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
 async function runReferralRewards(db, nowMs) {
   const Timestamp = admin.firestore.Timestamp;
   const dueQuery = db.collection("referrals").where("eligibleAt", "<=", Timestamp.fromMillis(nowMs));
-  const due = await dueQuery.orderBy("eligibleAt").limit(JOB_BATCH_LIMIT).get();
-
-  const stats = { due: due.size, rewarded: 0, cancelled: 0, refused: 0, expired: 0, waitingChild: 0, skipped: 0, deferred: 0, failed: 0 };
   const config = await referralConfig(db);
   if (!config.payouts) {
-    console.log("referralRewards: payouts paused (app_config/referral.payouts = false)", JSON.stringify({ due: due.size }));
-    return { ...stats, paused: true, backlog: null };
+    // Chaque heure tant que la pause dure : WARNING visible dans les journaux.
+    const backlog = (await dueQuery.count().get()).data().count;
+    console.warn(`referralRewards: PAYOUTS PAUSED (app_config/referral.payouts), ${backlog} due referral(s) waiting`);
+    return { due: 0, rewarded: 0, paused: true, backlog };
   }
+  const due = await dueQuery.orderBy("eligibleAt").limit(JOB_BATCH_LIMIT).get();
+
+  const stats = { due: due.size, rewarded: 0, cancelled: 0, refused: 0, expired: 0, waitingChild: 0, parrainCapped: 0, skipped: 0, deferred: 0, failed: 0 };
   for (const [index, referral] of due.docs.entries()) {
     const filleulUid = referral.id;
     try {
@@ -504,6 +556,7 @@ async function runReferralRewards(db, nowMs) {
       else if (result.status === "refused") stats.refused += 1;
       else if (result.status === "expired") stats.expired += 1;
       else if (result.reason === "no-child") stats.waitingChild += 1;
+      else if (result.reason === "parrain-daily-cap") stats.parrainCapped += 1;
       else if (result.reason === "daily-cap") {
         // Les suivants attendent aussi le jour UTC suivant.
         stats.deferred = due.size - index;
@@ -560,6 +613,7 @@ module.exports = {
   eligibleAtFor,
   grantDueReferral,
   grantReferral,
+  followedChildren,
   hasAChild,
   nextUtcDayStart,
   oneMonthAfter,

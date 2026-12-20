@@ -205,18 +205,24 @@ const validateReferralCode = onCall(
     // Pas encore d'enfant à la saisie : l'app le rappelle dès maintenant.
     let noChild = result.reason === "no-child";
     if (!noChild && result.status === "pending") {
-      noChild = !(await hasAChild(db, filleulUid).catch(() => true));
+      try {
+        noChild = !(await hasAChild(db, filleulUid));
+      } catch (error) {
+        // Inconnu : message neutre (« prévu prochainement »), le versement revérifie.
+        console.warn(`validateReferralCode: child check failed for ${filleulUid}`, error);
+      }
     }
     return {
       success: true,
       status: "pending",
-      // no-child : le mois sera versé une fois un enfant ajouté ou partagé.
-      reason: noChild ? "no-child" : result.reason ?? "waiting",
+      // Seulement no-child ou waiting : les plafonds et l'interrupteur
+      // restent internes (rien sur l'activité du parrain).
+      reason: noChild ? "no-child" : "waiting",
       filleulRewarded: false,
       expiresAt: null,
       plannedAt: Number.isFinite(result.plannedAtMs) ? new Date(result.plannedAtMs).toISOString() : null,
       message: noChild
-        ? "Code accepté : votre mois Premium sera versé une fois un enfant ajouté à votre compte."
+        ? "Code accepté : votre mois Premium sera versé une fois un enfant ajouté à votre compte, dans les 90 jours."
         : "Code accepté : votre mois Premium est prévu prochainement.",
     };
   }

@@ -218,7 +218,7 @@ const NOT_PURGED_BY_UID = {
   adminAuditLog: "kept on purpose: investigation trail of admin actions",
   withdrawalRequests: "consumer withdrawal requests from the website (no uid, keyed by request number): kept as proof of the contract, erased by TTL (expireAt) after 5 years",
   revenuecat_webhook_events: "event ids only, no personal data; TTL 30 days",
-  referral_daily: "global daily counter of referral rewards (count + alert marker), keyed by UTC day: no personal data, server-only",
+  referral_daily: "global daily counter of referral rewards (count + alert marker), keyed by UTC day, server-only; its sub-collection parrains/{uid} (per-referrer count of the day, pseudonymous uid) is erased by TTL (expireAt) 2 days later, so it needs no purge",
   widget_fanout: "widget send coalescing marker per child (token, time, expireAt): no personal data, server-only, deleted with the child (deleteChildDataBatched) and by TTL within 24 h",
   deleted_idem: "tombstones of deleted idempotent events: hashed id + deletedAt only, no personal data (server-only, denied by firestore.rules)",
   app_config: "shared configuration",
