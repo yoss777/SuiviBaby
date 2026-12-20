@@ -21,17 +21,19 @@
   let status = document.getElementById("invite-copy-status");
   if (!copy || !navigator.clipboard || !window.isSecureContext) return;
   copy.hidden = false;
-  let resetTimer = null;
+  // Le libellé du bouton ne change pas : le résultat s'affiche sous le code et reste visible
+  // (pas d'effacement automatique). On vide puis remplit le message pour qu'un lecteur d'écran
+  // l'annonce à chaque clic, même identique.
+  function say(text) {
+    if (!status) return;
+    status.textContent = "";
+    setTimeout(function () { status.textContent = text; }, 50);
+  }
   copy.addEventListener("click", function () {
     navigator.clipboard.writeText(code).then(function () {
-      copy.textContent = "Code copié";
-      if (status) status.textContent = "Code " + code + " copié.";
+      say("Code copié dans le presse-papiers.");
     }, function () {
-      copy.textContent = "Copie impossible";
-      if (status) status.textContent = "Copie impossible : notez le code " + code + ".";
-    }).then(function () {
-      clearTimeout(resetTimer);
-      resetTimer = setTimeout(function () { copy.textContent = "Copier le code"; }, 2500);
+      say("Copie impossible : notez le code affiché.");
     });
   });
 })();
