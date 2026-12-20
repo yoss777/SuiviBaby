@@ -127,13 +127,14 @@ const validateReferralCode = onCall(
       );
     }
 
-    // Parrainages enregistrés avant le correctif (identifiant aléatoire).
+    // Parrainages enregistrés avant le correctif (identifiant aléatoire) ;
+    // le dossier referrals/{filleulUid} est jugé dans la transaction.
     const legacyUse = await db
       .collection("referrals")
       .where("filleulUid", "==", filleulUid)
-      .limit(1)
+      .limit(2)
       .get();
-    if (!legacyUse.empty) {
+    if (legacyUse.docs.some((d) => d.id !== filleulUid)) {
       throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
     }
 
@@ -153,21 +154,32 @@ const validateReferralCode = onCall(
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
       const used = await tx.get(referralRef);
       const filleulPromos = await tx.get(filleulPromosRef);
-      if (used.exists || filleulPromos.data()?.referredBy) {
+      // Seul un refus « même foyer » libère le code (refuseReferral) ; fraude,
+      // expiration, versement ou refus définitif le gardent consommé.
+      const retry = used.exists && used.data()?.status === "refused_retryable";
+      if ((used.exists && !retry) || filleulPromos.data()?.referredBy) {
         throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
       }
       // referralCount du parrain n'est plus compté ici : il suit les mois
       // réellement versés (referralRewards.js).
       const now = admin.firestore.Timestamp.fromMillis(nowMs);
 
-      tx.create(referralRef, {
+      const fresh = {
         parrainUid,
         filleulUid,
         referralCode,
         createdAt: now,
         status: "pending",
         eligibleAt: admin.firestore.Timestamp.fromMillis(eligibleMs),
-      });
+      };
+      if (retry) {
+        // Trace d'audit : l'ancien dossier est archivé tel quel, dans la même
+        // transaction (aucune course avec la tâche horaire).
+        tx.set(db.collection("referral_history").doc(), { ...used.data(), archivedAt: now });
+        tx.set(referralRef, { ...fresh, retryableRefusals: (Number(used.data()?.retryableRefusals) || 0) + 1 });
+      } else {
+        tx.create(referralRef, fresh);
+      }
       tx.set(filleulPromosRef, { referredBy: parrainUid, referredAt: now }, { merge: true });
     });
 
@@ -190,16 +202,21 @@ const validateReferralCode = onCall(
         ? { success: true, status: "rewarded", filleulRewarded: true, expiresAt: result.expiresAt, message: "1 mois Premium offert !" }
         : { success: true, status: "rewarded", filleulRewarded: false, expiresAt: null, message: "Code enregistré : votre abonnement actuel est conservé." };
     }
-    // Refus (même foyer apparu entre-temps) : le code est consommé, sans mois.
-    if (result.status === "refused") {
+    // Refus (même foyer apparu entre-temps) : aucun mois ; le code est libéré
+    // (retryable) sauf après plusieurs refus de ce type.
+    if (result.status === "refused" || result.status === "refused_retryable") {
+      const retryable = result.status === "refused_retryable";
       return {
         success: true,
         status: "refused",
         reason: result.reason,
+        retryable,
         filleulRewarded: false,
         expiresAt: null,
         plannedAt: null,
-        message: "Code enregistré, sans mois offert : il vient d'un compte qui suit le même enfant que vous.",
+        message: retryable
+          ? "Pas de mois avec ce code : vous suivez le même enfant que la personne qui vous l'a envoyé. Vous pouvez saisir le code d'une autre famille."
+          : "Pas de mois avec ce code : vous suivez le même enfant que la personne qui vous l'a envoyé.",
       };
     }
     // Pas encore d'enfant à la saisie : l'app le rappelle dès maintenant.

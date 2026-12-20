@@ -21,6 +21,9 @@ const USER_DATA_BY_FIELD = [
   ["referrals", "parrainUid"],
   ["referrals", "filleulUid"],
   ["referral_codes", "uid"],
+  // Dossiers archivés après un refus « même foyer » (code libéré).
+  ["referral_history", "parrainUid"],
+  ["referral_history", "filleulUid"],
   ["childDeletionRequests", "requestedBy"],
   ["pending_assemblyai_deletes", "userId"],
   ["voice_transcribe_cache", "uid"],

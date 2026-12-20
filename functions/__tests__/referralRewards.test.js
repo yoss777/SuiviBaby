@@ -534,11 +534,54 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     old("f"); old("p");
     const stats = await runReferralRewards(admin.firestore(), T);
     expect(stats).toMatchObject({ refused: 1, rewarded: 0 });
-    expect(docs.get("referrals/f")).toMatchObject({ status: "refused", refusedReason: "same-household" });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "refused_retryable", refusedReason: "same-household" });
     expect(docs.get("referrals/f")).not.toHaveProperty("eligibleAt");
     expect(docs.has("subscriptions/f")).toBe(false);
     expect(docs.has("subscriptions/p")).toBe(false);
     expect(docs.has(`referral_daily/${day}`)).toBe(false);
+  });
+
+  it("frees the code after a same-household refusal: another family's code can be entered, the old record is archived", async () => {
+    const docs = memoryStore({
+      ...CODE,
+      "referral_codes/SAM-CCCC-DDDD": { uid: "other" },
+      ...shared("parrain", "filleul", "later", "contributor"),
+      ...kid("filleul", "own"),
+      "referrals/filleul": pending("parrain", Date.now() - HOUR, { filleulUid: "filleul" }),
+      "user_promos/filleul": { referredBy: "parrain", referredAt: ts(Date.now() - DAY) },
+    });
+    account("filleul", 3 * DAY);
+    account("parrain", 30 * DAY);
+    account("other", 30 * DAY);
+    await runReferralRewards(admin.firestore(), Date.now());
+    expect(docs.get("referrals/filleul").status).toBe("refused_retryable");
+    expect(docs.get("user_promos/filleul")).not.toHaveProperty("referredBy");
+
+    // Same code again: still the same household, refused at entry.
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ details: { reason: "same-household" } });
+    // Another family's code: accepted and paid; the refused record is kept in referral_history.
+    await expect(redeem("filleul", "SAM-CCCC-DDDD")).resolves.toMatchObject({ status: "rewarded", filleulRewarded: true });
+    expect(docs.get("referrals/filleul")).toMatchObject({ parrainUid: "other", status: "rewarded", retryableRefusals: 1 });
+    const history = [...docs.entries()].filter(([path]) => path.startsWith("referral_history/"));
+    expect(history).toHaveLength(1);
+    expect(history[0][1]).toMatchObject({ parrainUid: "parrain", filleulUid: "filleul", status: "refused_retryable" });
+    expect(history[0][1].archivedAt).toBeDefined();
+  });
+
+  it("keeps the code consumed after the third same-household refusal, and for expiry, fraud review or payout", async () => {
+    const docs = memoryStore({ ...shared("p", "f", "later", "admin"), "referrals/f": pending("p", T - HOUR, { retryableRefusals: 2 }), "user_promos/f": { referredBy: "p" } });
+    old("f"); old("p");
+    await runReferralRewards(admin.firestore(), T);
+    expect(docs.get("referrals/f").status).toBe("refused");
+    expect(docs.get("user_promos/f").referredBy).toBe("p");
+
+    for (const status of ["expired", "rewarded", "refused"]) {
+      memoryStore({ ...CODE, ...kid("filleul"), "referrals/filleul": { status, parrainUid: "x", filleulUid: "filleul" } });
+      account("filleul", 3 * DAY);
+      await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toThrow("deja utilise");
+    }
+    memoryStore({ ...CODE, ...kid("filleul"), "referrals/filleul": pending("x", Date.now() + DAY, { hold: "fraud-review", filleulUid: "filleul" }) });
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toThrow("deja utilise");
   });
 
   it("holds the month until the referred account follows a child, then pays it", async () => {

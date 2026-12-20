@@ -328,22 +328,40 @@ async function cancelPendingReferral(db, filleulUid) {
   });
 }
 
+// Refus « même foyer » au versement qui libèrent le code (décision du
+// 20/12) : au-delà, le refus est définitif (le compte a déjà essayé 3 codes).
+const MAX_RETRYABLE_REFUSALS = 3;
+
 /**
- * Parrainage refusé avant versement (deux comptes du même foyer) : aucun
- * mois, le code reste consommé. Sort de la file.
+ * Parrainage refusé avant versement parce que les deux comptes suivent le
+ * même enfant : aucun mois. Ce n'est ni une fraude ni une faute (le filleul a
+ * pu simplement inviter son parrain) : le dossier passe en
+ * « refused_retryable », gardé pour l'audit, et le code est libéré (referredBy
+ * effacé) pour qu'un autre code puisse être saisi (validateReferralCode
+ * archive alors ce dossier dans referral_history). Après
+ * MAX_RETRYABLE_REFUSALS refus de ce type, le refus est définitif (« refused »).
+ * Sort de la file dans les deux cas.
  */
 async function refuseReferral(db, filleulUid, nowMs, reason) {
   return db.runTransaction(async (tx) => {
     const ref = db.doc(`referrals/${filleulUid}`);
     const snap = await tx.get(ref);
     if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
+    const previousRefusals = Number(snap.data()?.retryableRefusals) || 0;
+    const retryable = reason === "same-household" && previousRefusals + 1 < MAX_RETRYABLE_REFUSALS;
     tx.update(ref, {
-      status: "refused",
+      status: retryable ? "refused_retryable" : "refused",
       refusedReason: reason,
       refusedAt: admin.firestore.Timestamp.fromMillis(nowMs),
       eligibleAt: admin.firestore.FieldValue.delete(),
     });
-    return { status: "refused", reason };
+    if (retryable) {
+      tx.set(db.doc(`user_promos/${filleulUid}`), {
+        referredBy: admin.firestore.FieldValue.delete(),
+        referredAt: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
+    }
+    return { status: retryable ? "refused_retryable" : "refused", reason };
   });
 }
 
@@ -523,7 +541,7 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
   const followed = await followedChildren(db, filleulUid);
   if (await sharesAChild(db, filleulUid, parrainUid, followed)) {
     const refused = await refuseReferral(db, filleulUid, nowMs, "same-household");
-    if (refused.status === "refused") {
+    if (refused.status === "refused" || refused.status === "refused_retryable") {
       console.warn(`referralRewards: REFUSED same household, filleul=${filleulUid} parrain=${parrainUid}`);
     }
     return refused;
@@ -559,7 +577,7 @@ async function runReferralRewards(db, nowMs) {
       const result = await grantDueReferral(db, filleulUid, nowMs, config);
       if (result.status === "rewarded" && result.paidNow) stats.rewarded += 1;
       else if (result.status === "cancelled") stats.cancelled += 1;
-      else if (result.status === "refused") stats.refused += 1;
+      else if (result.status === "refused" || result.status === "refused_retryable") stats.refused += 1;
       else if (result.status === "expired") stats.expired += 1;
       else if (result.reason === "no-child") stats.waitingChild += 1;
       else if (result.reason === "parrain-daily-cap") stats.parrainCapped += 1;
@@ -609,6 +627,7 @@ const processReferralRewards = onSchedule(
 
 module.exports = {
   JOB_BATCH_LIMIT,
+  MAX_RETRYABLE_REFUSALS,
   REFERRAL_DAILY_ALERT_AT,
   REFERRAL_CHILD_MAX_WAIT_MS,
   REFERRAL_DAILY_CAP,
