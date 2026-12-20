@@ -218,7 +218,7 @@ const NOT_PURGED_BY_UID = {
   adminAuditLog: "kept on purpose: investigation trail of admin actions",
   withdrawalRequests: "consumer withdrawal requests from the website (no uid, keyed by request number): kept as proof of the contract, erased by TTL (expireAt) after 5 years",
   revenuecat_webhook_events: "event ids only, no personal data; TTL 30 days",
-  referral_daily: "global daily counter of referral rewards (count + alert marker), keyed by UTC day: no personal data, server-only",
+  referral_daily: "global daily counter of referral rewards (count + alert marker), keyed by UTC day, server-only; its sub-collection parrains/{uid} (per-referrer count of the day, pseudonymous uid) is erased by TTL (expireAt) 2 days later, so it needs no purge",
   widget_fanout: "widget send coalescing marker per child (token, time, expireAt): no personal data, server-only, deleted with the child (deleteChildDataBatched) and by TTL within 24 h",
   deleted_idem: "tombstones of deleted idempotent events: hashed id + deletedAt only, no personal data (server-only, denied by firestore.rules)",
   app_config: "shared configuration",
@@ -287,9 +287,42 @@ describe("purge — parrainage en attente du parrain supprimé", () => {
       ...seed(),
       "referrals/filleulX": { parrainUid: UID, filleulUid: "filleulX", status: "pending", eligibleAt: 1 },
       "referrals/filleulY": { parrainUid: UID, filleulUid: "filleulY", status: "rewarded" },
+      "referrals/filleulZ": { parrainUid: UID, filleulUid: "filleulZ", status: "refused_retryable", retryableRefusals: 2 },
     });
     await fns.processScheduledDeletions();
+    // Le compteur de refus « même foyer » du filleul survit à la suppression du parrain.
+    expect(docs.get("referrals/filleulZ")).toMatchObject({ parrainUid: DELETED_USER_ID, status: "refused_retryable", retryableRefusals: 2 });
     expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: DELETED_USER_ID, filleulUid: "filleulX", status: "pending" });
     expect(docs.has("referrals/filleulY")).toBe(false);
+  });
+
+  it("does not anonymise a record replaced by a new entry between the query and the write", async () => {
+    const docs = memoryStore({
+      ...seed(),
+      "referrals/filleulX": { parrainUid: UID, filleulUid: "filleulX", status: "refused_retryable", retryableRefusals: 1 },
+    });
+    const db = adminMod.firestore();
+    const orig = db.collection.getMockImplementation();
+    let raced = false;
+    db.collection.mockImplementation((name) => {
+      const q = orig(name);
+      if (name !== "referrals") return q;
+      const { where, get } = q;
+      let byStatus = false;
+      q.where = (f, op, v) => { if (f === "status") byStatus = true; return where(f, op, v); };
+      q.get = async () => {
+        const result = await get();
+        if (byStatus && !raced && result.size > 0) {
+          raced = true;
+          // Le filleul saisit le code d'une autre famille entre-temps.
+          docs.set("referrals/filleulX", { parrainUid: "other", filleulUid: "filleulX", status: "pending", retryableRefusals: 2 });
+        }
+        return result;
+      };
+      return q;
+    });
+    await fns.processScheduledDeletions();
+    expect(raced).toBe(true);
+    expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: "other", status: "pending", retryableRefusals: 2 });
   });
 });
