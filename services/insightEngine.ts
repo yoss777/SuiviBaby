@@ -20,6 +20,7 @@ import {
 
 interface EventData {
   id: string;
+  idempotencyKey?: string;
   type: EventType;
   date: Date;
   // Sommeil-specific
@@ -56,6 +57,7 @@ interface InsightParams {
    * dépend pas du réglage « insights »). Par défaut : true.
    */
   includeHealth?: boolean;
+  dismissedInsightIds?: ReadonlySet<string>;
 }
 
 // ============================================
@@ -382,6 +384,22 @@ function sommeilInsights(
 
 const OFF_BED_NAP_REMINDER_COUNT = 3;
 
+// Empreinte de comparaison locale. La clé de création survit au remplacement
+// de l'id provisoire par l'id Firestore. Ne pas écrire la mesure en clair
+// dans la liste des cartes masquées, ni dépendre de l'heure du rendu.
+function temperatureInsightId(event: EventData, alert: TemperatureAlert): string {
+  const key = JSON.stringify([
+    event.idempotencyKey || event.id, event.date.getTime(), event.valeur, alert.level,
+  ]);
+  let a = 0x811c9dc5;
+  let b = 5381;
+  for (let i = 0; i < key.length; i++) {
+    a = Math.imul(a ^ key.charCodeAt(i), 16777619);
+    b = Math.imul(b, 33) ^ key.charCodeAt(i);
+  }
+  return `insight_t_${(a >>> 0).toString(36)}_${(b >>> 0).toString(36)}`;
+}
+
 /**
  * Alerte de température des 7 derniers jours : l'âge de l'enfant pris en compte
  * est celui AU MOMENT de la mesure (utils/temperatureAlert.ts). On garde la plus
@@ -393,8 +411,9 @@ function temperatureAlertInsights(
   name: string,
   now: Date,
   birthDate?: BirthDateInput,
+  dismissedInsightIds?: ReadonlySet<string>,
 ): Insight[] {
-  let worst: { alert: TemperatureAlert; valeur: number } | null = null;
+  let worst: { id: string; alert: TemperatureAlert; valeur: number } | null = null;
   for (const e of filterByType(filterByDays(events, 7, now), "temperature")) {
     if (typeof e.valeur !== "number") continue;
     const alert = getTemperatureAlert({
@@ -403,18 +422,21 @@ function temperatureAlertInsights(
       measuredAt: e.date,
     });
     if (!alert) continue;
+    const id = temperatureInsightId(e, alert);
+    // Une mesure déjà masquée ne doit pas occulter une nouvelle mesure.
+    if (alert.dismissible && dismissedInsightIds?.has(id)) continue;
     const better =
       !worst ||
       ALERT_SEVERITY[alert.level] > ALERT_SEVERITY[worst.alert.level] ||
       (ALERT_SEVERITY[alert.level] === ALERT_SEVERITY[worst.alert.level] &&
         Math.abs(e.valeur - 37) > Math.abs(worst.valeur - 37));
-    if (better) worst = { alert, valeur: e.valeur };
+    if (better) worst = { id, alert, valeur: e.valeur };
   }
   if (!worst) return [];
   const { alert } = worst;
   return [
     {
-      id: nextId(),
+      id: worst.id,
       type: "warning",
       icon: alert.level === "hypothermie" ? "temperature-low" : "temperature-high",
       title:
@@ -441,7 +463,7 @@ function normalizeEvents(events: EventData[]): EventData[] {
 export function generateHealthAlertInsights(params: InsightParams): Insight[] {
   const { events, babyName, birthDate, now = new Date() } = params;
   insightCounter = 0;
-  return temperatureAlertInsights(normalizeEvents(events), babyName, now, birthDate);
+  return temperatureAlertInsights(normalizeEvents(events), babyName, now, birthDate, params.dismissedInsightIds);
 }
 
 function santeInsights(
@@ -595,7 +617,7 @@ export function generateInsights(params: InsightParams): Insight[] {
   const allInsights: Insight[] = [
     ...alimentationInsights(normalizedEvents, babyName, ageMonths, now),
     ...sommeilInsights(normalizedEvents, babyName, ageMonths, now),
-    ...(includeHealth ? temperatureAlertInsights(normalizedEvents, babyName, now, birthDate) : []),
+    ...(includeHealth ? temperatureAlertInsights(normalizedEvents, babyName, now, birthDate, params.dismissedInsightIds) : []),
     ...santeInsights(normalizedEvents, babyName, ageMonths, now),
     ...developpementInsights(normalizedEvents, babyName, ageMonths, now),
   ];

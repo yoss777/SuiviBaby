@@ -29,6 +29,7 @@ import { DEFAULT_USER_CONTENT } from "@/types/content";
 interface SmartContentParams {
   events: Array<{
     id: string;
+    idempotencyKey?: string;
     type: string;
     date: Date;
     quality?: string;
@@ -54,6 +55,7 @@ interface SmartContentParams {
   babyName: string;
   tipsEnabled: boolean; // From notification preferences
   insightsEnabled?: boolean;
+  dismissedInsightIds?: ReadonlySet<string>;
   correlationsEnabled?: boolean;
 }
 
@@ -91,7 +93,7 @@ const TIP_COOLDOWN_DAYS = 7; // Don't show the same tip again for 7 days
 export function computeEventsFingerprint(events: SmartContentParams["events"]): string {
   if (events.length === 0) return "";
   return events
-    .map((e) => `${e.id}|${e.type}|${e.valeur ?? ""}|${getDateTime(e.date)}|${getDateTime(e.updatedAt)}`)
+    .map((e) => `${e.id}|${e.idempotencyKey ?? ""}|${e.type}|${e.valeur ?? ""}|${getDateTime(e.date)}|${getDateTime(e.updatedAt)}`)
     .join(";");
 }
 
@@ -236,10 +238,11 @@ export function useSmartContent(params: SmartContentParams): SmartContentResult 
       babyName,
       ageMonths,
       birthDate: babyBirthDate,
+      dismissedInsightIds: params.dismissedInsightIds,
     });
     // `events` est couvert par l'empreinte.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventsFingerprint, babyName, ageMonths, babyBirthDate]);
+  }, [eventsFingerprint, babyName, ageMonths, babyBirthDate, params.dismissedInsightIds]);
 
   // Autres insights : toujours soumis au réglage et à la date de naissance.
   const otherInsights = useMemo(() => {

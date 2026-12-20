@@ -29,7 +29,8 @@ interface StaggeredCardProps {
 
 interface HomeSmartContentProps {
   smartContent: SmartContent;
-  dismissedInsightIds: Set<string>;
+  /** Pendant la lecture locale, seules les alertes non masquables sont affichées. */
+  dismissedInsightIds?: ReadonlySet<string>;
   hasAnyTodayData: boolean;
   activeChildBirthDate: BirthDateInput;
   onOpenInsightTip: (tipId: string) => void;
@@ -60,7 +61,7 @@ export function HomeSmartContent({
           .filter((ins) =>
             ins.dismissible === false
               ? true
-              : hasAnyTodayData && !dismissedInsightIds.has(ins.id),
+              : hasAnyTodayData && dismissedInsightIds && !dismissedInsightIds.has(ins.id),
           )
           .map((insight) => (
             <StaggeredCard key={insight.id}>
@@ -78,7 +79,7 @@ export function HomeSmartContent({
           ))}
 
       {/* Cross-data correlations */}
-      {hasAnyTodayData &&
+      {hasAnyTodayData && dismissedInsightIds &&
         smartContent.correlations
           .filter((corr) => !dismissedInsightIds.has(corr.id))
           .map((corr) => (
