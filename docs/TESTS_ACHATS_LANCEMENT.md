@@ -37,10 +37,13 @@ installée depuis TestFlight (iPhone) et la piste de test Play (Android), jamais
 **B2 sur iPhone.** Le remboursement se teste en Sandbox, mais seulement par une demande faite depuis l'app avec
 l'API StoreKit `beginRefundRequest` (RevenueCat : `beginRefundRequestForActiveEntitlement`). La feuille de
 demande s'ouvre et le résultat (accepté ou refusé) remonte à RevenueCat, puis au webhook. **L'app n'appelle pas
-cette API aujourd'hui** : à trancher par Yoss avant le 06/01 :
-- soit un bouton réservé aux builds de test (TestFlight), sans effet dans la version publiée ;
-- soit B2 validé sur le Samsung seulement : le traitement serveur est le même pour les deux stores
-  (`functions/src/billing/revenuecat.js`, `cancel_reason: CUSTOMER_SUPPORT`, couvert par les tests du webhook).
+cette API aujourd'hui.
+
+**Décision de Yoss (20/12) pour la 1.0.39** : B2 validé sur le Samsung, complété par les tests automatisés du
+serveur (traitement commun aux deux stores : `functions/src/billing/revenuecat.js`,
+`cancel_reason: CUSTOMER_SUPPORT`). Pas de bouton réservé à TestFlight.
+**Reste à valider : le remboursement iOS de bout en bout** (demande Apple → RevenueCat → webhook → retour au
+gratuit). Le traitement serveur est couvert, pas l'intégration avec Apple.
 
 ## C. Comptes et restauration
 
