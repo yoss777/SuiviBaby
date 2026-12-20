@@ -1858,14 +1858,25 @@ describe("user_promos referral fields (audit A2)", () => {
     const db = authedFirestore(ALICE_UID);
     await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralCode: "SAM-BOBB-0000" }));
     await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralCount: 50 }));
+    // Compteur de mois versés au parrain (plafond de 10) : serveur uniquement.
+    await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralRewardsGranted: -100 }));
   });
 
   test("a new promo document cannot carry referral fields", async () => {
     const db = authedFirestore(CHARLIE_UID);
     await assertFails(setDoc(doc(db, "user_promos", CHARLIE_UID), { referralCode: "SAM-ALIC-E123" }));
+    await assertFails(setDoc(doc(db, "user_promos", CHARLIE_UID), { referralRewardsGranted: -100 }));
     await assertSucceeds(
       setDoc(doc(db, "user_promos", CHARLIE_UID), { seenPromos: [], referralCount: 0, referralRewards: [] })
     );
+  });
+
+  test("referrals and the daily referral counter are server-only", async () => {
+    const db = authedFirestore(ALICE_UID);
+    await assertFails(getDoc(doc(db, "referrals", ALICE_UID)));
+    await assertFails(setDoc(doc(db, "referrals", ALICE_UID), { status: "rewarded" }));
+    await assertFails(getDoc(doc(db, "referral_daily", "2026-12-20")));
+    await assertFails(setDoc(doc(db, "referral_daily", "2026-12-20"), { granted: 0 }));
   });
 
   test("referral_codes is server-only", async () => {

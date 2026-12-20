@@ -381,6 +381,23 @@
   "photoRefToPath": {
     "nonTrigger": "function"
   },
+  "processReferralRewards": {
+    "timeoutSeconds": 300,
+    "platform": "gcfv2",
+    "region": [
+      "europe-west1"
+    ],
+    "secretEnvironmentVariables": [
+      {
+        "key": "RESEND_API_KEY"
+      }
+    ],
+    "labels": {},
+    "scheduleTrigger": {
+      "schedule": "every 60 minutes",
+      "retryConfig": {}
+    }
+  },
   "processScheduledDeletions": {
     "availableMemoryMb": 512,
     "timeoutSeconds": 540,

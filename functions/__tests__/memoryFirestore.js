@@ -85,6 +85,13 @@ function memoryStore(initial, { txRetries = 0, beforeRetry } = {}) {
       orderBy: (f, dir = "asc") => { orders.push([f, dir]); return q; },
       startAfter: (snap) => { after = snap.ref.path; return q; },
       doc: (id) => ref(`${collPath}/${id ?? `auto${(nextId += 1)}`}`),
+      // Agrégat count() : même filtre que get().
+      count: () => ({
+        get: async () => {
+          const { size } = await q.get();
+          return { data: () => ({ count: size }) };
+        },
+      }),
       add: async (data) => {
         const r = ref(`${collPath}/auto${(nextId += 1)}`);
         await r.set(data);

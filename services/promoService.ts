@@ -284,22 +284,49 @@ export function formatRewardEnd(expiresAt: string | null): string | null {
 }
 
 export interface ReferralRedeemResult {
-  /** false: the account already has unlimited access, nothing was added. */
-  rewarded: boolean;
-  /** ISO date of the end of the free month, when rewarded. */
+  /**
+   * rewarded: the month is active now. kept: the account already has
+   * unlimited access, nothing was added. pending: the code is taken, the
+   * month starts once the account is 24 h old (or the next day if the daily
+   * limit is reached).
+   */
+  outcome: "rewarded" | "kept" | "pending";
+  /** ISO end of the free month, when rewarded. */
   expiresAt: string | null;
+  /** ISO time from which the pending month is planned. */
+  plannedAt: string | null;
 }
 
 /**
- * Use someone's referral code: one month of Premium for this account (the
- * server checks the code, the verified e-mail and that it is the first one).
+ * "21 décembre" : jour local prévu pour le mois en attente. null si la date
+ * manque, est illisible ou déjà passée (l'écran dit alors « prochainement »).
+ * Pas d'heure : la tâche passe toutes les heures et le plafond du jour peut
+ * décaler le versement.
+ */
+export function formatPlannedAt(plannedAt: string | null, nowMs: number = Date.now()): string | null {
+  if (!plannedAt) return null;
+  const date = new Date(plannedAt);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= nowMs) return null;
+  return date.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+}
+
+/**
+ * Use someone's referral code: one month of Premium for this account, given
+ * once the account is 24 h old (the server checks the code, the verified
+ * e-mail and that it is the first one).
  * Errors come back as short French messages for the screen.
  */
 export async function redeemReferralCode(code: string): Promise<ReferralRedeemResult> {
   try {
     const call = httpsCallable<
       { referralCode: string },
-      { success?: boolean; filleulRewarded?: boolean; expiresAt?: string | null }
+      {
+        success?: boolean;
+        status?: "rewarded" | "pending";
+        filleulRewarded?: boolean;
+        expiresAt?: string | null;
+        plannedAt?: string | null;
+      }
     >(functions, "validateReferralCode");
     const { data } = await call({ referralCode: normalizeReferralCodeInput(code) });
     if (data?.success !== true) {
@@ -310,9 +337,16 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       });
       throw Object.assign(new Error(GENERIC_REFERRAL_ERROR), { mapped: true });
     }
+    if (data.status === "pending") {
+      return { outcome: "pending", expiresAt: null, plannedAt: data.plannedAt ?? null };
+    }
     // Servers before #206 answered without filleulRewarded: they always rewarded.
     const rewarded = data.filleulRewarded !== false;
-    return { rewarded, expiresAt: rewarded ? (data.expiresAt ?? null) : null };
+    return {
+      outcome: rewarded ? "rewarded" : "kept",
+      expiresAt: rewarded ? (data.expiresAt ?? null) : null,
+      plannedAt: null,
+    };
   } catch (caught: unknown) {
     if ((caught as { mapped?: boolean })?.mapped) throw caught;
     if (isEmailNotVerifiedError(caught)) throw createEmailNotVerifiedError();

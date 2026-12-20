@@ -58,6 +58,7 @@ exports.computeConversionMetricsWeekly = billingConversion.computeConversionMetr
 const billingReferral = require("./src/billing/referral");
 exports.ensureReferralCode = billingReferral.ensureReferralCode;
 exports.validateReferralCode = billingReferral.validateReferralCode;
+exports.processReferralRewards = require("./src/billing/referralRewards").processReferralRewards;
 
 const deletionConsent = require("./src/deletion/consent");
 exports.recordHealthConsent = deletionConsent.recordHealthConsent;
