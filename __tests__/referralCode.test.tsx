@@ -3,6 +3,8 @@
 // et écran (déjà parrainé, succès avec date de fin, abonnement conservé).
 const mockCallable = jest.fn();
 const mockGetDoc = jest.fn();
+// app_config/referral : ouvert par défaut dans ces tests (l'écran le relit).
+let mockReferralConfig: () => Promise<unknown>;
 const mockBack = jest.fn();
 const mockShowAlert = jest.fn();
 let mockParams: Record<string, string> = {};
@@ -19,7 +21,7 @@ jest.mock("firebase/firestore", () => ({
   arrayUnion: jest.fn(),
   collection: jest.fn(),
   doc: (_db: unknown, ...path: string[]) => path.join("/"),
-  getDoc: (ref: string) => mockGetDoc(ref),
+  getDoc: (ref: string) => (ref === "app_config/referral" ? mockReferralConfig() : mockGetDoc(ref)),
   getDocs: jest.fn(),
   limit: jest.fn(),
   query: jest.fn(),
@@ -47,7 +49,11 @@ jest.mock("@/contexts/ModalContext", () => ({
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import React from "react";
 
-import ReferralCodeScreen, { REFUSAL_FINAL_TEXT, REFUSAL_RETRY_TEXT } from "@/app/settings/referral-code";
+import ReferralCodeScreen, {
+  REFERRAL_UNAVAILABLE_TEXT,
+  REFUSAL_FINAL_TEXT,
+  REFUSAL_RETRY_TEXT,
+} from "@/app/settings/referral-code";
 import {
   REFERRAL_ALREADY_USED,
   formatPlannedAt,
@@ -70,6 +76,7 @@ beforeEach(() => {
   mockShowAlert.mockReset();
   mockParams = {};
   mockGetDoc.mockResolvedValue(snap({}));
+  mockReferralConfig = () => Promise.resolve(snap({ showInApp: true, acceptCodes: true }));
 });
 
 describe("referral code service", () => {
@@ -155,7 +162,7 @@ describe("referral code service", () => {
     mockCallable.mockRejectedValueOnce(fnError("functions/failed-precondition", { details: { reason: "same-household" } }));
     await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("même enfant que vous");
     mockCallable.mockRejectedValueOnce(fnError("functions/failed-precondition", { details: { reason: "program-closed" } }));
-    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'accepte plus de nouveaux codes");
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'est pas disponible pour le moment");
   });
 
   it("formats the planned day in French, nothing for a past or unreadable date", () => {
@@ -205,6 +212,17 @@ describe("referral code screen", () => {
     render(<ReferralCodeScreen />);
     expect(await screen.findByText("Code déjà utilisé")).toBeTruthy();
     expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+  });
+
+  it("shows no form when the referral is closed or the switch unreadable (direct link)", async () => {
+    for (const config of [() => Promise.resolve(snap({ showInApp: false, acceptCodes: false })), () => Promise.reject(new Error("offline"))]) {
+      mockReferralConfig = config;
+      const view = render(<ReferralCodeScreen />);
+      expect(await screen.findByText("Parrainage indisponible")).toBeTruthy();
+      expect(screen.getByText(REFERRAL_UNAVAILABLE_TEXT)).toBeTruthy();
+      expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+      view.unmount();
+    }
   });
 
   it("explains a refusal decided at payout and lets another family's code be entered", async () => {
@@ -427,14 +445,29 @@ describe("referral switch and visibility", () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { parseReferralAppConfig, hasPaidPremiumAccess, hasRecordedAnEvent } = require("@/services/promoService");
 
-  it("shows everything by default, hides per platform or when codes are closed", () => {
-    expect(parseReferralAppConfig(null, "ios")).toEqual({ showInApp: true, entryVisible: true });
-    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
-    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
+  it("hides everything unless explicitly opened, and per platform", () => {
+    const { DEFAULT_REFERRAL_APP_CONFIG } = require("@/services/promoService");
+    expect(DEFAULT_REFERRAL_APP_CONFIG).toEqual({ showInApp: false, entryVisible: false });
+    expect(parseReferralAppConfig(null, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    expect(parseReferralAppConfig({}, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    const open = { showInApp: true, acceptCodes: true };
+    expect(parseReferralAppConfig(open, "ios")).toEqual({ showInApp: true, entryVisible: true });
+    expect(parseReferralAppConfig({ ...open, entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
+    expect(parseReferralAppConfig({ ...open, entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
     expect(parseReferralAppConfig({ acceptCodes: false, showInApp: false }, "android")).toEqual({ showInApp: false, entryVisible: false });
-    // Like the server: a non-boolean acceptCodes closes the entry (the server would refuse).
-    expect(parseReferralAppConfig({ acceptCodes: "false" }, "android").entryVisible).toBe(false);
-    expect(parseReferralAppConfig({ showInApp: "no" }, "android").showInApp).toBe(true);
+    // The card invites to share a code: hidden when codes are refused, and the entry follows the card.
+    expect(parseReferralAppConfig({ showInApp: true, acceptCodes: false }, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    expect(parseReferralAppConfig({ showInApp: false, acceptCodes: true }, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    // A non-boolean value never opens anything.
+    expect(parseReferralAppConfig({ acceptCodes: "true", showInApp: "yes" }, "android")).toEqual({ showInApp: false, entryVisible: false });
+  });
+
+  it("hides the referral when the switch cannot be read", async () => {
+    const { getReferralAppConfig } = require("@/services/promoService");
+    mockReferralConfig = () => Promise.reject(new Error("offline"));
+    await expect(getReferralAppConfig("ios")).resolves.toEqual({ showInApp: false, entryVisible: false });
+    mockReferralConfig = () => Promise.resolve(snap(undefined));
+    await expect(getReferralAppConfig("ios")).resolves.toEqual({ showInApp: false, entryVisible: false });
   });
 
   it("counts subscriptions, trials, lifetime and grandfathered as paid access, not a referral month", () => {

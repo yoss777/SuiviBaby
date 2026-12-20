@@ -9,6 +9,7 @@ import {
   REFERRAL_CODE_MIN_LENGTH,
   formatPlannedAt,
   formatRewardEnd,
+  getReferralAppConfig,
   readReferralEntryStatus,
   type ReferralRefusal,
   isReferralAlreadyUsedError,
@@ -41,6 +42,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 type ScreenState =
   | { kind: "checking" }
   | { kind: "form"; refusal?: ReferralRefusal }
+  | { kind: "unavailable" }
   | { kind: "alreadyUsed"; refusal?: ReferralRefusal }
   | { kind: "done"; result: ReferralRedeemResult };
 
@@ -49,6 +51,9 @@ export const REFUSAL_RETRY_TEXT =
   "Votre code précédent n'a pas donné de mois : vous suivez maintenant le même enfant que la personne qui vous l'a donné. Vous pouvez saisir le code d'une autre famille. Après trois refus de ce type, aucun autre code ne peut être saisi.";
 export const REFUSAL_FINAL_TEXT =
   "Votre dernier code n'a pas donné de mois : vous suivez le même enfant que la personne qui vous l'a donné. C'est le troisième refus de ce type : aucun autre code ne peut être saisi.";
+
+export const REFERRAL_UNAVAILABLE_TEXT =
+  "Le parrainage n'est pas disponible pour le moment. Vous pourrez saisir un code dès qu'il sera ouvert.";
 
 const FORMAT_HINT = `Le code doit contenir au moins ${REFERRAL_CODE_MIN_LENGTH} caractères (lettres, chiffres, tirets).`;
 
@@ -135,7 +140,9 @@ export default function ReferralCodeScreen() {
 
   useEffect(() => {
     mounted.current = true;
-    readReferralEntryStatus().then((status) => {
+    // L'écran peut s'ouvrir par un lien direct : il relit lui-même
+    // l'interrupteur (masqué par défaut si illisible).
+    Promise.all([readReferralEntryStatus(), getReferralAppConfig(Platform.OS)]).then(([status, config]) => {
       if (!mounted.current) return;
       // null (lecture impossible) : on montre le formulaire, le serveur tranche.
       // Ne remplace que l'état de chargement (jamais un résultat déjà affiché).
@@ -145,7 +152,9 @@ export default function ReferralCodeScreen() {
         prev.kind === "checking"
           ? status?.used
             ? { kind: "alreadyUsed", refusal: refusal && !refusal.canRetry ? refusal : undefined }
-            : { kind: "form", refusal: refusal?.canRetry ? refusal : undefined }
+            : !config.entryVisible
+              ? { kind: "unavailable" }
+              : { kind: "form", refusal: refusal?.canRetry ? refusal : undefined }
           : prev,
       );
     });
@@ -156,7 +165,7 @@ export default function ReferralCodeScreen() {
 
   // Le focus du lecteur d'écran suit la carte qui remplace le formulaire.
   useEffect(() => {
-    if (state.kind !== "done" && state.kind !== "alreadyUsed") return;
+    if (state.kind !== "done" && state.kind !== "alreadyUsed" && state.kind !== "unavailable") return;
     const node = findNodeHandle(resultTitleRef.current);
     if (node) AccessibilityInfo.setAccessibilityFocus(node);
   }, [state.kind]);
@@ -214,6 +223,33 @@ export default function ReferralCodeScreen() {
           accessibilityState={{ busy: true }}
         >
           <ActivityIndicator color={tint} />
+        </View>
+      );
+    }
+
+    if (state.kind === "unavailable") {
+      return (
+        <View style={cardStyle}>
+          <View style={styles.sectionHeader}>
+            <FontAwesome name="circle-info" size={20} color={nc.textLight} {...hiddenIcon} />
+            <Text
+              ref={resultTitleRef}
+              style={[styles.sectionTitle, { color: nc.textStrong }]}
+              accessibilityRole="header"
+            >
+              Parrainage indisponible
+            </Text>
+          </View>
+          <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
+            {REFERRAL_UNAVAILABLE_TEXT}
+          </Text>
+          <TouchableOpacity
+            style={[styles.secondaryButton, { borderColor: tint }]}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.secondaryButtonText, { color: tint }]}>Retour</Text>
+          </TouchableOpacity>
         </View>
       );
     }

@@ -164,9 +164,9 @@ export default function PremiumScreen() {
   const [selectedPlan, setSelectedPlan] = useState<"free" | "premium">(
     "premium",
   );
-  // Saisie d'un code masquable à distance (app_config/referral) ; visible
-  // par défaut et tant que la lecture n'a pas répondu.
-  const [referralEntryVisible, setReferralEntryVisible] = useState(true);
+  // Saisie d'un code ouverte à distance (app_config/referral) ; masquée par
+  // défaut, tant que la lecture n'a pas répondu et si elle échoue.
+  const [referralEntryVisible, setReferralEntryVisible] = useState(false);
   useEffect(() => {
     let active = true;
     getReferralAppConfig(Platform.OS).then((config) => {

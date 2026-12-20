@@ -16,6 +16,10 @@ Avant de soumettre :
 - créer le code de test et indiquer le compte de démonstration dans App Store Connect ;
 - ne jamais régler `entryVisible.ios` à `false` pendant l'examen. Un point d'entrée masqué pendant l'examen puis rouvert serait une fonction cachée (règle 2.3.1).
 
+## État au lancement (décision du 20/12)
+
+Le programme est fermé en production : `app_config/referral` contient `acceptCodes: false`, `payouts: false`, `showInApp: false`. Depuis la 1.0.39, l'app masque tout par défaut (document absent ou illisible, champ non booléen) : la carte et la saisie n'apparaissent que si `showInApp: true` et `acceptCodes: true`. Ouverture sur accord de Yoss seulement (réévaluation le 04/03/2027) ; la note d'examen Apple ne sert que si le parrainage est ouvert sur iOS.
+
 ## 2. Si Apple refuse au titre de la règle 3.1.1
 
 ### Effet immédiat, sans nouvelle version
