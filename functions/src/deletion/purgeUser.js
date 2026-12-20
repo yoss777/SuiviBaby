@@ -141,20 +141,25 @@ async function purgeUserData(db, uid) {
     requestedBy: DELETED_USER_ID,
     requestedByEmail: "",
   });
-  // Parrainages en attente où il est parrain : le mois promis au filleul est
-  // gardé, sans l'uid supprimé (sinon la purge par parrainUid les effacerait).
+  // Parrainages où il est parrain, gardés sans l'uid supprimé (sinon la purge
+  // par parrainUid les effacerait) :
+  // - en attente : le mois promis au filleul est gardé ;
+  // - refused_retryable : le compteur retryableRefusals du filleul survit
+  //   (sinon supprimer des comptes parrains contournerait la limite de 3).
   // (Deux égalités : pas d'index composite ; parrainUid change, la boucle finit.)
-  for (;;) {
-    const pending = await db.collection("referrals")
-      .where("parrainUid", "==", uid)
-      .where("status", "==", "pending")
-      .limit(BATCH_LIMIT)
-      .get();
-    if (pending.empty) break;
-    const batch = db.batch();
-    pending.docs.forEach((d) => batch.update(d.ref, { parrainUid: DELETED_USER_ID }));
-    await batch.commit();
-    if (pending.size < BATCH_LIMIT) break;
+  for (const status of ["pending", "refused_retryable"]) {
+    for (;;) {
+      const found = await db.collection("referrals")
+        .where("parrainUid", "==", uid)
+        .where("status", "==", status)
+        .limit(BATCH_LIMIT)
+        .get();
+      if (found.empty) break;
+      const batch = db.batch();
+      found.docs.forEach((d) => batch.update(d.ref, { parrainUid: DELETED_USER_ID }));
+      await batch.commit();
+      if (found.size < BATCH_LIMIT) break;
+    }
   }
   await Promise.all(
     USER_DATA_BY_FIELD.map(([collectionName, field]) =>

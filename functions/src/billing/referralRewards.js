@@ -213,7 +213,18 @@ function rewardDoc(nowMs, endMs) {
  * - { status: "pending", plannedAtMs, reason: "waiting" | "daily-cap" } ;
  * - { status: "missing" } ou { status: <statut déjà atteint> } : rien à faire.
  */
-async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) {
+/**
+ * Le dossier lu dans la transaction est-il celui que grantDueReferral a
+ * vérifié ? Un refus « même foyer » suivi d'une nouvelle saisie remplace le
+ * dossier (autre parrain) entre la lecture et la transaction : on ne paie ni
+ * ne refuse alors sur la foi de la vérification faite avec l'ancien parrain.
+ * expectedParrainUid undefined : pas de contrôle (appel direct, tests).
+ */
+function replacedSince(data, expectedParrainUid) {
+  return expectedParrainUid !== undefined && (data?.parrainUid ?? null) !== expectedParrainUid;
+}
+
+async function grantReferral(db, filleulUid, nowMs, { payParrain = true, expectedParrainUid } = {}) {
   const Timestamp = admin.firestore.Timestamp;
   return db.runTransaction(async (tx) => {
     const referralRef = db.doc(`referrals/${filleulUid}`);
@@ -222,6 +233,7 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) 
     const data = referral.data() || {};
     // Parrainages d'avant le versement différé : récompensés à la saisie.
     if (data.status !== "pending") return { status: data.status || "rewarded" };
+    if (replacedSince(data, expectedParrainUid)) return { status: "pending", reason: "replaced", plannedAtMs: null };
 
     const eligibleMs = data.eligibleAt?.toMillis?.();
     if (!Number.isFinite(eligibleMs)) return { status: "pending", reason: "waiting", plannedAtMs: null };
@@ -342,11 +354,12 @@ const MAX_RETRYABLE_REFUSALS = 3;
  * MAX_RETRYABLE_REFUSALS refus de ce type, le refus est définitif (« refused »).
  * Sort de la file dans les deux cas.
  */
-async function refuseReferral(db, filleulUid, nowMs, reason) {
+async function refuseReferral(db, filleulUid, nowMs, reason, { expectedParrainUid } = {}) {
   return db.runTransaction(async (tx) => {
     const ref = db.doc(`referrals/${filleulUid}`);
     const snap = await tx.get(ref);
     if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
+    if (replacedSince(snap.data(), expectedParrainUid)) return { status: "pending", reason: "replaced", plannedAtMs: null };
     const previousRefusals = Number(snap.data()?.retryableRefusals) || 0;
     const retryable = reason === "same-household" && previousRefusals + 1 < MAX_RETRYABLE_REFUSALS;
     tx.update(ref, {
@@ -540,7 +553,7 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
   }
   const followed = await followedChildren(db, filleulUid);
   if (await sharesAChild(db, filleulUid, parrainUid, followed)) {
-    const refused = await refuseReferral(db, filleulUid, nowMs, "same-household");
+    const refused = await refuseReferral(db, filleulUid, nowMs, "same-household", { expectedParrainUid: parrainUid });
     if (refused.status === "refused" || refused.status === "refused_retryable") {
       console.warn(`referralRewards: REFUSED same household, filleul=${filleulUid} parrain=${parrainUid}`);
     }
@@ -554,7 +567,7 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
     return held;
   }
   const parrain = await accountState(db, parrainUid);
-  return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active" });
+  return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active", expectedParrainUid: parrainUid });
 }
 
 /** Une exécution de la tâche : verse les parrainages échus, dans l'ordre. */
@@ -644,6 +657,7 @@ module.exports = {
   oneMonthAfter,
   processReferralRewards,
   referralConfig,
+  refuseReferral,
   runReferralRewards,
   sharesAChild,
   utcDay,

@@ -287,8 +287,11 @@ describe("purge — parrainage en attente du parrain supprimé", () => {
       ...seed(),
       "referrals/filleulX": { parrainUid: UID, filleulUid: "filleulX", status: "pending", eligibleAt: 1 },
       "referrals/filleulY": { parrainUid: UID, filleulUid: "filleulY", status: "rewarded" },
+      "referrals/filleulZ": { parrainUid: UID, filleulUid: "filleulZ", status: "refused_retryable", retryableRefusals: 2 },
     });
     await fns.processScheduledDeletions();
+    // Le compteur de refus « même foyer » du filleul survit à la suppression du parrain.
+    expect(docs.get("referrals/filleulZ")).toMatchObject({ parrainUid: DELETED_USER_ID, status: "refused_retryable", retryableRefusals: 2 });
     expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: DELETED_USER_ID, filleulUid: "filleulX", status: "pending" });
     expect(docs.has("referrals/filleulY")).toBe(false);
   });

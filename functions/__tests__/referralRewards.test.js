@@ -13,6 +13,7 @@ const {
   alertIfNearDailyCap,
   grantReferral,
   nextUtcDayStart,
+  refuseReferral,
   runReferralRewards,
   utcDay,
 } = require("../src/billing/referralRewards");
@@ -581,6 +582,29 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
       await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toThrow("deja utilise");
     }
     memoryStore({ ...CODE, ...kid("filleul"), "referrals/filleul": pending("x", Date.now() + DAY, { hold: "fraud-review", filleulUid: "filleul" }) });
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toThrow("deja utilise");
+  });
+
+  it("neither pays nor refuses a record replaced since the household check (other referrer)", async () => {
+    const docs = memoryStore({ "referrals/f": pending("other", T - HOUR) });
+    await expect(grantReferral(admin.firestore(), "f", T, { expectedParrainUid: "p" }))
+      .resolves.toMatchObject({ status: "pending", reason: "replaced" });
+    await expect(refuseReferral(admin.firestore(), "f", T, "same-household", { expectedParrainUid: "p" }))
+      .resolves.toMatchObject({ status: "pending", reason: "replaced" });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "pending", parrainUid: "other" });
+    expect(docs.has("subscriptions/f")).toBe(false);
+    // Même parrain : contrôle passé, versement normal.
+    await expect(grantReferral(admin.firestore(), "f", T, { expectedParrainUid: "other" }))
+      .resolves.toMatchObject({ status: "rewarded", filleulRewarded: true });
+  });
+
+  it("keeps the code consumed when a retryable refusal is under fraud review", async () => {
+    memoryStore({
+      ...CODE,
+      ...kid("filleul"),
+      "referrals/filleul": { status: "refused_retryable", parrainUid: "x", filleulUid: "filleul", hold: "fraud-review" },
+    });
+    account("filleul", 3 * DAY);
     await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toThrow("deja utilise");
   });
 

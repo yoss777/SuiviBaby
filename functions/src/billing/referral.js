@@ -154,9 +154,10 @@ const validateReferralCode = onCall(
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
       const used = await tx.get(referralRef);
       const filleulPromos = await tx.get(filleulPromosRef);
-      // Seul un refus « même foyer » libère le code (refuseReferral) ; fraude,
-      // expiration, versement ou refus définitif le gardent consommé.
-      const retry = used.exists && used.data()?.status === "refused_retryable";
+      // Seul un refus « même foyer » libère le code (refuseReferral) ; fraude
+      // (y compris un dossier sous vérification, champ hold), expiration,
+      // versement ou refus définitif le gardent consommé.
+      const retry = used.exists && used.data()?.status === "refused_retryable" && !used.data()?.hold;
       if ((used.exists && !retry) || filleulPromos.data()?.referredBy) {
         throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
       }
