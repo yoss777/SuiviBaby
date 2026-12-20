@@ -23,6 +23,8 @@ interface ReferralCardProps {
   referralCode: string;
   referralCount: number;
   onCopyCode: () => void;
+  /** Shown only while this account has not used someone's code. */
+  onEnterCode?: () => void;
   colorScheme?: "light" | "dark";
   transparent?: boolean;
 }
@@ -31,6 +33,7 @@ export const ReferralCard = memo(function ReferralCard({
   referralCode,
   referralCount,
   onCopyCode,
+  onEnterCode,
   colorScheme = "light",
   transparent = false,
 }: ReferralCardProps) {
@@ -166,12 +169,35 @@ export const ReferralCard = memo(function ReferralCard({
           </Text>
         </Pressable>
       </View>
+
+      {onEnterCode && (
+        <Pressable
+          style={({ pressed }) => [styles.enterCodeLink, pressedOpacity(pressed)]}
+          onPress={onEnterCode}
+          hitSlop={8}
+          accessibilityRole="link"
+        >
+          <Text style={[styles.enterCodeText, { color: tint }]}>
+            {"Vous avez reçu un code ? Saisissez-le"}
+          </Text>
+        </Pressable>
+      )}
       </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  enterCodeLink: {
+    marginTop: 6,
+    minHeight: 44,
+    justifyContent: "center",
+  },
+  enterCodeText: {
+    fontSize: 14,
+    fontWeight: "600",
+    textDecorationLine: "underline",
+  },
   card: {
     borderRadius: radius.md,
     borderWidth: 1,

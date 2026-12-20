@@ -56,6 +56,8 @@ export interface UserPromos {
   referralCode?: string;
   referralCount: number;
   referralRewards: string[]; // List of rewards claimed
+  /** Written by the server when this account used someone's code. */
+  referredBy?: string;
 }
 
 export const DEFAULT_USER_PROMOS: UserPromos = {

@@ -17,6 +17,7 @@ import {
 import { httpsCallable } from "@/config/callable";
 import { auth, db, functions } from "../config/firebase";
 import { captureServiceError } from "@/utils/errorReporting";
+import { createEmailNotVerifiedError, isEmailNotVerifiedError } from "@/utils/emailVerification";
 import type { Promotion, UserPromos } from "@/types/promo";
 import { DEFAULT_USER_PROMOS } from "@/types/promo";
 
@@ -229,6 +230,119 @@ async function ensureReferralCode(): Promise<string | null> {
     }
   })();
   return pendingReferralCode;
+}
+
+// Same format the server accepts (normalizeReferralCode + regex).
+export const REFERRAL_CODE_MIN_LENGTH = 4;
+export const REFERRAL_CODE_MAX_LENGTH = 20;
+
+/** Uppercase, keep only A-Z, 0-9 and "-": what the code field accepts. */
+export function normalizeReferralCodeInput(text: string): string {
+  return text.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, REFERRAL_CODE_MAX_LENGTH);
+}
+
+const REFERRAL_CODE_FORMAT = new RegExp(
+  `^[A-Z0-9-]{${REFERRAL_CODE_MIN_LENGTH},${REFERRAL_CODE_MAX_LENGTH}}$`,
+);
+
+export function isReferralCodeFormatValid(code: string): boolean {
+  return REFERRAL_CODE_FORMAT.test(code);
+}
+
+/**
+ * Has this account already used a referral code? Reads user_promos only,
+ * without creating the user's own code. null if it cannot be read: the
+ * server decides anyway.
+ */
+export async function hasUsedReferralCode(): Promise<boolean | null> {
+  try {
+    const snap = await getDoc(doc(db, "user_promos", getUserId()));
+    return Boolean(snap.exists() && snap.data()?.referredBy);
+  } catch (e) {
+    console.error("[promoService] hasUsedReferralCode error:", e);
+    captureServiceError(e, { service: "promo", operation: "hasUsedReferralCode" });
+    return null;
+  }
+}
+
+/** Error code thrown by redeemReferralCode when the account was referred. */
+export const REFERRAL_ALREADY_USED = "referral-already-used";
+
+/** True for the error redeemReferralCode throws when the account was already referred. */
+export function isReferralAlreadyUsedError(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === REFERRAL_ALREADY_USED;
+}
+
+const GENERIC_REFERRAL_ERROR = "Le code n'a pas pu être vérifié. Réessayez dans un instant.";
+
+/** "18 janvier 2027", or null for a missing / invalid date. */
+export function formatRewardEnd(expiresAt: string | null): string | null {
+  if (!expiresAt) return null;
+  const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+}
+
+export interface ReferralRedeemResult {
+  /** false: the account already has unlimited access, nothing was added. */
+  rewarded: boolean;
+  /** ISO date of the end of the free month, when rewarded. */
+  expiresAt: string | null;
+}
+
+/**
+ * Use someone's referral code: one month of Premium for this account (the
+ * server checks the code, the verified e-mail and that it is the first one).
+ * Errors come back as short French messages for the screen.
+ */
+export async function redeemReferralCode(code: string): Promise<ReferralRedeemResult> {
+  try {
+    const call = httpsCallable<
+      { referralCode: string },
+      { success?: boolean; filleulRewarded?: boolean; expiresAt?: string | null }
+    >(functions, "validateReferralCode");
+    const { data } = await call({ referralCode: normalizeReferralCodeInput(code) });
+    if (data?.success !== true) {
+      // Never announce a free month on an unexpected answer.
+      captureServiceError(new Error("validateReferralCode: unexpected response"), {
+        service: "promo",
+        operation: "redeemReferralCode",
+      });
+      throw Object.assign(new Error(GENERIC_REFERRAL_ERROR), { mapped: true });
+    }
+    // Servers before #206 answered without filleulRewarded: they always rewarded.
+    const rewarded = data.filleulRewarded !== false;
+    return { rewarded, expiresAt: rewarded ? (data.expiresAt ?? null) : null };
+  } catch (caught: unknown) {
+    if ((caught as { mapped?: boolean })?.mapped) throw caught;
+    if (isEmailNotVerifiedError(caught)) throw createEmailNotVerifiedError();
+    const error = caught as { code?: unknown; details?: { reason?: unknown } | null };
+    switch (error?.code) {
+      case "functions/invalid-argument":
+        throw new Error("Ce code n'a pas le bon format.");
+      case "functions/not-found":
+        throw new Error("Ce code n'existe pas. Vérifiez-le auprès de la personne qui vous l'a donné.");
+      case "functions/already-exists": {
+        const used = new Error("Vous avez déjà utilisé un code de parrainage.") as Error & { code: string };
+        used.code = REFERRAL_ALREADY_USED;
+        throw used;
+      }
+      case "functions/resource-exhausted":
+        throw new Error("Trop de tentatives. Réessayez dans une minute.");
+      case "functions/unauthenticated":
+        throw new Error("Reconnectez-vous puis réessayez.");
+      case "functions/unavailable":
+      case "functions/deadline-exceeded":
+        throw new Error("Pas de connexion. Vérifiez votre réseau puis réessayez.");
+      default:
+        if (error?.code === "functions/failed-precondition" && error.details?.reason === "own-code") {
+          throw new Error("Vous ne pouvez pas utiliser votre propre code.");
+        }
+        console.error("[promoService] redeemReferralCode error:", caught);
+        captureServiceError(caught, { service: "promo", operation: "redeemReferralCode" });
+        throw new Error(GENERIC_REFERRAL_ERROR);
+    }
+  }
 }
 
 /**

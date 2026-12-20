@@ -4,6 +4,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { hasUnlimitedFeature, subscriptionStateFrom } = require("./subscription");
 const { withAppCheck } = require("../shared/appCheck");
 const { checkRateLimit } = require("../shared/rateLimit");
+const { assertVerifiedEmail } = require("../shared/validation");
 
 // Referral codes are created by the server only (audit A2): the client can no
 // longer write referralCode / referredBy / referralCount (firestore.rules), and
@@ -80,9 +81,8 @@ const validateReferralCode = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Authentification requise.");
     }
-    if (request.auth.token?.email_verified !== true) {
-      throw new HttpsError("failed-precondition", "Vérifiez votre adresse e-mail avant d'utiliser un code.");
-    }
+    // details.reason = "email-not-verified": the app shows its usual prompt.
+    assertVerifiedEmail(request);
 
     const filleulUid = request.auth.uid;
     const db = admin.firestore();
@@ -112,7 +112,7 @@ const validateReferralCode = onCall(
       throw new HttpsError("not-found", "Code parrainage introuvable.");
     }
     if (parrainUid === filleulUid) {
-      throw new HttpsError("failed-precondition", "Vous ne pouvez pas utiliser votre propre code.");
+      throw new HttpsError("failed-precondition", "Vous ne pouvez pas utiliser votre propre code.", { reason: "own-code" });
     }
 
     // Parrainages enregistrés avant le correctif (identifiant aléatoire).
@@ -137,7 +137,11 @@ const validateReferralCode = onCall(
     };
 
     let parrainRewarded = false;
+    let filleulRewarded = false;
     await db.runTransaction(async (tx) => {
+      // Firestore can run this callback again: start each attempt clean.
+      parrainRewarded = false;
+      filleulRewarded = false;
       const referralRef = db.doc(`referrals/${filleulUid}`);
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
       const parrainPromosRef = db.doc(`user_promos/${parrainUid}`);
@@ -165,6 +169,7 @@ const validateReferralCode = onCall(
 
       if (!hasUnlimitedFeature(filleulState, "voice")) {
         tx.set(filleulSubRef, reward, { merge: true });
+        filleulRewarded = true;
       }
       if (referralCount < REFERRAL_REWARD_CAP && !hasUnlimitedFeature(parrainState, "voice")) {
         tx.set(parrainSubRef, reward, { merge: true });
@@ -173,7 +178,11 @@ const validateReferralCode = onCall(
     });
 
     console.log(`validateReferralCode: parrain=${parrainUid}, filleul=${filleulUid}, parrainRewarded=${parrainRewarded}`);
-    return { success: true, parrainUid, message: "1 mois Premium offert !" };
+    // The referrer's uid stays on the server. A user who already has
+    // unlimited access keeps it and gets no month (the app says so).
+    return filleulRewarded
+      ? { success: true, filleulRewarded, expiresAt: reward.expiresAt, message: "1 mois Premium offert !" }
+      : { success: true, filleulRewarded, expiresAt: null, message: "Code enregistré : votre abonnement actuel est conservé." };
   }
 );
 
