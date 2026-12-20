@@ -9,7 +9,8 @@ import {
   REFERRAL_CODE_MIN_LENGTH,
   formatPlannedAt,
   formatRewardEnd,
-  hasUsedReferralCode,
+  readReferralEntryStatus,
+  type ReferralRefusal,
   isReferralAlreadyUsedError,
   isReferralCodeFormatValid,
   normalizeReferralCodeInput,
@@ -39,9 +40,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 type ScreenState =
   | { kind: "checking" }
-  | { kind: "form" }
-  | { kind: "alreadyUsed" }
+  | { kind: "form"; refusal?: ReferralRefusal }
+  | { kind: "alreadyUsed"; refusal?: ReferralRefusal }
   | { kind: "done"; result: ReferralRedeemResult };
+
+// Refus « même foyer » survenu au versement, après la saisie (CGU 9.8).
+export const REFUSAL_RETRY_TEXT =
+  "Votre code précédent n'a pas donné de mois : vous suivez maintenant le même enfant que la personne qui vous l'a donné. Vous pouvez saisir le code d'une autre famille. Après trois refus de ce type, aucun autre code ne peut être saisi.";
+export const REFUSAL_FINAL_TEXT =
+  "Votre dernier code n'a pas donné de mois : vous suivez le même enfant que la personne qui vous l'a donné. C'est le troisième refus de ce type : aucun autre code ne peut être saisi.";
 
 const FORMAT_HINT = `Le code doit contenir au moins ${REFERRAL_CODE_MIN_LENGTH} caractères (lettres, chiffres, tirets).`;
 
@@ -128,12 +135,18 @@ export default function ReferralCodeScreen() {
 
   useEffect(() => {
     mounted.current = true;
-    hasUsedReferralCode().then((used) => {
+    readReferralEntryStatus().then((status) => {
       if (!mounted.current) return;
       // null (lecture impossible) : on montre le formulaire, le serveur tranche.
       // Ne remplace que l'état de chargement (jamais un résultat déjà affiché).
+      // refusal : refus survenu au versement, après la saisie, expliqué ici.
+      const refusal = status?.refusal ?? undefined;
       setState((prev) =>
-        prev.kind === "checking" ? (used ? { kind: "alreadyUsed" } : { kind: "form" }) : prev,
+        prev.kind === "checking"
+          ? status?.used
+            ? { kind: "alreadyUsed", refusal: refusal && !refusal.canRetry ? refusal : undefined }
+            : { kind: "form", refusal: refusal?.canRetry ? refusal : undefined }
+          : prev,
       );
     });
     return () => {
@@ -206,21 +219,28 @@ export default function ReferralCodeScreen() {
     }
 
     if (state.kind === "alreadyUsed") {
+      const finalRefusal = Boolean(state.refusal);
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
-            <FontAwesome name="circle-check" size={20} color={nc.success} {...hiddenIcon} />
+            <FontAwesome
+              name={finalRefusal ? "circle-info" : "circle-check"}
+              size={20}
+              color={finalRefusal ? nc.textLight : nc.success}
+              {...hiddenIcon}
+            />
             <Text
               ref={resultTitleRef}
               style={[styles.sectionTitle, { color: nc.textStrong }]}
               accessibilityRole="header"
             >
-              Code déjà utilisé
+              {finalRefusal ? "Pas de mois avec ce code" : "Code déjà utilisé"}
             </Text>
           </View>
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
-            Votre compte a déjà utilisé un code de parrainage : un seul code par compte. Si vous
-            venez de le saisir, votre mois Premium est actif ou prévu.
+            {finalRefusal
+              ? REFUSAL_FINAL_TEXT
+              : "Votre compte a déjà utilisé un code de parrainage : un seul code par compte. Si vous venez de le saisir, votre mois Premium est actif ou prévu."}
           </Text>
           <TouchableOpacity
             style={[styles.secondaryButton, { borderColor: tint }]}
@@ -290,6 +310,14 @@ export default function ReferralCodeScreen() {
             Votre code
           </Text>
         </View>
+        {state.kind === "form" && state.refusal ? (
+          <Text
+            style={[styles.sectionDescription, { color: nc.textStrong }]}
+            accessibilityLiveRegion="polite"
+          >
+            {REFUSAL_RETRY_TEXT}
+          </Text>
+        ) : null}
         <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
           Saisissez le code reçu d&apos;un proche, par exemple SAM-AB12-CD34.
         </Text>

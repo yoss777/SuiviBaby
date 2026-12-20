@@ -47,12 +47,13 @@ jest.mock("@/contexts/ModalContext", () => ({
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import React from "react";
 
-import ReferralCodeScreen from "@/app/settings/referral-code";
+import ReferralCodeScreen, { REFUSAL_FINAL_TEXT, REFUSAL_RETRY_TEXT } from "@/app/settings/referral-code";
 import {
   REFERRAL_ALREADY_USED,
   formatPlannedAt,
   formatRewardEnd,
   hasUsedReferralCode,
+  readReferralEntryStatus,
   isReferralCodeFormatValid,
   normalizeReferralCodeInput,
   redeemReferralCode,
@@ -184,6 +185,13 @@ describe("referral code service", () => {
     expect(mockCallable).not.toHaveBeenCalled();
   });
 
+  it("reads a refusal decided at payout, ignoring a malformed one", async () => {
+    mockGetDoc.mockResolvedValueOnce(snap({ referralRefusal: { reason: "same-household", canRetry: true } }));
+    await expect(readReferralEntryStatus()).resolves.toEqual({ used: false, refusal: { reason: "same-household", canRetry: true } });
+    mockGetDoc.mockResolvedValueOnce(snap({ referredBy: "p", referralRefusal: "oops" }));
+    await expect(readReferralEntryStatus()).resolves.toEqual({ used: true, refusal: null });
+  });
+
   it("formats the end date in French", () => {
     expect(formatRewardEnd("2027-01-19T10:00:00.000Z")).toMatch(/19 janvier 2027/);
     expect(formatRewardEnd(null)).toBeNull();
@@ -196,6 +204,22 @@ describe("referral code screen", () => {
     mockGetDoc.mockResolvedValue(snap({ referredBy: "p1" }));
     render(<ReferralCodeScreen />);
     expect(await screen.findByText("Code déjà utilisé")).toBeTruthy();
+    expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+  });
+
+  it("explains a refusal decided at payout and lets another family's code be entered", async () => {
+    mockGetDoc.mockResolvedValue(snap({ referralRefusal: { reason: "same-household", canRetry: true, remainingCodes: 2 } }));
+    render(<ReferralCodeScreen />);
+    expect(await screen.findByText(REFUSAL_RETRY_TEXT)).toBeTruthy();
+    expect(screen.getByLabelText("Code de parrainage")).toBeTruthy();
+  });
+
+  it("says the third same-household refusal is final instead of promising a month", async () => {
+    mockGetDoc.mockResolvedValue(snap({ referredBy: "p1", referralRefusal: { reason: "same-household", canRetry: false } }));
+    render(<ReferralCodeScreen />);
+    expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
+    expect(screen.getByText(REFUSAL_FINAL_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/actif ou prévu/)).toBeNull();
     expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
   });
 

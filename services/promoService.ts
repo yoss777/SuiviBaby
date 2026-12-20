@@ -250,19 +250,48 @@ export function isReferralCodeFormatValid(code: string): boolean {
 }
 
 /**
- * Has this account already used a referral code? Reads user_promos only,
- * without creating the user's own code. null if it cannot be read: the
- * server decides anyway.
+ * Refus d'un parrainage survenu au versement, après la saisie (écrit par le
+ * serveur dans user_promos.referralRefusal, effacé à la saisie suivante).
+ * canRetry : le code est libéré, un code d'une autre famille peut être saisi.
  */
-export async function hasUsedReferralCode(): Promise<boolean | null> {
+export interface ReferralRefusal {
+  reason: string;
+  canRetry: boolean;
+}
+
+export interface ReferralEntryStatus {
+  used: boolean;
+  refusal: ReferralRefusal | null;
+}
+
+function parseReferralRefusal(raw: unknown): ReferralRefusal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { reason?: unknown; canRetry?: unknown };
+  if (typeof r.reason !== "string") return null;
+  return { reason: r.reason, canRetry: r.canRetry === true };
+}
+
+/**
+ * Code de parrainage déjà utilisé, et refus éventuel au versement. Lit
+ * user_promos seulement, sans créer le code de l'utilisateur. null si la
+ * lecture échoue : le serveur tranche de toute façon.
+ */
+export async function readReferralEntryStatus(): Promise<ReferralEntryStatus | null> {
   try {
     const snap = await getDoc(doc(db, "user_promos", getUserId()));
-    return Boolean(snap.exists() && snap.data()?.referredBy);
+    const data = snap.exists() ? snap.data() : undefined;
+    return { used: Boolean(data?.referredBy), refusal: parseReferralRefusal(data?.referralRefusal) };
   } catch (e) {
-    console.error("[promoService] hasUsedReferralCode error:", e);
-    captureServiceError(e, { service: "promo", operation: "hasUsedReferralCode" });
+    console.error("[promoService] readReferralEntryStatus error:", e);
+    captureServiceError(e, { service: "promo", operation: "readReferralEntryStatus" });
     return null;
   }
+}
+
+/** Has this account already used a referral code? null if unreadable. */
+export async function hasUsedReferralCode(): Promise<boolean | null> {
+  const status = await readReferralEntryStatus();
+  return status ? status.used : null;
 }
 
 /**
