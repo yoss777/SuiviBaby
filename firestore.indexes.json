@@ -621,6 +621,12 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "parrains",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "rate_limits",
       "fieldPath": "expireAt",
       "ttl": true,

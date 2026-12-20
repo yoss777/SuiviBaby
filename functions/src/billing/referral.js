@@ -4,7 +4,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { withAppCheck } = require("../shared/appCheck");
 const { checkRateLimit } = require("../shared/rateLimit");
 const { assertVerifiedEmail } = require("../shared/validation");
-const { eligibleAtFor, grantDueReferral } = require("./referralRewards");
+const { eligibleAtFor, grantDueReferral, hasAChild, referralConfig, sharesAChild } = require("./referralRewards");
 
 // Referral codes are created by the server only (audit A2): the client can no
 // longer write referralCode / referredBy / referralCount (firestore.rules), and
@@ -86,6 +86,11 @@ const validateReferralCode = onCall(
     const db = admin.firestore();
     await checkRateLimit(db, filleulUid, "referral", 5);
 
+    const config = await referralConfig(db);
+    if (!config.acceptCodes) {
+      throw new HttpsError("failed-precondition", "Le programme de parrainage n'accepte plus de nouveaux codes.", { reason: "program-closed" });
+    }
+
     const referralCode = normalizeReferralCode(request.data?.referralCode);
     if (!/^[A-Z0-9-]{4,20}$/.test(referralCode)) {
       throw new HttpsError("invalid-argument", "Code parrainage invalide.");
@@ -112,14 +117,24 @@ const validateReferralCode = onCall(
     if (parrainUid === filleulUid) {
       throw new HttpsError("failed-precondition", "Vous ne pouvez pas utiliser votre propre code.", { reason: "own-code" });
     }
+    // Même foyer déjà visible à la saisie : refusé sans consommer le code.
+    // Revérifié au versement (les accès changent après la saisie).
+    if (await sharesAChild(db, filleulUid, parrainUid)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Ce code vient d'un compte qui suit déjà le même enfant que vous.",
+        { reason: "same-household" },
+      );
+    }
 
-    // Parrainages enregistrés avant le correctif (identifiant aléatoire).
+    // Parrainages enregistrés avant le correctif (identifiant aléatoire) ;
+    // le dossier referrals/{filleulUid} est jugé dans la transaction.
     const legacyUse = await db
       .collection("referrals")
       .where("filleulUid", "==", filleulUid)
-      .limit(1)
+      .limit(2)
       .get();
-    if (!legacyUse.empty) {
+    if (legacyUse.docs.some((d) => d.id !== filleulUid)) {
       throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
     }
 
@@ -137,26 +152,41 @@ const validateReferralCode = onCall(
     await db.runTransaction(async (tx) => {
       const referralRef = db.doc(`referrals/${filleulUid}`);
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
-      const parrainPromosRef = db.doc(`user_promos/${parrainUid}`);
       const used = await tx.get(referralRef);
       const filleulPromos = await tx.get(filleulPromosRef);
-      const parrainPromos = await tx.get(parrainPromosRef);
-      if (used.exists || filleulPromos.data()?.referredBy) {
+      // Seul un refus « même foyer » libère le code (refuseReferral) ; fraude
+      // (y compris un dossier sous vérification, champ hold), expiration,
+      // versement ou refus définitif le gardent consommé.
+      const retry = used.exists && used.data()?.status === "refused_retryable" && !used.data()?.hold;
+      if ((used.exists && !retry) || filleulPromos.data()?.referredBy) {
         throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
       }
-      const referralCount = Number(parrainPromos.data()?.referralCount) || 0;
+      // referralCount du parrain n'est plus compté ici : il suit les mois
+      // réellement versés (referralRewards.js).
       const now = admin.firestore.Timestamp.fromMillis(nowMs);
 
-      tx.create(referralRef, {
+      const fresh = {
         parrainUid,
         filleulUid,
         referralCode,
         createdAt: now,
         status: "pending",
         eligibleAt: admin.firestore.Timestamp.fromMillis(eligibleMs),
-      });
-      tx.set(parrainPromosRef, { referralCount: referralCount + 1 }, { merge: true });
-      tx.set(filleulPromosRef, { referredBy: parrainUid, referredAt: now }, { merge: true });
+      };
+      if (retry) {
+        // Trace d'audit : l'ancien dossier est archivé tel quel, dans la même
+        // transaction (aucune course avec la tâche horaire).
+        tx.set(db.collection("referral_history").doc(), { ...used.data(), archivedAt: now });
+        tx.set(referralRef, { ...fresh, retryableRefusals: (Number(used.data()?.retryableRefusals) || 0) + 1 });
+      } else {
+        tx.create(referralRef, fresh);
+      }
+      tx.set(filleulPromosRef, {
+        referredBy: parrainUid,
+        referredAt: now,
+        // Le refus précédent (affiché par l'app) ne concerne plus ce code.
+        referralRefusal: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
     });
 
     // Compte déjà âgé de 24 h : versement immédiat (dans la limite du jour).
@@ -164,7 +194,7 @@ const validateReferralCode = onCall(
     let result = { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };
     if (eligibleMs <= nowMs) {
       try {
-        result = await grantDueReferral(db, filleulUid, nowMs);
+        result = await grantDueReferral(db, filleulUid, nowMs, config);
       } catch (error) {
         console.error(`validateReferralCode: immediate grant failed for ${filleulUid}, left pending for the hourly job`, error);
         result = { status: "pending", reason: "waiting", plannedAtMs: nowMs + 60 * 60 * 1000 };
@@ -178,13 +208,45 @@ const validateReferralCode = onCall(
         ? { success: true, status: "rewarded", filleulRewarded: true, expiresAt: result.expiresAt, message: "1 mois Premium offert !" }
         : { success: true, status: "rewarded", filleulRewarded: false, expiresAt: null, message: "Code enregistré : votre abonnement actuel est conservé." };
     }
+    // Refus (même foyer apparu entre-temps) : aucun mois ; le code est libéré
+    // (retryable) sauf après plusieurs refus de ce type.
+    if (result.status === "refused" || result.status === "refused_retryable") {
+      const retryable = result.status === "refused_retryable";
+      return {
+        success: true,
+        status: "refused",
+        reason: result.reason,
+        retryable,
+        filleulRewarded: false,
+        expiresAt: null,
+        plannedAt: null,
+        message: retryable
+          ? "Pas de mois avec ce code : vous suivez le même enfant que la personne qui vous l'a envoyé. Vous pouvez saisir le code d'une autre famille."
+          : "Pas de mois avec ce code : vous suivez le même enfant que la personne qui vous l'a envoyé.",
+      };
+    }
+    // Pas encore d'enfant à la saisie : l'app le rappelle dès maintenant.
+    let noChild = result.reason === "no-child";
+    if (!noChild && result.status === "pending") {
+      try {
+        noChild = !(await hasAChild(db, filleulUid));
+      } catch (error) {
+        // Inconnu : message neutre (« prévu prochainement »), le versement revérifie.
+        console.warn(`validateReferralCode: child check failed for ${filleulUid}`, error);
+      }
+    }
     return {
       success: true,
       status: "pending",
+      // Seulement no-child ou waiting : les plafonds et l'interrupteur
+      // restent internes (rien sur l'activité du parrain).
+      reason: noChild ? "no-child" : "waiting",
       filleulRewarded: false,
       expiresAt: null,
       plannedAt: Number.isFinite(result.plannedAtMs) ? new Date(result.plannedAtMs).toISOString() : null,
-      message: "Code accepté : votre mois Premium est prévu prochainement.",
+      message: noChild
+        ? "Code accepté : votre mois Premium sera versé une fois un enfant ajouté à votre compte, dans les 90 jours."
+        : "Code accepté : votre mois Premium est prévu prochainement.",
     };
   }
 );
