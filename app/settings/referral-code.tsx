@@ -448,9 +448,9 @@ export default function ReferralCodeScreen() {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* La promesse du mois n'apparaît qu'une fois l'ouverture confirmée
-                (jamais pendant la lecture ni quand le parrainage est indisponible). */}
-            {state.kind !== "checking" && state.kind !== "unavailable" ? (
+            {/* La promesse du mois n'accompagne que le formulaire (ni chargement,
+                ni indisponible, ni code déjà utilisé, ni résultat affiché). */}
+            {state.kind === "form" ? (
               <View
                 style={[styles.header, { backgroundColor: nc.backgroundCard, shadowColor: nc.shadow }]}
               >

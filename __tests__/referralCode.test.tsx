@@ -241,6 +241,7 @@ describe("referral code screen", () => {
     expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
     expect(screen.getByText(REFUSAL_FINAL_TEXT)).toBeTruthy();
     expect(screen.queryByText(/actif ou prévu/)).toBeNull();
+    expect(screen.queryByText(/Vous pouvez recevoir 1 mois Premium/)).toBeNull();
     expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
   });
 
