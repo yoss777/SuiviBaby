@@ -557,12 +557,14 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     await runReferralRewards(admin.firestore(), Date.now());
     expect(docs.get("referrals/filleul").status).toBe("refused_retryable");
     expect(docs.get("user_promos/filleul")).not.toHaveProperty("referredBy");
+    expect(docs.get("user_promos/filleul").referralRefusal).toMatchObject({ reason: "same-household", canRetry: true, remainingCodes: 2 });
 
     // Same code again: still the same household, refused at entry.
     await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ details: { reason: "same-household" } });
     // Another family's code: accepted and paid; the refused record is kept in referral_history.
     await expect(redeem("filleul", "SAM-CCCC-DDDD")).resolves.toMatchObject({ status: "rewarded", filleulRewarded: true });
     expect(docs.get("referrals/filleul")).toMatchObject({ parrainUid: "other", status: "rewarded", retryableRefusals: 1 });
+    expect(docs.get("user_promos/filleul")).not.toHaveProperty("referralRefusal");
     const history = [...docs.entries()].filter(([path]) => path.startsWith("referral_history/"));
     expect(history).toHaveLength(1);
     expect(history[0][1]).toMatchObject({ parrainUid: "parrain", filleulUid: "filleul", status: "refused_retryable" });
@@ -575,6 +577,7 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     await runReferralRewards(admin.firestore(), T);
     expect(docs.get("referrals/f").status).toBe("refused");
     expect(docs.get("user_promos/f").referredBy).toBe("p");
+    expect(docs.get("user_promos/f").referralRefusal).toMatchObject({ reason: "same-household", canRetry: false, remainingCodes: 0 });
 
     for (const status of ["expired", "rewarded", "refused"]) {
       memoryStore({ ...CODE, ...kid("filleul"), "referrals/filleul": { status, parrainUid: "x", filleulUid: "filleul" } });

@@ -181,7 +181,12 @@ const validateReferralCode = onCall(
       } else {
         tx.create(referralRef, fresh);
       }
-      tx.set(filleulPromosRef, { referredBy: parrainUid, referredAt: now }, { merge: true });
+      tx.set(filleulPromosRef, {
+        referredBy: parrainUid,
+        referredAt: now,
+        // Le refus précédent (affiché par l'app) ne concerne plus ce code.
+        referralRefusal: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
     });
 
     // Compte déjà âgé de 24 h : versement immédiat (dans la limite du jour).

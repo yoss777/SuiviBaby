@@ -382,12 +382,22 @@ async function refuseReferral(db, filleulUid, nowMs, reason, { expectedParrainUi
       refusedAt: admin.firestore.Timestamp.fromMillis(nowMs),
       eligibleAt: admin.firestore.FieldValue.delete(),
     });
-    if (retryable) {
-      tx.set(db.doc(`user_promos/${filleulUid}`), {
+    // referralRefusal : lu par l'app (le client ne peut pas lire referrals/)
+    // pour expliquer un refus survenu après la saisie ; effacé à la saisie
+    // suivante (validateReferralCode). Écrit par le serveur seulement (règles).
+    const remaining = Math.max(0, MAX_RETRYABLE_REFUSALS - (previousRefusals + 1));
+    tx.set(db.doc(`user_promos/${filleulUid}`), {
+      referralRefusal: {
+        reason,
+        canRetry: retryable,
+        remainingCodes: retryable ? remaining : 0,
+        refusedAt: admin.firestore.Timestamp.fromMillis(nowMs),
+      },
+      ...(retryable ? {
         referredBy: admin.firestore.FieldValue.delete(),
         referredAt: admin.firestore.FieldValue.delete(),
-      }, { merge: true });
-    }
+      } : {}),
+    }, { merge: true });
     return { status: retryable ? "refused_retryable" : "refused", reason };
   });
 }
