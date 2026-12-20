@@ -1,17 +1,15 @@
 const admin = require("firebase-admin");
 const crypto = require("node:crypto");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const { hasUnlimitedFeature, subscriptionStateFrom } = require("./subscription");
 const { withAppCheck } = require("../shared/appCheck");
 const { checkRateLimit } = require("../shared/rateLimit");
 const { assertVerifiedEmail } = require("../shared/validation");
+const { eligibleAtFor, grantReferral } = require("./referralRewards");
 
 // Referral codes are created by the server only (audit A2): the client can no
 // longer write referralCode / referredBy / referralCount (firestore.rules), and
 // referral_codes/{code} maps a code to its owner without a forgeable query.
 const REFERRAL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-// Rewards granted to one referrer (the referred user is always rewarded once).
-const REFERRAL_REWARD_CAP = 10;
 
 function generateServerReferralCode() {
   const bytes = crypto.randomBytes(8);
@@ -70,10 +68,10 @@ const ensureReferralCode = onCall(
 );
 
 /**
- * validateReferralCode — Valide un code parrainage et attribue 1 mois Premium
- * au filleul, et au parrain dans la limite de REFERRAL_REWARD_CAP.
- * Un compte ne peut être parrainé qu'une fois : referrals/{filleulUid} est
- * créé dans la même transaction que les récompenses.
+ * validateReferralCode — Valide un code parrainage. Le code est consommé
+ * tout de suite (referrals/{filleulUid} en attente, un seul par compte) ; le
+ * mois Premium du filleul, et du parrain dans la limite de son plafond, est
+ * versé quand le compte filleul a 24 h (voir referralRewards.js).
  */
 const validateReferralCode = onCall(
   withAppCheck({ region: "europe-west1" }, "validateReferralCode"),
@@ -125,64 +123,69 @@ const validateReferralCode = onCall(
       throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
     }
 
-    const now = admin.firestore.Timestamp.now();
-    const oneMonthLater = new Date();
-    oneMonthLater.setMonth(oneMonthLater.getMonth() + 1);
-    const reward = {
-      tier: "premium",
-      status: "active",
-      startDate: now.toDate().toISOString(),
-      expiresAt: oneMonthLater.toISOString(),
-      source: "referral_reward",
-    };
+    // Le compte filleul doit avoir 24 h (Firebase Auth, invérifiable depuis
+    // l'app) : le code est consommé maintenant, le mois versé à l'échéance.
+    const nowMs = Date.now();
+    let creationTime = null;
+    try {
+      creationTime = (await admin.auth().getUser(filleulUid))?.metadata?.creationTime ?? null;
+    } catch (error) {
+      console.warn("validateReferralCode: creation time unavailable, waiting 24 h from now", error?.code ?? error);
+    }
+    const eligibleMs = eligibleAtFor(creationTime, nowMs);
 
-    let parrainRewarded = false;
-    let filleulRewarded = false;
     await db.runTransaction(async (tx) => {
-      // Firestore can run this callback again: start each attempt clean.
-      parrainRewarded = false;
-      filleulRewarded = false;
       const referralRef = db.doc(`referrals/${filleulUid}`);
       const filleulPromosRef = db.doc(`user_promos/${filleulUid}`);
       const parrainPromosRef = db.doc(`user_promos/${parrainUid}`);
-      const filleulSubRef = db.doc(`subscriptions/${filleulUid}`);
-      const parrainSubRef = db.doc(`subscriptions/${parrainUid}`);
-      const [used, filleulPromos, parrainPromos, filleulSub, parrainSub] = [
-        await tx.get(referralRef),
-        await tx.get(filleulPromosRef),
-        await tx.get(parrainPromosRef),
-        await tx.get(filleulSubRef),
-        await tx.get(parrainSubRef),
-      ];
-      // Paid subscriptions are never overwritten by the reward (read here so
-      // a purchase landing meanwhile is seen).
-      const filleulState = subscriptionStateFrom(filleulSub);
-      const parrainState = subscriptionStateFrom(parrainSub);
+      const used = await tx.get(referralRef);
+      const filleulPromos = await tx.get(filleulPromosRef);
+      const parrainPromos = await tx.get(parrainPromosRef);
       if (used.exists || filleulPromos.data()?.referredBy) {
         throw new HttpsError("already-exists", "Vous avez deja utilise un code parrainage.");
       }
       const referralCount = Number(parrainPromos.data()?.referralCount) || 0;
+      const now = admin.firestore.Timestamp.fromMillis(nowMs);
 
-      tx.create(referralRef, { parrainUid, filleulUid, referralCode, createdAt: now });
+      tx.create(referralRef, {
+        parrainUid,
+        filleulUid,
+        referralCode,
+        createdAt: now,
+        status: "pending",
+        eligibleAt: admin.firestore.Timestamp.fromMillis(eligibleMs),
+      });
       tx.set(parrainPromosRef, { referralCount: referralCount + 1 }, { merge: true });
       tx.set(filleulPromosRef, { referredBy: parrainUid, referredAt: now }, { merge: true });
-
-      if (!hasUnlimitedFeature(filleulState, "voice")) {
-        tx.set(filleulSubRef, reward, { merge: true });
-        filleulRewarded = true;
-      }
-      if (referralCount < REFERRAL_REWARD_CAP && !hasUnlimitedFeature(parrainState, "voice")) {
-        tx.set(parrainSubRef, reward, { merge: true });
-        parrainRewarded = true;
-      }
     });
 
-    console.log(`validateReferralCode: parrain=${parrainUid}, filleul=${filleulUid}, parrainRewarded=${parrainRewarded}`);
-    // The referrer's uid stays on the server. A user who already has
-    // unlimited access keeps it and gets no month (the app says so).
-    return filleulRewarded
-      ? { success: true, filleulRewarded, expiresAt: reward.expiresAt, message: "1 mois Premium offert !" }
-      : { success: true, filleulRewarded, expiresAt: null, message: "Code enregistré : votre abonnement actuel est conservé." };
+    // Compte déjà âgé de 24 h : versement immédiat (dans la limite du jour).
+    // En cas d'échec, le parrainage reste en attente pour la tâche horaire.
+    let result = { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };
+    if (eligibleMs <= nowMs) {
+      try {
+        result = await grantReferral(db, filleulUid, nowMs);
+      } catch (error) {
+        console.error("validateReferralCode: immediate grant failed, left pending", error?.message ?? error);
+        result = { status: "pending", reason: "waiting", plannedAtMs: nowMs + 60 * 60 * 1000 };
+      }
+    }
+    console.log(`validateReferralCode: filleul=${filleulUid}, status=${result.status}, reason=${result.reason ?? "-"}`);
+
+    // L'uid du parrain reste côté serveur.
+    if (result.status === "rewarded") {
+      return result.filleulRewarded
+        ? { success: true, status: "rewarded", filleulRewarded: true, expiresAt: result.expiresAt, message: "1 mois Premium offert !" }
+        : { success: true, status: "rewarded", filleulRewarded: false, expiresAt: null, message: "Code enregistré : votre abonnement actuel est conservé." };
+    }
+    return {
+      success: true,
+      status: "pending",
+      filleulRewarded: false,
+      expiresAt: null,
+      plannedAt: Number.isFinite(result.plannedAtMs) ? new Date(result.plannedAtMs).toISOString() : null,
+      message: "Code accepté : votre mois Premium est prévu prochainement.",
+    };
   }
 );
 

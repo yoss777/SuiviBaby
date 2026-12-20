@@ -7,6 +7,7 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import {
   REFERRAL_CODE_MAX_LENGTH,
   REFERRAL_CODE_MIN_LENGTH,
+  formatPlannedAt,
   formatRewardEnd,
   hasUsedReferralCode,
   isReferralAlreadyUsedError,
@@ -167,8 +168,8 @@ export default function ReferralCodeScreen() {
             </Text>
           </View>
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
-            Votre compte a déjà profité d&apos;un code de parrainage : un seul code par compte. Si
-            vous venez de le saisir, votre mois Premium est déjà actif.
+            Votre compte a déjà utilisé un code de parrainage : un seul code par compte. Si vous
+            venez de le saisir, votre mois Premium est actif ou prévu.
           </Text>
           <TouchableOpacity
             style={[styles.secondaryButton, { borderColor: tint }]}
@@ -182,7 +183,19 @@ export default function ReferralCodeScreen() {
     }
 
     if (state.kind === "done") {
+      const { outcome } = state.result;
       const end = formatRewardEnd(state.result.expiresAt);
+      const planned = formatPlannedAt(state.result.plannedAt);
+      const title =
+        outcome === "rewarded" ? "1 mois Premium offert" : outcome === "pending" ? "Code accepté" : "Code enregistré";
+      const body =
+        outcome === "rewarded"
+          ? end
+            ? `Premium est actif jusqu'au ${end}.`
+            : "Premium est actif pour un mois."
+          : outcome === "pending"
+            ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu très prochainement."} Il démarrera de lui-même, sans rien à faire de votre côté.`
+            : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
@@ -192,13 +205,11 @@ export default function ReferralCodeScreen() {
               style={[styles.sectionTitle, { color: nc.textStrong }]}
               accessibilityRole="header"
             >
-              {state.result.rewarded ? "1 mois Premium offert" : "Code enregistré"}
+              {title}
             </Text>
           </View>
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
-            {state.result.rewarded
-              ? `${end ? `Premium est actif jusqu'au ${end}.` : "Premium est actif pour un mois."} La personne qui vous a donné son code reçoit aussi un mois.`
-              : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code."}
+            {body}
           </Text>
           <TouchableOpacity
             style={[styles.submitButton, { backgroundColor: nc.todayAccent, shadowColor: nc.todayAccent }]}
@@ -321,8 +332,7 @@ export default function ReferralCodeScreen() {
                 Vous avez un code ?
               </Text>
               <Text style={[styles.subtitle, { color: nc.textLight }]}>
-                Un proche vous a envoyé son code ? Il vous offre 1 mois Premium, et lui en reçoit
-                un aussi.
+                Un proche vous a envoyé son code ? Il vous offre 1 mois Premium.
               </Text>
             </View>
 
@@ -336,8 +346,9 @@ export default function ReferralCodeScreen() {
             >
               <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
               <Text style={[styles.infoText, { color: nc.textStrong }]}>
-                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois offert
-                s&apos;arrête de lui-même : aucun paiement n&apos;est demandé.
+                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois démarre quand
+                votre compte a 24 heures, et s&apos;arrête de lui-même : aucun paiement n&apos;est
+                demandé.
               </Text>
             </View>
           </ScrollView>

@@ -218,6 +218,7 @@ const NOT_PURGED_BY_UID = {
   adminAuditLog: "kept on purpose: investigation trail of admin actions",
   withdrawalRequests: "consumer withdrawal requests from the website (no uid, keyed by request number): kept as proof of the contract, erased by TTL (expireAt) after 5 years",
   revenuecat_webhook_events: "event ids only, no personal data; TTL 30 days",
+  referral_daily: "global daily counter of referral rewards (count + alert marker), keyed by UTC day: no personal data, server-only",
   widget_fanout: "widget send coalescing marker per child (token, time, expireAt): no personal data, server-only, deleted with the child (deleteChildDataBatched) and by TTL within 24 h",
   deleted_idem: "tombstones of deleted idempotent events: hashed id + deletedAt only, no personal data (server-only, denied by firestore.rules)",
   app_config: "shared configuration",
@@ -265,5 +266,30 @@ describe("purge coverage", () => {
     const unclassified = collectionsInUse().filter((name) => !purged.has(name) && !(name in NOT_PURGED_BY_UID));
     // A new collection must be added to lib/userPurge.js or justified above.
     expect(unclassified).toEqual([]);
+  });
+});
+
+describe("purge — parrainage en attente du parrain supprimé", () => {
+  const adminMod = require("firebase-admin");
+  beforeEach(() => {
+    jest.clearAllMocks();
+    adminMod.auth.mockReturnValue({
+      getUser: jest.fn().mockResolvedValue({ email: "p1@t.com" }),
+      deleteUser: jest.fn().mockResolvedValue(undefined),
+      updateUser: jest.fn().mockResolvedValue(undefined),
+      revokeRefreshTokens: jest.fn().mockResolvedValue(undefined),
+    });
+    mockBucket.getFiles.mockResolvedValue([[]]);
+  });
+
+  it("keeps the referred user's pending month without the deleted uid, removes the rest", async () => {
+    const docs = memoryStore({
+      ...seed(),
+      "referrals/filleulX": { parrainUid: UID, filleulUid: "filleulX", status: "pending", eligibleAt: 1 },
+      "referrals/filleulY": { parrainUid: UID, filleulUid: "filleulY", status: "rewarded" },
+    });
+    await fns.processScheduledDeletions();
+    expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: DELETED_USER_ID, filleulUid: "filleulX", status: "pending" });
+    expect(docs.has("referrals/filleulY")).toBe(false);
   });
 });

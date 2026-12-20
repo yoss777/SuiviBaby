@@ -50,6 +50,7 @@ import React from "react";
 import ReferralCodeScreen from "@/app/settings/referral-code";
 import {
   REFERRAL_ALREADY_USED,
+  formatPlannedAt,
   formatRewardEnd,
   hasUsedReferralCode,
   isReferralCodeFormatValid,
@@ -81,7 +82,8 @@ describe("referral code service", () => {
   it("sends the normalized code and returns the end of the free month", async () => {
     mockCallable.mockResolvedValue({ data: { success: true, filleulRewarded: true, expiresAt: "2027-01-19T10:00:00.000Z" } });
     await expect(redeemReferralCode("sam-ab12-cd34")).resolves.toEqual({
-      rewarded: true,
+      outcome: "rewarded",
+      plannedAt: null,
       expiresAt: "2027-01-19T10:00:00.000Z",
     });
     expect(mockCallable).toHaveBeenCalledWith("validateReferralCode", { referralCode: "SAM-AB12-CD34" });
@@ -89,9 +91,9 @@ describe("referral code service", () => {
 
   it("reports when an existing subscription was kept, and reads old server answers as rewarded", async () => {
     mockCallable.mockResolvedValueOnce({ data: { success: true, filleulRewarded: false, expiresAt: null } });
-    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ rewarded: false, expiresAt: null });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ outcome: "kept", expiresAt: null, plannedAt: null });
     mockCallable.mockResolvedValueOnce({ data: { success: true } });
-    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ rewarded: true, expiresAt: null });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({ outcome: "rewarded", expiresAt: null, plannedAt: null });
   });
 
   it.each([
@@ -118,6 +120,25 @@ describe("referral code service", () => {
     await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'a pas pu être vérifié");
     mockCallable.mockResolvedValue({ data: { filleulRewarded: true } });
     await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'a pas pu être vérifié");
+  });
+
+  it("reads a pending answer: code taken, month planned", async () => {
+    mockCallable.mockResolvedValue({
+      data: { success: true, status: "pending", filleulRewarded: false, expiresAt: null, plannedAt: "2026-12-21T13:05:00.000Z" },
+    });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({
+      outcome: "pending",
+      expiresAt: null,
+      plannedAt: "2026-12-21T13:05:00.000Z",
+    });
+  });
+
+  it("formats the planned time in French, minutes only when not on the hour", () => {
+    const at = (h: number, m: number) => new Date(2026, 11, 21, h, m).toISOString();
+    expect(formatPlannedAt(at(14, 5))).toBe("21 décembre à 14 h 05");
+    expect(formatPlannedAt(at(9, 0))).toBe("21 décembre à 9 h");
+    expect(formatPlannedAt(null)).toBeNull();
+    expect(formatPlannedAt("pas une date")).toBeNull();
   });
 
   it("flags an already referred account and an unverified e-mail", async () => {
@@ -174,6 +195,17 @@ describe("referral code screen", () => {
     expect(button.props.accessibilityState).toMatchObject({ disabled: true });
     fireEvent.press(button);
     expect(mockCallable).not.toHaveBeenCalled();
+  });
+
+  it("says the code is accepted and when the month is planned for a new account", async () => {
+    const plannedAt = new Date(2026, 11, 21, 14, 5).toISOString();
+    mockCallable.mockResolvedValue({ data: { success: true, status: "pending", filleulRewarded: false, expiresAt: null, plannedAt } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText("Code accepté")).toBeTruthy();
+    expect(screen.getByText(/prévu à partir du 21 décembre à 14 h 05/)).toBeTruthy();
+    expect(screen.queryByText("1 mois Premium offert")).toBeNull();
   });
 
   it("says the current subscription is kept when no month was added", async () => {
