@@ -5,7 +5,48 @@
 >
 > Statuts : ⏳ à faire · 🔄 en cours · ✅ fait · ⛔ bloqué
 >
-> Dernière mise à jour : 2026-12-19 (abonnements branchés, versions 1.0.35 à 1.0.38, médiateur et site en ligne, bucket US supprimé).
+> Dernière mise à jour : 2026-12-20 (plan de lancement du 02/02/2027, parrainage fermé et chantier clos, préparatifs : tests d'achat, indicateurs, suivi des testeurs).
+
+## Plan de lancement public du 02/02/2027 (décidé par Yoss le 2026-12-20)
+
+But : passer d'une app techniquement aboutie à une app que de vrais parents utilisent chaque jour et que
+certains paient. Ce plan prime sur l'ordre de travail du 11/12 ci-dessous.
+
+| Rang | Chantier | Priorité | Où |
+|---|---|---|---|
+| 1 | Tester avec de vrais parents : 30 inscrits avant le 07/01 (10 bébés de 0–3 mois, 10 de 3–12 mois, 5 de 12–24 mois, 5 co-parents, grands-parents ou nounous) | 🔴 | `docs/strategie/recrutement/KIT_TESTEURS_PARENTS.md` ; suivi hors dépôt `/Users/yoss/Projects/suivibaby-testeurs-parents.md` |
+| 2 | Achats et abonnements sur iPhone et Samsung, rappel J-3 compris ; go/no-go le 06/01 | 🔴 | [TESTS_ACHATS_LANCEMENT.md](TESTS_ACHATS_LANCEMENT.md) |
+| 3 | Stores : accès production Play (~24/12), conversion du compte Apple vers TESFA, fiches, captures, prix | 🔴 | sections 3 et « En parallèle » |
+| 4 | Confidentialité et santé : AIPD, relecture des messages santé et du calendrier des examens par un soignant, suppression de compte avec de vrais comptes Google et Apple, révocation Apple, registre des traitements | 🔴 | A4, A5, section 4 |
+| 5 | Fiabilité sur appareils : un événement perdu, dupliqué ou attribué au mauvais enfant est bloquant. Restauration des sauvegardes (A7), Sentry sans données personnelles (A6), alertes serveur ; App Check après l'approbation des stores | 🔴 | S4, A6, A7 |
+| 6 | Premières minutes : observées chez les testeurs | 🟠 | rang 1 |
+| 7 | Lancement commercial : « le suivi de bébé que toute la famille peut partager gratuitement » ; lien de téléchargement dans les partages (R19), site, /invite neutre | 🟠 | checklist 1.0.39 |
+| 8 | Mesure : `node scripts/launchMetrics.js --since=2027-02-02 --exclude-file=...` (activation, J+7, aidants, rapport → essai, essai → payant) ; sessions sans plantage dans Sentry | 🟠 | `scripts/launchMetrics.js`, [MESURE_O3](strategie/MESURE_O3.md) |
+
+**Calendrier** : 20–24/12 recrutement, achats, fin du test Play · 25–31/12 confidentialité, santé, sauvegardes
+· 01–06/01 validation des achats · 07/01 lancement discret auprès des testeurs · 08–17/01 observation et
+corrections · 18–22/01 gel et soumission aux stores · 23–26/01 vérifications · 27/01–01/02 répétition
+générale, site, communication · **02/02 lancement** · 16/02 premières conversions · 04/03 bilan du premier
+mois et réévaluation du parrainage.
+
+**Objectifs internes** (hypothèses à valider) : premier événement après l'inscription ≥ 75 % ; actifs à J+7
+≥ 35 % ; enfants suivis à plusieurs ≥ 25 % ; sessions sans plantage ≥ 99,5 % ; rapport → essai sous 14 j
+≥ 8 % ; essai → payant ≥ 30 % ; perte de données : 0.
+Point de départ mesuré le 20/12 (33 comptes créés depuis le 01/11, hors robots Play) : 1 seul a saisi un
+événement ; les testeurs de l'échange entre développeurs n'utilisent pas l'app, d'où le rang 1.
+
+**Gelé jusqu'au lancement** : parrainage (fermé, `app_config/referral` tout à `false`, revue le 04/03),
+nouvelles offres, prédictions de sommeil, nouvelle IA, refontes graphiques, Apple Watch, publicité payante,
+nouvelles études de positionnement. Exceptions : défauts, confidentialité, retours des testeurs. Bloc
+« En cours » (P1) avant janvier si le périmètre reste maîtrisé.
+
+**Widget « Bébé maintenant »** — Le [suivi des sprints du widget](strategie/widget/SUIVI_WIDGET.md)
+regroupe la recette sur iPhone et Samsung, les anomalies et les décisions de publication. La 1.0.39
+conserve le widget actuel sous réserve de validation. Les boutons du petit widget iPhone (P2)
+sont proposés pour la 1.1.1 selon les retours du premier mois.
+
+**Répartition du temps** : testeurs et expérience 30 % · fiabilité 25 % · achats et stores 20 % ·
+confidentialité, santé, exploitation 15 % · communication 10 %.
 
 ## Ordre de travail (décidé par Yoss le 2026-12-11)
 
