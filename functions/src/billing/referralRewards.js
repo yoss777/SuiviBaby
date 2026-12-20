@@ -42,11 +42,20 @@ function nextUtcDayStart(ms) {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
 }
 
-/** Un mois après `ms`, calculé au moment du versement (l'attente n'ampute rien). */
+/**
+ * Un mois après `ms` (UTC), calculé au moment du versement : même jour du
+ * mois suivant, ramené à son dernier jour s'il n'existe pas (31 janvier →
+ * 28 ou 29 février, pas 3 mars). L'heure est conservée.
+ */
 function oneMonthAfter(ms) {
   const d = new Date(ms);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.getTime();
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Date.UTC(
+    year, month, Math.min(d.getUTCDate(), lastDay),
+    d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds(),
+  );
 }
 
 /**
@@ -194,15 +203,25 @@ async function cancelPendingReferral(db, filleulUid) {
   });
 }
 
-/** "active" | "disabled" | "missing" ; une autre erreur remonte. */
-async function filleulAccountState(uid) {
+/**
+ * État d'un compte pour le versement ; une autre erreur remonte.
+ * - "missing" : supprimé de Firebase Auth ;
+ * - "deleting" : suppression demandée (users/{uid}.pendingDeletion, période
+ *   de grâce annulable) ou compte verrouillé par la purge (Auth disabled) ;
+ * - "active" sinon.
+ */
+async function accountState(db, uid) {
+  if (!uid || uid === DELETED_USER_ID) return "missing";
+  let user;
   try {
-    const user = await admin.auth().getUser(uid);
-    return user?.disabled ? "disabled" : "active";
+    user = await admin.auth().getUser(uid);
   } catch (e) {
     if (e?.code === "auth/user-not-found") return "missing";
     throw e;
   }
+  if (user?.disabled) return "deleting";
+  const profile = await db.doc(`users/${uid}`).get();
+  return profile.exists && profile.data()?.pendingDeletion ? "deleting" : "active";
 }
 
 // Niveaux d'alerte du plafond du jour : 80 % puis plafond atteint.
@@ -271,12 +290,6 @@ async function alertIfNearDailyCap(db, day, nowMs = Date.now(), backlog = null) 
   return sent;
 }
 
-/** Compte Auth : "active" | "disabled" | "missing" (null : uid supprimé ou absent). */
-async function accountState(uid) {
-  if (!uid || uid === DELETED_USER_ID) return "missing";
-  return filleulAccountState(uid);
-}
-
 /**
  * Parrainage échu qu'on ne peut pas verser maintenant (compte verrouillé,
  * erreur) : repoussé de RETRY_DELAY_MS pour ne pas bloquer la tête de file.
@@ -296,24 +309,26 @@ async function deferReferral(db, filleulUid, nowMs, reason) {
 }
 
 /**
- * Vérifie les comptes puis verse : filleul supprimé → annulé ; filleul
- * verrouillé (suppression en cours) → repoussé ; parrain supprimé ou
- * verrouillé → seul le filleul est payé.
+ * Vérifie les comptes puis verse :
+ * - filleul supprimé → parrainage annulé ;
+ * - filleul en cours de suppression (demande en période de grâce, ou purge)
+ *   → repoussé de 6 h : s'il annule sa suppression, il reçoit son mois ;
+ * - parrain supprimé ou en cours de suppression → seul le filleul est payé.
  */
 async function grantDueReferral(db, filleulUid, nowMs) {
-  const filleul = await accountState(filleulUid);
+  const filleul = await accountState(db, filleulUid);
   if (filleul === "missing") {
     const cancelled = await cancelPendingReferral(db, filleulUid);
     if (cancelled) console.log(`referralRewards: ${filleulUid} cancelled (account deleted)`);
     return { status: cancelled ? "cancelled" : "missing" };
   }
-  if (filleul === "disabled") {
-    await deferReferral(db, filleulUid, nowMs, "filleul-disabled");
-    return { status: "pending", reason: "filleul-disabled" };
+  if (filleul === "deleting") {
+    await deferReferral(db, filleulUid, nowMs, "filleul-deleting");
+    return { status: "pending", reason: "filleul-deleting" };
   }
   const referral = await db.doc(`referrals/${filleulUid}`).get();
   const parrainUid = referral.exists ? referral.data()?.parrainUid : null;
-  const parrain = await accountState(parrainUid);
+  const parrain = await accountState(db, parrainUid);
   return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active" });
 }
 
@@ -385,6 +400,7 @@ module.exports = {
   grantDueReferral,
   grantReferral,
   nextUtcDayStart,
+  oneMonthAfter,
   processReferralRewards,
   runReferralRewards,
   utcDay,

@@ -21,10 +21,12 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const ts = (ms) => admin.firestore.Timestamp.fromMillis(ms);
 const iso = (ms) => new Date(ms).toISOString();
+// Même jour du mois suivant, ramené au dernier jour du mois (voir oneMonthAfter).
 const plusOneMonth = (ms) => {
   const d = new Date(ms);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.toISOString();
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)).getUTCDate();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, Math.min(d.getUTCDate(), last),
+    d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds())).toISOString();
 };
 const sentEmails = () => Resend.mock.results.flatMap((r) => r.value.emails.send.mock.calls);
 
@@ -134,6 +136,22 @@ describe("validateReferralCode — saisie", () => {
     const docs = memoryStore({ "user_promos/parrain": { referralCode: "SAM-PARR-X1Y2" } });
     await expect(redeem("filleul", "SAM-PARR-X1Y2")).resolves.toMatchObject({ success: true, status: "pending" });
     expect(docs.get("referrals/filleul")).toMatchObject({ parrainUid: "parrain" });
+  });
+});
+
+describe("oneMonthAfter — calendrier", () => {
+  const { oneMonthAfter } = require("../src/billing/referralRewards");
+  const at = (y, m, d, h = 9, mi = 30) => Date.UTC(y, m - 1, d, h, mi);
+  it.each([
+    ["31 janvier → 28 février", at(2027, 1, 31), at(2027, 2, 28)],
+    ["31 janvier bissextile → 29 février", at(2028, 1, 31), at(2028, 2, 29)],
+    ["30 janvier → 28 février", at(2027, 1, 30), at(2027, 2, 28)],
+    ["31 mars → 30 avril", at(2027, 3, 31), at(2027, 4, 30)],
+    ["15 décembre → 15 janvier suivant", at(2026, 12, 15), at(2027, 1, 15)],
+    ["31 décembre → 31 janvier suivant", at(2026, 12, 31), at(2027, 1, 31)],
+    ["28 février → 28 mars", at(2027, 2, 28), at(2027, 3, 28)],
+  ])("%s, même heure", (_label, from, to) => {
+    expect(oneMonthAfter(from)).toBe(to);
   });
 });
 
@@ -375,6 +393,39 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     memoryStore({ "referrals/a": pending("p", T - HOUR) });
     admin.auth.mockReturnValue({ getUser: jest.fn().mockRejectedValue(Object.assign(new Error("down"), { code: "auth/internal-error" })) });
     await expect(runReferralRewards(admin.firestore(), T)).rejects.toThrow("all 1 due referrals failed");
+  });
+
+  it("holds the month of a referred user who asked for deletion (Auth still active), pays after a cancelled deletion", async () => {
+    const future = new Date(T + 25 * DAY).toISOString();
+    const docs = memoryStore({
+      "referrals/f": pending("p", T - HOUR),
+      "users/f": { pendingDeletion: { scheduledAt: iso(T - DAY), deletionDate: future } },
+    });
+    accounts.f = { creationTime: new Date(T - 2 * DAY).toUTCString() };
+    accounts.p = { creationTime: new Date(T - 90 * DAY).toUTCString() };
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ rewarded: 0, skipped: 1 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "pending", attempts: 1, lastSkipReason: "filleul-deleting" });
+    expect(docs.has("subscriptions/f")).toBe(false);
+    expect(docs.has("subscriptions/p")).toBe(false);
+
+    // Suppression annulée : versé au passage suivant l'échéance repoussée.
+    docs.set("users/f", {});
+    await runReferralRewards(admin.firestore(), T + 6 * HOUR);
+    expect(docs.get("referrals/f").status).toBe("rewarded");
+    expect(docs.get("subscriptions/f")).toMatchObject({ source: "referral_reward" });
+  });
+
+  it("pays only the referred user when the referrer asked for deletion (Auth still active)", async () => {
+    const docs = memoryStore({
+      "referrals/f": pending("p", T - HOUR),
+      "users/p": { pendingDeletion: { scheduledAt: iso(T - DAY), deletionDate: new Date(T + 25 * DAY).toISOString() } },
+    });
+    accounts.f = { creationTime: new Date(T - 2 * DAY).toUTCString() };
+    accounts.p = { creationTime: new Date(T - 90 * DAY).toUTCString() };
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ rewarded: 1 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "rewarded", filleulRewarded: true, parrainRewarded: false });
+    expect(docs.has("subscriptions/p")).toBe(false);
+    expect(docs.has("user_promos/p")).toBe(false);
   });
 
   it("does not cancel a referral already rewarded when the account disappears", async () => {
