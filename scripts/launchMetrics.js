@@ -110,7 +110,7 @@ async function trialToPaid(db, nowMs, excluded) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const requireFromFunctions = createRequire(path.join(__dirname, "../functions/package.json"));
+  const requireFromFunctions = createRequire(path.join(path.dirname(module.filename), "../functions/package.json"));
   const admin = requireFromFunctions("firebase-admin");
   admin.initializeApp({ projectId: args.project });
   const db = admin.firestore();
