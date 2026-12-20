@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router/react-navigation";
 import {
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -30,7 +31,17 @@ import { useToast } from "@/contexts/ToastContext";
 import { useChildPermissions, useChildRoles } from "@/hooks/useChildPermissions";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { masquerEnfant, obtenirPreferencesNotifications } from "@/services/userPreferencesService";
-import { getUserPromoState, fetchActivePromos, trackClick, dismissPromo as dismissPromoService } from "@/services/promoService";
+import {
+  DEFAULT_REFERRAL_APP_CONFIG,
+  getReferralAppConfig,
+  getUserPromoState,
+  fetchActivePromos,
+  hasPaidPremiumAccess,
+  hasRecordedAnEvent,
+  trackClick,
+  dismissPromo as dismissPromoService,
+} from "@/services/promoService";
+import { usePremium } from "@/contexts/PremiumContext";
 import { ReferralCard } from "@/components/suivibaby/dashboard/ReferralCard";
 import { PromoBanner } from "@/components/suivibaby/dashboard/PromoBanner";
 import { formatBirthDate, getAgeInMonths, getAgeLabel } from "@/utils/ageUtils";
@@ -67,7 +78,15 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
   const [showSignOutModal, setShowSignOutModal] = useState(false);
   const [errorModal, setErrorModal] = useState({ visible: false, message: "" });
   const [referralCode, setReferralCode] = useState("");
-  const [referralCount, setReferralCount] = useState(0);
+  const [referralMonths, setReferralMonths] = useState(0);
+  const [referralConfig, setReferralConfig] = useState(DEFAULT_REFERRAL_APP_CONFIG);
+  const { storeSubscription, billingPeriod, isGrandfathered, isTrial } = usePremium();
+  const paidAccess = hasPaidPremiumAccess({
+    hasActiveSubscription: storeSubscription?.hasActiveSubscription === true,
+    billingPeriod,
+    isGrandfathered,
+    isTrial,
+  });
   // null tant que l'état n'est pas lu : le lien de saisie n'apparaît qu'ensuite.
   const [hasBeenReferred, setHasBeenReferred] = useState<boolean | null>(null);
   const [marketingEnabled, setMarketingEnabled] = useState(false);
@@ -95,12 +114,14 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
         return;
       }
       let mounted = true;
-      Promise.all([getUserPromoState(), obtenirPreferencesNotifications()])
-        .then(async ([promoState, prefs]) => {
+      Promise.all([getUserPromoState(), obtenirPreferencesNotifications(), getReferralAppConfig(Platform.OS)])
+        .then(async ([promoState, prefs, refConfig]) => {
           if (!mounted) return;
           lastDrawerLoadRef.current = { key: cacheKey, at: Date.now() };
           setReferralCode(promoState.referralCode ?? "");
-          setReferralCount(promoState.referralCount);
+          // Mois réellement versés (le serveur ne compte plus les codes saisis).
+          setReferralMonths(promoState.referralRewardsGranted ?? promoState.referralCount ?? 0);
+          setReferralConfig(refConfig);
           setHasBeenReferred(Boolean(promoState.referredBy));
           setMarketingEnabled(prefs.marketing);
           // Load active promos if marketing enabled
@@ -380,15 +401,18 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
           </View>
         )}
 
-        {/* Referral card (controlled by marketing toggle) */}
-        {marketingEnabled && referralCode && (
+        {/* Carte de parrainage : fonction du service, pas une communication
+            marketing (décision du 20/12) ; montrée après le premier événement
+            enregistré, masquable à distance (app_config/referral). */}
+        {referralCode && referralConfig.showInApp && hasRecordedAnEvent(children) && (
           <View style={{ marginHorizontal: 16, marginBottom: 12 }}>
             <ReferralCard
               referralCode={referralCode}
-              referralCount={referralCount}
+              monthsEarned={referralMonths}
+              paidAccess={paidAccess}
               onCopyCode={() => showToast("Code copié !")}
               onEnterCode={
-                hasBeenReferred === false
+                hasBeenReferred === false && referralConfig.entryVisible
                   ? () => guardedPush("/settings/referral-code" as any)
                   : undefined
               }

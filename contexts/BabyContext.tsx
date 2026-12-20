@@ -22,6 +22,11 @@ export interface Child {
   allergies?: string[];
   /** Terme de naissance en semaines d'aménorrhée (facultatif, rapport pour le pédiatre). */
   termWeeks?: number | null;
+  /**
+   * Dernier événement par catégorie, tenu par le serveur (lecture seule) ;
+   * `any` : dernier événement toutes catégories (null : aucun).
+   */
+  lastEventAt?: { any?: unknown } | null;
 }
 
 const DEFAULT_REMINDERS: ReminderPreferences = {

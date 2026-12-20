@@ -186,6 +186,7 @@ export default function ReferralCodeScreen() {
       const { outcome } = state.result;
       const end = formatRewardEnd(state.result.expiresAt);
       const planned = formatPlannedAt(state.result.plannedAt);
+      const noChild = outcome === "pending" && state.result.reason === "no-child";
       const title =
         outcome === "rewarded" ? "1 mois Premium offert" : outcome === "pending" ? "Code accepté" : "Code enregistré";
       const body =
@@ -193,9 +194,13 @@ export default function ReferralCodeScreen() {
           ? end
             ? `Premium est actif jusqu'au ${end}.`
             : "Premium est actif pour un mois."
-          : outcome === "pending"
-            ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Le début peut être décalé de quelques heures. Vous n'avez rien à faire.`
-            : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
+          : noChild
+            ? `Ajoutez votre enfant dans l'application (ou acceptez l'invitation de l'autre parent) : votre mois Premium sera versé ensuite${planned ? `, au plus tôt le ${planned}` : ""}. Sans enfant ajouté dans les 90 jours, le code ne donne pas de mois.`
+            : outcome === "pending"
+              ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Le début peut être décalé de quelques heures. Vous n'avez rien à faire.`
+              : outcome === "refused"
+                ? "Ce code vient d'une personne qui suit le même enfant que vous : il ne donne pas de mois Premium."
+                : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
@@ -346,9 +351,11 @@ export default function ReferralCodeScreen() {
             >
               <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
               <Text style={[styles.infoText, { color: nc.textStrong }]}>
-                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois est prévu une
-                fois votre compte âgé de 24 heures, et s&apos;arrête de lui-même : aucun paiement
-                n&apos;est demandé.
+                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois est versé une
+                fois votre compte âgé de 24 heures et votre enfant ajouté (comme parent), et
+                s&apos;arrête de lui-même : aucun paiement n&apos;est demandé. Le code d&apos;une
+                personne qui suit déjà le même enfant que vous (autre parent, proche, nounou) ne
+                donne pas de mois.
               </Text>
             </View>
           </ScrollView>

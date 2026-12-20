@@ -1,11 +1,11 @@
 // components/suivibaby/dashboard/ReferralCard.tsx
-// Referral program card with share functionality
+// Carte du parrainage : code à partager, mois réellement reçus, rien de plus
+// (décisions du 20/12 : pas de paliers, pas de compte des codes saisis).
 
 import { radius, space } from "@/constants/tokens";
 import { getNeutralColors } from "@/constants/dashboardColors";
 import { APP_NAME } from "@/constants/app";
 import { Colors } from "@/constants/theme";
-import { REFERRAL_TIERS, getReferralTier } from "@/types/promo";
 import FontAwesome from "@expo/vector-icons/FontAwesome6";
 import * as Haptics from "expo-haptics";
 import React, { memo, useCallback } from "react";
@@ -19,9 +19,40 @@ import {
 } from "react-native";
 import { pressedOpacity, RIPPLE_CLIP, usePressRipple } from "@/components/ui/pressFeedback";
 
+/** Mois au plus versés à un même parrain (serveur : REFERRAL_REWARD_CAP). */
+export const REFERRAL_MAX_MONTHS = 10;
+
+/** Texte de la carte selon l'état du compte (exporté pour les tests). */
+export function referralCardCopy(monthsEarned: number, paidAccess: boolean): { description: string; earned: string | null } {
+  const months = Math.max(0, Math.floor(monthsEarned));
+  const earned =
+    months > 0 ? `${months} mois Premium reçu${months > 1 ? "s" : ""} grâce à vos invitations` : null;
+  if (paidAccess) {
+    return {
+      description:
+        "La famille que vous invitez reçoit 1 mois Premium offert. Votre abonnement couvre déjà Premium : aucun mois n'est ajouté au vôtre.",
+      earned,
+    };
+  }
+  if (months >= REFERRAL_MAX_MONTHS) {
+    return {
+      description: `Vous avez reçu les ${REFERRAL_MAX_MONTHS} mois du programme. Vos invitations offrent toujours 1 mois Premium à la famille invitée.`,
+      earned,
+    };
+  }
+  return {
+    description:
+      "La famille que vous invitez reçoit 1 mois Premium offert, et vous aussi, une fois qu'elle a ajouté son enfant (jusqu'à 10 mois).",
+    earned,
+  };
+}
+
 interface ReferralCardProps {
   referralCode: string;
-  referralCount: number;
+  /** Mois réellement versés à ce compte (jamais les codes saisis). */
+  monthsEarned: number;
+  /** Abonnement, essai, achat à vie ou grandfathered : rien n'est ajouté. */
+  paidAccess: boolean;
   onCopyCode: () => void;
   /** Shown only while this account has not used someone's code. */
   onEnterCode?: () => void;
@@ -31,7 +62,8 @@ interface ReferralCardProps {
 
 export const ReferralCard = memo(function ReferralCard({
   referralCode,
-  referralCount,
+  monthsEarned,
+  paidAccess,
   onCopyCode,
   onEnterCode,
   colorScheme = "light",
@@ -40,13 +72,13 @@ export const ReferralCard = memo(function ReferralCard({
   const ripple = usePressRipple();
   const nc = getNeutralColors(colorScheme);
   const tint = Colors[colorScheme].tint;
-  const currentTier = getReferralTier(referralCount);
+  const copy = referralCardCopy(monthsEarned, paidAccess);
 
   const handleShare = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await Share.share({
-        message: `Rejoins-moi sur ${APP_NAME} pour suivre le développement de ton bébé ! Utilise mon code ${referralCode} pour obtenir 1 mois Premium offert. https://suivibaby.com/invite/${referralCode}`,
+        message: `Je t'invite sur ${APP_NAME}, l'app de suivi de bébé. Avec mon code ${referralCode}, tu reçois 1 mois Premium offert : https://suivibaby.com/invite/${referralCode}`,
       });
     } catch {
       // User cancelled
@@ -59,9 +91,6 @@ export const ReferralCard = memo(function ReferralCard({
     onCopyCode();
   }, [referralCode, onCopyCode]);
 
-  // Find next tier
-  const nextTier = REFERRAL_TIERS.find((t) => referralCount < t.minReferrals);
-
   return (
     <View
       style={[
@@ -72,8 +101,7 @@ export const ReferralCard = memo(function ReferralCard({
         },
       ]}
       accessibilityRole="summary"
-      accessibilityLabel={`Programme parrainage : ${referralCount} parrainage${referralCount > 1 ? "s" : ""}`}
-      accessibilityHint="Partagez votre code pour gagner des récompenses"
+      accessibilityLabel={`Inviter des parents. ${copy.description}${copy.earned ? ` ${copy.earned}.` : ""}`}
     >
       {/* Accent strip */}
       <View style={[styles.accentStrip, { backgroundColor: tint }]} />
@@ -87,48 +115,15 @@ export const ReferralCard = memo(function ReferralCard({
             {"Inviter des parents"}
           </Text>
         </View>
-        {currentTier && (
-          <View style={[styles.tierBadge, { backgroundColor: tint + "15" }]}>
-            <FontAwesome
-              name={
-                REFERRAL_TIERS.find((t) => t.tier === currentTier)?.icon ??
-                "medal"
-              }
-              size={10}
-              color={tint}
-            />
-            <Text style={[styles.tierText, { color: tint }]}>
-              {REFERRAL_TIERS.find((t) => t.tier === currentTier)?.label}
-            </Text>
-          </View>
-        )}
       </View>
 
       {/* Description */}
       <Text style={[styles.description, { color: nc.textLight }]}>
-        {"Partagez votre code et gagnez 1 mois Premium par parrainage"}
+        {copy.description}
       </Text>
 
-      {/* Progress to next tier */}
-      {nextTier && (
-        <View style={styles.progressRow}>
-          <View
-            style={[styles.progressBg, { backgroundColor: nc.borderLight }]}
-          >
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  backgroundColor: tint,
-                  width: `${Math.min(100, Math.round((referralCount / nextTier.minReferrals) * 100))}%`,
-                },
-              ]}
-            />
-          </View>
-          <Text style={[styles.progressText, { color: nc.textLight }]}>
-            {referralCount}/{nextTier.minReferrals} {nextTier.label}
-          </Text>
-        </View>
+      {copy.earned && (
+        <Text style={[styles.earnedText, { color: nc.textStrong }]}>{copy.earned}</Text>
       )}
 
       {/* Code + actions */}
@@ -226,43 +221,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
   },
-  tierBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xxs,
-    paddingHorizontal: space.xs,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
-  },
-  tierText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
   description: {
     fontSize: 13,
     lineHeight: 18,
     marginBottom: 10,
   },
-  progressRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    marginBottom: space.sm,
-  },
-  progressBg: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 2,
-  },
-  progressText: {
-    fontSize: 12,
-    fontWeight: "500",
-    minWidth: 80,
+  earnedText: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginBottom: 10,
   },
   actions: {
     flexDirection: "row",
