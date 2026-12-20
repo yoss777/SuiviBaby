@@ -510,6 +510,12 @@ async function grantDueReferral(db, filleulUid, nowMs, config = null) {
     return { status: referral.exists ? referral.data()?.status || "rewarded" : "missing" };
   }
   const parrainUid = referral.data()?.parrainUid ?? null;
+  // Vérification de fraude en cours (champ posé à la main en console, CGU
+  // 9.8 : 15 jours d'observations) : rien n'est versé tant qu'il est là.
+  if (referral.data()?.hold === "fraud-review") {
+    await deferReferral(db, filleulUid, nowMs, "fraud-review");
+    return { status: "pending", reason: "fraud-review", plannedAtMs: null };
+  }
   const eligibleMs = referral.data()?.eligibleAt?.toMillis?.();
   if (Number.isFinite(eligibleMs) && eligibleMs > nowMs) {
     return { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };

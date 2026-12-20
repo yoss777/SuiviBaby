@@ -652,6 +652,16 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     expect(docs.has("user_promos/filleul")).toBe(false);
   });
 
+  it("pays nothing while a referral is held for a fraud review, then pays once the hold is lifted", async () => {
+    const docs = memoryStore({ ...kid("f"), "referrals/f": pending("p", T - HOUR, { hold: "fraud-review" }) });
+    old("f"); old("p");
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ rewarded: 0, skipped: 1 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "pending", lastSkipReason: "fraud-review" });
+    expect(docs.has("subscriptions/f")).toBe(false);
+    const r = docs.get("referrals/f"); delete r.hold; docs.set("referrals/f", r);
+    await expect(runReferralRewards(admin.firestore(), T + 6 * HOUR)).resolves.toMatchObject({ rewarded: 1 });
+  });
+
   it("reports the waiting backlog while payouts are paused", async () => {
     memoryStore({ ...kid("f"), "referrals/f": pending("p", T - HOUR), "app_config/referral": { payouts: false } });
     old("f");
