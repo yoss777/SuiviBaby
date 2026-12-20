@@ -4,11 +4,12 @@
  * pourcentages (un pourcentage n'est donné qu'à partir de 5 comptes).
  *
  * - Activation : parmi les comptes inscrits depuis au moins 7 jours, ceux qui
- *   ont saisi un événement daté d'avant la fin de leur 7e jour. Pas de borne
- *   basse : un événement daté d'avant l'inscription (biberon « il y a 2 h »
- *   saisi juste après) n'a pu être saisi qu'après, il compte.
+ *   ont ENREGISTRÉ un événement pendant leurs 7 premiers jours.
  * - Actifs à J+7 : parmi les comptes inscrits depuis au moins 14 jours, ceux qui
- *   ont saisi un événement entre le 7e et le 14e jour.
+ *   ont enregistré un événement entre le 7e et le 14e jour.
+ * Le moment retenu est createdAt (posé par le serveur, non modifiable), pas la
+ * date choisie par le parent : un biberon saisi à J+9 mais daté de J+5 compte
+ * pour J+9.
  * - Enfants suivis par plusieurs personnes, et rapport → essai (O3) : lus dans
  *   le dernier agrégat metrics_weekly (fonction computeConversionMetrics).
  * - Essai → payant : comptes dont l'essai (hors sandbox) a commencé il y a plus
@@ -82,18 +83,33 @@ async function signupCohort(auth, sinceMs, untilMs, excluded) {
   return users;
 }
 
-/** Nombre d'événements saisis par uid dans [fromMs, toMs) (index userId + date). */
-async function eventsBetween(db, admin, uid, fromMs, toMs) {
+// Marge pour un événement daté un peu dans le futur (horloge du téléphone).
+const FUTURE_DATE_MARGIN_MS = DAY_MS;
+
+/**
+ * L'uid a-t-il enregistré un événement (createdAt) dans [fromMs, toMs) ?
+ * Un événement enregistré avant toMs a une date antérieure (on ne saisit pas
+ * l'avenir) : la requête sur la date, avec l'index existant (userId ASC,
+ * date DESC), contient donc tous les candidats ; createdAt tranche ensuite.
+ * Sans createdAt (très anciens événements), la date sert de repli.
+ */
+async function recordedBetween(db, admin, uid, fromMs, toMs) {
   const Timestamp = admin.firestore.Timestamp;
   const snap = await db.collection("events")
     .where("userId", "==", uid)
-    .where("date", ">=", Timestamp.fromMillis(fromMs))
-    .where("date", "<", Timestamp.fromMillis(toMs))
-    // Index existant (userId ASC, date DESC) : pas de nouvel index à créer.
+    .where("date", "<", Timestamp.fromMillis(toMs + FUTURE_DATE_MARGIN_MS))
     .orderBy("date", "desc")
-    .count()
+    .select("createdAt", "date")
     .get();
-  return snap.data().count;
+  return recordedInWindow(snap.docs.map((d) => d.data()), fromMs, toMs);
+}
+
+/** Pur, testable : un des événements a-t-il été enregistré dans [fromMs, toMs) ? */
+function recordedInWindow(events, fromMs, toMs) {
+  return events.some(({ createdAt, date }) => {
+    const at = typeof createdAt?.toMillis === "function" ? createdAt.toMillis() : date?.toMillis?.();
+    return Number.isFinite(at) && at >= fromMs && at < toMs;
+  });
 }
 
 async function trialToPaid(db, nowMs, excluded) {
@@ -128,11 +144,11 @@ async function main() {
     // Inscrits depuis moins de 7 jours : pas encore mesurables (biais à la baisse).
     if (nowMs - u.created >= 7 * DAY_MS) {
       activationCohort += 1;
-      if ((await eventsBetween(db, admin, u.uid, 0, u.created + 7 * DAY_MS)) > 0) activated += 1;
+      if (await recordedBetween(db, admin, u.uid, u.created, u.created + 7 * DAY_MS)) activated += 1;
     }
     if (nowMs - u.created >= 14 * DAY_MS) {
       matured += 1;
-      if ((await eventsBetween(db, admin, u.uid, u.created + 7 * DAY_MS, u.created + 14 * DAY_MS)) > 0) activeD7 += 1;
+      if (await recordedBetween(db, admin, u.uid, u.created + 7 * DAY_MS, u.created + 14 * DAY_MS)) activeD7 += 1;
     }
   }
 
@@ -169,4 +185,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, ratio };
+module.exports = { parseArgs, ratio, recordedInWindow };
