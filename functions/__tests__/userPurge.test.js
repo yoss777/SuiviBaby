@@ -295,4 +295,34 @@ describe("purge — parrainage en attente du parrain supprimé", () => {
     expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: DELETED_USER_ID, filleulUid: "filleulX", status: "pending" });
     expect(docs.has("referrals/filleulY")).toBe(false);
   });
+
+  it("does not anonymise a record replaced by a new entry between the query and the write", async () => {
+    const docs = memoryStore({
+      ...seed(),
+      "referrals/filleulX": { parrainUid: UID, filleulUid: "filleulX", status: "refused_retryable", retryableRefusals: 1 },
+    });
+    const db = adminMod.firestore();
+    const orig = db.collection.getMockImplementation();
+    let raced = false;
+    db.collection.mockImplementation((name) => {
+      const q = orig(name);
+      if (name !== "referrals") return q;
+      const { where, get } = q;
+      let byStatus = false;
+      q.where = (f, op, v) => { if (f === "status") byStatus = true; return where(f, op, v); };
+      q.get = async () => {
+        const result = await get();
+        if (byStatus && !raced && result.size > 0) {
+          raced = true;
+          // Le filleul saisit le code d'une autre famille entre-temps.
+          docs.set("referrals/filleulX", { parrainUid: "other", filleulUid: "filleulX", status: "pending", retryableRefusals: 2 });
+        }
+        return result;
+      };
+      return q;
+    });
+    await fns.processScheduledDeletions();
+    expect(raced).toBe(true);
+    expect(docs.get("referrals/filleulX")).toMatchObject({ parrainUid: "other", status: "pending", retryableRefusals: 2 });
+  });
 });

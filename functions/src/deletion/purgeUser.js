@@ -155,9 +155,15 @@ async function purgeUserData(db, uid) {
         .limit(BATCH_LIMIT)
         .get();
       if (found.empty) break;
-      const batch = db.batch();
-      found.docs.forEach((d) => batch.update(d.ref, { parrainUid: DELETED_USER_ID }));
-      await batch.commit();
+      // Une transaction par dossier, qui relit parrainUid et le statut : entre
+      // la requête et l'écriture, un refus suivi d'une nouvelle saisie peut
+      // avoir remplacé le dossier (autre parrain), qu'il ne faut pas toucher.
+      await Promise.all(found.docs.map((d) => db.runTransaction(async (tx) => {
+        const fresh = await tx.get(d.ref);
+        if (fresh.exists && fresh.data()?.parrainUid === uid && fresh.data()?.status === status) {
+          tx.update(d.ref, { parrainUid: DELETED_USER_ID });
+        }
+      })));
       if (found.size < BATCH_LIMIT) break;
     }
   }

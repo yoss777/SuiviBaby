@@ -598,6 +598,26 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
       .resolves.toMatchObject({ status: "rewarded", filleulRewarded: true });
   });
 
+  it("pays nothing when a fraud review is set between the checks and the payout transaction", async () => {
+    const docs = memoryStore({ ...kid("f"), "referrals/f": pending("p", T - HOUR) });
+    old("f"); old("p");
+    const auth = admin.auth();
+    const real = auth.getUser;
+    auth.getUser = jest.fn(async (uid) => {
+      // Lecture de l'état du parrain : dernière étape avant la transaction.
+      if (uid === "p") docs.set("referrals/f", { ...docs.get("referrals/f"), hold: "fraud-review" });
+      return real(uid);
+    });
+    admin.auth.mockReturnValue(auth);
+    await runReferralRewards(admin.firestore(), T);
+    expect(docs.get("referrals/f")).toMatchObject({ status: "pending", hold: "fraud-review" });
+    expect(docs.has("subscriptions/f")).toBe(false);
+    expect(docs.has("subscriptions/p")).toBe(false);
+    // Le refus « même foyer » ne passe pas non plus sous vérification.
+    await expect(refuseReferral(admin.firestore(), "f", T, "same-household", { expectedParrainUid: "p" }))
+      .resolves.toMatchObject({ status: "pending", reason: "fraud-review" });
+  });
+
   it("keeps the code consumed when a retryable refusal is under fraud review", async () => {
     memoryStore({
       ...CODE,
@@ -627,6 +647,17 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     await expect(runReferralRewards(admin.firestore(), T + 2 * DAY)).resolves.toMatchObject({ rewarded: 1 });
     expect(docs.get("subscriptions/f")).toMatchObject({ source: "referral_reward" });
     expect(docs.get("subscriptions/p")).toMatchObject({ source: "referral_reward" });
+  });
+
+  it("counts the 90 days from the code entry (createdAt), as in the terms", async () => {
+    const { REFERRAL_CHILD_MAX_WAIT_MS } = require("../src/billing/referralRewards");
+    const docs = memoryStore({ "referrals/f": pending("p", T - HOUR, { createdAt: ts(T - REFERRAL_CHILD_MAX_WAIT_MS) }) });
+    old("f"); old("p");
+    // Première absence d'enfant constatée aujourd'hui, mais code saisi il y a 90 jours.
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ expired: 1 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "expired", expiredReason: "no-child" });
+    memoryStore({ "referrals/f": pending("p", T - HOUR, { createdAt: ts(T - REFERRAL_CHILD_MAX_WAIT_MS + DAY) }) });
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ waitingChild: 1 });
   });
 
   it("expires a referral still without a child after 90 days of waiting", async () => {

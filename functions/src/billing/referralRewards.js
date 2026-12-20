@@ -224,6 +224,18 @@ function replacedSince(data, expectedParrainUid) {
   return expectedParrainUid !== undefined && (data?.parrainUid ?? null) !== expectedParrainUid;
 }
 
+/**
+ * Contrôles revus DANS la transaction de versement ou de refus, car ils ont pu
+ * changer depuis les lectures de grantDueReferral : dossier remplacé (autre
+ * parrain) ou vérification de fraude posée entre-temps (champ hold).
+ * Renvoie le résultat « en attente » à rendre, ou null si on peut continuer.
+ */
+function changedSinceCheck(data, expectedParrainUid) {
+  if (data?.hold) return { status: "pending", reason: "fraud-review", plannedAtMs: null };
+  if (replacedSince(data, expectedParrainUid)) return { status: "pending", reason: "replaced", plannedAtMs: null };
+  return null;
+}
+
 async function grantReferral(db, filleulUid, nowMs, { payParrain = true, expectedParrainUid } = {}) {
   const Timestamp = admin.firestore.Timestamp;
   return db.runTransaction(async (tx) => {
@@ -233,7 +245,8 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true, expecte
     const data = referral.data() || {};
     // Parrainages d'avant le versement différé : récompensés à la saisie.
     if (data.status !== "pending") return { status: data.status || "rewarded" };
-    if (replacedSince(data, expectedParrainUid)) return { status: "pending", reason: "replaced", plannedAtMs: null };
+    const changed = changedSinceCheck(data, expectedParrainUid);
+    if (changed) return changed;
 
     const eligibleMs = data.eligibleAt?.toMillis?.();
     if (!Number.isFinite(eligibleMs)) return { status: "pending", reason: "waiting", plannedAtMs: null };
@@ -359,7 +372,8 @@ async function refuseReferral(db, filleulUid, nowMs, reason, { expectedParrainUi
     const ref = db.doc(`referrals/${filleulUid}`);
     const snap = await tx.get(ref);
     if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
-    if (replacedSince(snap.data(), expectedParrainUid)) return { status: "pending", reason: "replaced", plannedAtMs: null };
+    const changed = changedSinceCheck(snap.data(), expectedParrainUid);
+    if (changed) return changed;
     const previousRefusals = Number(snap.data()?.retryableRefusals) || 0;
     const retryable = reason === "same-household" && previousRefusals + 1 < MAX_RETRYABLE_REFUSALS;
     tx.update(ref, {
@@ -379,8 +393,10 @@ async function refuseReferral(db, filleulUid, nowMs, reason, { expectedParrainUi
 }
 
 /**
- * Filleul sans enfant à l'échéance : nouvel essai dans 24 h. Après
- * REFERRAL_CHILD_MAX_WAIT_MS d'attente, le parrainage expire sans mois.
+ * Filleul sans enfant à l'échéance : nouvel essai dans 24 h. Le parrainage
+ * expire sans mois REFERRAL_CHILD_MAX_WAIT_MS après la saisie du code
+ * (createdAt, comme dans les CGU 9.8) ; à défaut (anciens dossiers), après
+ * la première absence d'enfant constatée.
  */
 async function holdForChild(db, filleulUid, nowMs) {
   const Timestamp = admin.firestore.Timestamp;
@@ -388,8 +404,9 @@ async function holdForChild(db, filleulUid, nowMs) {
     const ref = db.doc(`referrals/${filleulUid}`);
     const snap = await tx.get(ref);
     if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
+    const enteredMs = snap.data()?.createdAt?.toMillis?.();
     const sinceMs = snap.data()?.waitingChildSince?.toMillis?.();
-    const since = Number.isFinite(sinceMs) ? sinceMs : nowMs;
+    const since = Number.isFinite(enteredMs) ? enteredMs : Number.isFinite(sinceMs) ? sinceMs : nowMs;
     if (nowMs - since >= REFERRAL_CHILD_MAX_WAIT_MS) {
       tx.update(ref, {
         status: "expired",
