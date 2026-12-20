@@ -1860,12 +1860,15 @@ describe("user_promos referral fields (audit A2)", () => {
     await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralCount: 50 }));
     // Compteur de mois versés au parrain (plafond de 10) : serveur uniquement.
     await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralRewardsGranted: -100 }));
+    // Motif d'un refus au versement, affiché par l'app : serveur uniquement.
+    await assertFails(updateDoc(doc(db, "user_promos", ALICE_UID), { referralRefusal: { canRetry: true } }));
   });
 
   test("a new promo document cannot carry referral fields", async () => {
     const db = authedFirestore(CHARLIE_UID);
     await assertFails(setDoc(doc(db, "user_promos", CHARLIE_UID), { referralCode: "SAM-ALIC-E123" }));
     await assertFails(setDoc(doc(db, "user_promos", CHARLIE_UID), { referralRewardsGranted: -100 }));
+    await assertFails(setDoc(doc(db, "user_promos", CHARLIE_UID), { referralRefusal: { canRetry: true } }));
     await assertSucceeds(
       setDoc(doc(db, "user_promos", CHARLIE_UID), { seenPromos: [], referralCount: 0, referralRewards: [] })
     );
