@@ -46,7 +46,7 @@ export function referralCardCopy(
     };
   }
   return {
-    description: `${offer} Vous recevez aussi 1 mois quand il a ajouté son enfant (${REFERRAL_MAX_MONTHS} mois au maximum).`,
+    description: `${offer} Vous recevez aussi 1 mois quand il a ajouté son enfant (sous conditions, ${REFERRAL_MAX_MONTHS} mois au maximum).`,
     earned,
   };
 }
