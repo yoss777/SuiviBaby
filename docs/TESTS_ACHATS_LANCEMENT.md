@@ -31,8 +31,16 @@ installée depuis TestFlight (iPhone) et la piste de test Play (Android), jamais
 | # | Scénario | Attendu | iPhone | Samsung |
 |---|---|---|---|---|
 | B1 | Résiliation de l'annuel (store) | Premium gardé jusqu'à `expiresAt`, puis retour au gratuit app ouverte ; aucun nouveau débit | | |
-| B2 | Remboursement (Play : Commandes → Rembourser ; iPhone : impossible en Sandbox, à tester par l'événement de test RevenueCat) | Premium retiré ; `status` mis à jour par le webhook | | |
+| B2 | Remboursement. Samsung : Play Console → Commandes → Rembourser. iPhone : voir ci-dessous | Premium retiré tout de suite (événement `CANCELLATION` avec `cancel_reason: CUSTOMER_SUPPORT`) ; `subscriptions/{uid}` repassé en gratuit | | |
 | B3 | Fin de l'essai annulé avant son terme | Aucun débit ; retour au gratuit à la fin de l'essai | | |
+
+**B2 sur iPhone.** Le remboursement se teste en Sandbox, mais seulement par une demande faite depuis l'app avec
+l'API StoreKit `beginRefundRequest` (RevenueCat : `beginRefundRequestForActiveEntitlement`). La feuille de
+demande s'ouvre et le résultat (accepté ou refusé) remonte à RevenueCat, puis au webhook. **L'app n'appelle pas
+cette API aujourd'hui** : à trancher par Yoss avant le 06/01 :
+- soit un bouton réservé aux builds de test (TestFlight), sans effet dans la version publiée ;
+- soit B2 validé sur le Samsung seulement : le traitement serveur est le même pour les deux stores
+  (`functions/src/billing/revenuecat.js`, `cancel_reason: CUSTOMER_SUPPORT`, couvert par les tests du webhook).
 
 ## C. Comptes et restauration
 
@@ -69,5 +77,7 @@ on lance la tâche planifiée. Le code testé est celui de la production (`funct
 
 ## Décision du 06/01
 
-Go si A1 à A3, B1, C1, C2 et D sont OK sur les deux téléphones. Un KO sur A4, B2 ou C4 se corrige sans bloquer
-le lancement discret du 07/01, mais doit être réglé avant la soumission aux stores (18–22/01).
+Go si A1 à A3, B1, C1, C2 et D sont OK sur les deux téléphones. Un KO sur A4, B2, B3, C3 ou C4 se corrige sans
+bloquer le lancement discret du 07/01, mais doit être réglé avant la soumission aux stores (18–22/01) : B3 (aucun
+débit après un essai annulé) et C3 (un compte gratuit ne récupère pas le Premium d'un autre compte sur le même
+téléphone) sont validés avant le lancement public.
