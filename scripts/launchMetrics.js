@@ -16,9 +16,8 @@
  *   de 15 jours ; payant si un premier paiement suit l'essai.
  * - Sessions sans plantage : pas ici, voir Sentry (Release Health).
  *
- * Limites : un événement est compté pour la personne qui l'a saisi (un parent
- * qui ne fait que consulter compte comme inactif) ; la date retenue est celle
- * de l'événement (`date`), choisie par l'utilisateur.
+ * Limite : un événement est compté pour la personne qui l'a saisi (un parent
+ * qui ne fait que consulter compte comme inactif).
  *
  * Usage (identifiants Google par défaut, `gcloud auth application-default login`) :
  *   node scripts/launchMetrics.js --since=2027-02-02 [--until=2027-03-01]
