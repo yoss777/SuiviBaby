@@ -539,7 +539,9 @@ button { font: inherit; color: inherit; }
 .card .card__note { margin-top: 16px; font-size: 14px; }
 
 /* ---------- Page d'invitation (parrainage) ---------- */
-.invite-code__value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 22px; font-weight: 700; letter-spacing: .06em; color: var(--text); margin: 4px 0 8px; }
+.invite-code__value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 22px; font-weight: 700; letter-spacing: .06em; color: var(--text); margin: 4px 0 8px; overflow-wrap: anywhere; }
+.invite-code__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.card .invite-code__copy { margin-top: 0; min-height: 44px; }
 .invite-stores { margin-top: 24px; }
 
 /* ---------- Formulaire de rétractation (/retractation) ---------- */
