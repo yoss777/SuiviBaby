@@ -391,6 +391,8 @@ export interface ReferralRedeemResult {
    * taken but gives no month (same child followed by both accounts).
    */
   reason?: "no-child" | "same-household" | null;
+  /** refused: the code was freed, another family's code can be entered. */
+  retryable?: boolean;
 }
 
 /**
@@ -423,6 +425,7 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
         expiresAt?: string | null;
         plannedAt?: string | null;
         reason?: string | null;
+        retryable?: boolean;
       }
     >(functions, "validateReferralCode");
     const { data } = await call({ referralCode: normalizeReferralCodeInput(code) });
@@ -435,7 +438,13 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       throw Object.assign(new Error(GENERIC_REFERRAL_ERROR), { mapped: true });
     }
     if (data.status === "refused") {
-      return { outcome: "refused", expiresAt: null, plannedAt: null, reason: "same-household" };
+      return {
+        outcome: "refused",
+        expiresAt: null,
+        plannedAt: null,
+        reason: "same-household",
+        retryable: data.retryable === true,
+      };
     }
     if (data.status === "pending") {
       return {

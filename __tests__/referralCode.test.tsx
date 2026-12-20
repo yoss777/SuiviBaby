@@ -146,6 +146,7 @@ describe("referral code service", () => {
       expiresAt: null,
       plannedAt: null,
       reason: "same-household",
+      retryable: false,
     });
   });
 
@@ -257,6 +258,18 @@ describe("referral code screen", () => {
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
     expect(screen.getByText(/ne donne pas de mois Premium/)).toBeTruthy();
+    // Definitive refusal: no second code offered.
+    expect(screen.queryByText("Saisir un autre code")).toBeNull();
+  });
+
+  it("offers another code when the server freed it after a same-household refusal", async () => {
+    mockCallable.mockResolvedValueOnce({ data: { success: true, status: "refused", reason: "same-household", retryable: true } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText(/Vous pouvez saisir le code d'une autre famille/)).toBeTruthy();
+    fireEvent.press(screen.getByText("Saisir un autre code"));
+    expect(await screen.findByLabelText("Code de parrainage")).toBeTruthy();
     expect(screen.queryByText(/abonnement actuel/)).toBeNull();
   });
 

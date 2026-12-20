@@ -83,7 +83,7 @@ export function resultCopy(
     case "refused":
       return {
         title: "Pas de mois avec ce code",
-        body: "Ce code ne donne pas de mois Premium : vous suivez déjà le même enfant que la personne qui vous l'a envoyé.",
+        body: `Ce code ne donne pas de mois Premium : vous suivez déjà le même enfant que la personne qui vous l'a envoyé.${result.retryable ? " Vous pouvez saisir le code d'une autre famille." : ""}`,
         positive: false,
       };
     default:
@@ -258,6 +258,19 @@ export default function ReferralCodeScreen() {
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
             {body}
           </Text>
+          {state.result.outcome === "refused" && state.result.retryable ? (
+            <TouchableOpacity
+              style={[styles.secondaryButton, { borderColor: tint }]}
+              onPress={() => {
+                setCode("");
+                setError(null);
+                setState({ kind: "form" });
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.secondaryButtonText, { color: tint }]}>Saisir un autre code</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             style={[styles.submitButton, { backgroundColor: nc.todayAccent, shadowColor: nc.todayAccent }]}
             onPress={() => router.back()}
