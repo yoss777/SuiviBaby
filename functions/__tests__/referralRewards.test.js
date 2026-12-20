@@ -3,7 +3,10 @@
 // quand le compte filleul a 24 h, plafond de 30 parrainages récompensés par
 // jour UTC, plafond de 10 par parrain, alerte à 80 %.
 require("./setup");
-const { memoryStore } = require("./memoryFirestore");
+const { memoryStore: baseStore } = require("./memoryFirestore");
+// Parrainage ouvert dans ces tests (le serveur est fermé sans ce document).
+const OPEN = { "app_config/referral": { acceptCodes: true, payouts: true } };
+const memoryStore = (seed = {}, ...rest) => baseStore({ ...OPEN, ...seed }, ...rest);
 const fns = require("../index");
 const admin = require("firebase-admin");
 const { Resend } = require("resend");
@@ -774,7 +777,7 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     account("filleul", 3 * DAY);
     await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ details: { reason: "program-closed" } });
 
-    const docs = memoryStore({ ...CODE, ...kid("filleul"), "app_config/referral": { payouts: false } });
+    const docs = memoryStore({ ...CODE, ...kid("filleul"), "app_config/referral": { acceptCodes: true, payouts: false } });
     const result = await redeem("filleul", "SAM-AAAA-BBBB");
     expect(result).toMatchObject({ status: "pending", reason: "waiting" });
     expect(docs.get("referrals/filleul").status).toBe("pending");
@@ -782,7 +785,19 @@ describe("règles du board du 20/12 — foyer, enfant, limite par parrain, inter
     expect(docs.has("subscriptions/filleul")).toBe(false);
 
     // Interrupteur rouvert : versé au passage suivant.
-    docs.set("app_config/referral", {});
+    docs.set("app_config/referral", { acceptCodes: true, payouts: true });
     await expect(runReferralRewards(admin.firestore(), Date.now() + DAY)).resolves.toMatchObject({ rewarded: 1 });
+  });
+
+  it("stays closed when the switch document or a field is missing (fail closed, like the app)", async () => {
+    const { referralConfig } = require("../src/billing/referralRewards");
+    const docs = baseStore({ ...CODE, ...kid("filleul"), "referrals/f": pending("p", T - HOUR), ...kid("f") });
+    old("f"); old("p");
+    await expect(referralConfig(admin.firestore())).resolves.toEqual({ acceptCodes: false, payouts: false });
+    account("filleul", 3 * DAY);
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ details: { reason: "program-closed" } });
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ paused: true, rewarded: 0 });
+    docs.set("app_config/referral", { acceptCodes: true });
+    await expect(referralConfig(admin.firestore())).resolves.toEqual({ acceptCodes: true, payouts: false });
   });
 });

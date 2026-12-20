@@ -121,18 +121,19 @@ function rewardEndFor(subSnap, nowMs) {
 
 /**
  * Interrupteur app_config/referral, lisible par l'app (masquer la carte ou la
- * saisie sans nouvelle version). Champ absent = ouvert.
- * - acceptCodes: false → plus aucun nouveau code accepté ;
- * - payouts: false → aucun versement (incident) : les parrainages attendent.
- * Une valeur qui n'est pas un booléen (faute de frappe en console : "false",
- * 0) ferme, et le signale : un incident ne doit pas laisser verser.
+ * saisie sans nouvelle version). FERMÉ par défaut (décision du 20/12,
+ * comme l'app) : seul true ouvre ; document ou champ absent = fermé.
+ * - acceptCodes: true → nouveaux codes acceptés ;
+ * - payouts: true → versements ; sinon les parrainages attendent.
+ * Une valeur qui n'est pas un booléen (faute de frappe en console : "true",
+ * 1) ferme aussi, et le signale.
  */
 async function referralConfig(db) {
   const data = (await db.doc("app_config/referral").get()).data() || {};
   const flag = (name) => {
     const value = data[name];
-    if (value === undefined || value === true) return true;
-    if (value === false) return false;
+    if (value === true) return true;
+    if (value === false || value === undefined) return false;
     console.error(`referralRewards: app_config/referral.${name} is not a boolean (${JSON.stringify(value)}), treated as false`);
     return false;
   };
