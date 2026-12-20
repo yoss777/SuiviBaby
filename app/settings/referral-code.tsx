@@ -9,7 +9,8 @@ import {
   REFERRAL_CODE_MIN_LENGTH,
   formatPlannedAt,
   formatRewardEnd,
-  hasUsedReferralCode,
+  readReferralEntryStatus,
+  type ReferralRefusal,
   isReferralAlreadyUsedError,
   isReferralCodeFormatValid,
   normalizeReferralCodeInput,
@@ -39,9 +40,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 type ScreenState =
   | { kind: "checking" }
-  | { kind: "form" }
-  | { kind: "alreadyUsed" }
+  | { kind: "form"; refusal?: ReferralRefusal }
+  | { kind: "alreadyUsed"; refusal?: ReferralRefusal }
   | { kind: "done"; result: ReferralRedeemResult };
+
+// Refus « même foyer » survenu au versement, après la saisie (CGU 9.8).
+export const REFUSAL_RETRY_TEXT =
+  "Votre code précédent n'a pas donné de mois : vous suivez maintenant le même enfant que la personne qui vous l'a donné. Vous pouvez saisir le code d'une autre famille. Après trois refus de ce type, aucun autre code ne peut être saisi.";
+export const REFUSAL_FINAL_TEXT =
+  "Votre dernier code n'a pas donné de mois : vous suivez le même enfant que la personne qui vous l'a donné. C'est le troisième refus de ce type : aucun autre code ne peut être saisi.";
 
 const FORMAT_HINT = `Le code doit contenir au moins ${REFERRAL_CODE_MIN_LENGTH} caractères (lettres, chiffres, tirets).`;
 
@@ -50,6 +57,57 @@ const hiddenIcon = {
   accessibilityElementsHidden: true,
   importantForAccessibility: "no-hide-descendants",
 } as const;
+
+/**
+ * Titre et texte du résultat (exporté pour les tests). positive : un mois est
+ * versé ou prévu sans action ; sinon icône neutre.
+ */
+export function resultCopy(
+  result: ReferralRedeemResult,
+  end: string | null,
+  planned: string | null,
+): { title: string; body: string; positive: boolean } {
+  switch (result.outcome) {
+    case "rewarded":
+      return {
+        title: "1 mois Premium offert",
+        body: end ? `Premium est actif jusqu'au ${end}.` : "Premium est actif pour un mois.",
+        positive: true,
+      };
+    case "pending":
+      if (result.reason === "no-child") {
+        return {
+          title: "Encore une étape",
+          body: `Votre code est enregistré. Ajoutez votre enfant dans l'application, ou acceptez l'invitation de l'autre parent à suivre votre enfant comme parent. Vous avez 90 jours à partir d'aujourd'hui ; passé ce délai, le code ne donne pas de mois. Une fois l'enfant ajouté, votre mois Premium arrive${planned ? `, à partir du ${planned}` : ""}.`,
+          positive: false,
+        };
+      }
+      return {
+        title: "Code accepté",
+        body: `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Il peut arriver un peu plus tard en cas de forte affluence. Vous n'avez rien à faire.`,
+        positive: true,
+      };
+    case "refused":
+      return {
+        title: "Pas de mois avec ce code",
+        body: `Ce code ne donne pas de mois Premium : vous suivez déjà le même enfant que la personne qui vous l'a envoyé.${result.retryable ? " Vous pouvez saisir le code d'une autre famille." : ""}`,
+        positive: false,
+      };
+    default:
+      return {
+        title: "Code enregistré",
+        body: "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.",
+        positive: false,
+      };
+  }
+}
+
+const CONDITIONS = [
+  "Un seul code par compte, avec une adresse e-mail vérifiée.",
+  "Votre compte doit avoir plus de 24 heures.",
+  "Ajoutez votre enfant dans l'application, comme parent, dans les 90 jours.",
+  "Pas de mois si la personne qui vous invite suit déjà le même enfant que vous (autre parent, proche, nounou), ni si vous avez déjà un abonnement.",
+];
 
 // Retour haptique facultatif : un échec ne doit rien interrompre.
 function notify(type: Haptics.NotificationFeedbackType) {
@@ -77,12 +135,18 @@ export default function ReferralCodeScreen() {
 
   useEffect(() => {
     mounted.current = true;
-    hasUsedReferralCode().then((used) => {
+    readReferralEntryStatus().then((status) => {
       if (!mounted.current) return;
       // null (lecture impossible) : on montre le formulaire, le serveur tranche.
       // Ne remplace que l'état de chargement (jamais un résultat déjà affiché).
+      // refusal : refus survenu au versement, après la saisie, expliqué ici.
+      const refusal = status?.refusal ?? undefined;
       setState((prev) =>
-        prev.kind === "checking" ? (used ? { kind: "alreadyUsed" } : { kind: "form" }) : prev,
+        prev.kind === "checking"
+          ? status?.used
+            ? { kind: "alreadyUsed", refusal: refusal && !refusal.canRetry ? refusal : undefined }
+            : { kind: "form", refusal: refusal?.canRetry ? refusal : undefined }
+          : prev,
       );
     });
     return () => {
@@ -155,21 +219,28 @@ export default function ReferralCodeScreen() {
     }
 
     if (state.kind === "alreadyUsed") {
+      const finalRefusal = Boolean(state.refusal);
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
-            <FontAwesome name="circle-check" size={20} color={nc.success} {...hiddenIcon} />
+            <FontAwesome
+              name={finalRefusal ? "circle-info" : "circle-check"}
+              size={20}
+              color={finalRefusal ? nc.textLight : nc.success}
+              {...hiddenIcon}
+            />
             <Text
               ref={resultTitleRef}
               style={[styles.sectionTitle, { color: nc.textStrong }]}
               accessibilityRole="header"
             >
-              Code déjà utilisé
+              {finalRefusal ? "Pas de mois avec ce code" : "Code déjà utilisé"}
             </Text>
           </View>
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
-            Votre compte a déjà utilisé un code de parrainage : un seul code par compte. Si vous
-            venez de le saisir, votre mois Premium est actif ou prévu.
+            {finalRefusal
+              ? REFUSAL_FINAL_TEXT
+              : "Votre compte a déjà utilisé un code de parrainage : un seul code par compte. Si vous venez de le saisir, votre mois Premium est actif ou prévu."}
           </Text>
           <TouchableOpacity
             style={[styles.secondaryButton, { borderColor: tint }]}
@@ -186,20 +257,16 @@ export default function ReferralCodeScreen() {
       const { outcome } = state.result;
       const end = formatRewardEnd(state.result.expiresAt);
       const planned = formatPlannedAt(state.result.plannedAt);
-      const title =
-        outcome === "rewarded" ? "1 mois Premium offert" : outcome === "pending" ? "Code accepté" : "Code enregistré";
-      const body =
-        outcome === "rewarded"
-          ? end
-            ? `Premium est actif jusqu'au ${end}.`
-            : "Premium est actif pour un mois."
-          : outcome === "pending"
-            ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Le début peut être décalé de quelques heures. Vous n'avez rien à faire.`
-            : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
+      const { title, body, positive } = resultCopy(state.result, end, planned);
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
-            <FontAwesome name="gift" size={20} color={nc.success} {...hiddenIcon} />
+            <FontAwesome
+              name={positive ? "gift" : "circle-info"}
+              size={20}
+              color={positive ? nc.success : nc.textLight}
+              {...hiddenIcon}
+            />
             <Text
               ref={resultTitleRef}
               style={[styles.sectionTitle, { color: nc.textStrong }]}
@@ -211,6 +278,19 @@ export default function ReferralCodeScreen() {
           <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
             {body}
           </Text>
+          {state.result.outcome === "refused" && state.result.retryable ? (
+            <TouchableOpacity
+              style={[styles.secondaryButton, { borderColor: tint }]}
+              onPress={() => {
+                setCode("");
+                setError(null);
+                setState({ kind: "form" });
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.secondaryButtonText, { color: tint }]}>Saisir un autre code</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             style={[styles.submitButton, { backgroundColor: nc.todayAccent, shadowColor: nc.todayAccent }]}
             onPress={() => router.back()}
@@ -230,6 +310,14 @@ export default function ReferralCodeScreen() {
             Votre code
           </Text>
         </View>
+        {state.kind === "form" && state.refusal ? (
+          <Text
+            style={[styles.sectionDescription, { color: nc.textStrong }]}
+            accessibilityLiveRegion="polite"
+          >
+            {REFUSAL_RETRY_TEXT}
+          </Text>
+        ) : null}
         <Text style={[styles.sectionDescription, { color: nc.textLight }]}>
           Saisissez le code reçu d&apos;un proche, par exemple SAM-AB12-CD34.
         </Text>
@@ -332,25 +420,36 @@ export default function ReferralCodeScreen() {
                 Vous avez un code ?
               </Text>
               <Text style={[styles.subtitle, { color: nc.textLight }]}>
-                Un proche vous a envoyé son code ? Il vous offre 1 mois Premium.
+                Un autre parent vous a envoyé son code ? Vous pouvez recevoir 1 mois Premium.
               </Text>
             </View>
+
+            {state.kind === "form" || state.kind === "checking" ? (
+              <View
+                style={[
+                  styles.infoBox,
+                  { backgroundColor: nc.todayAccent + "15", borderLeftColor: nc.todayAccent },
+                ]}
+              >
+                <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
+                <View style={styles.conditions}>
+                  <Text style={[styles.infoText, styles.conditionsTitle, { color: nc.textStrong }]} accessibilityRole="header">
+                    Pour recevoir le mois
+                  </Text>
+                  {CONDITIONS.map((line) => (
+                    <Text key={line} style={[styles.infoText, { color: nc.textStrong }]}>
+                      {`•  ${line}`}
+                    </Text>
+                  ))}
+                  <Text style={[styles.infoText, { color: nc.textStrong }]}>
+                    Le mois est offert : rien à payer ni à résilier à la fin.
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 
             {renderBody()}
 
-            <View
-              style={[
-                styles.infoBox,
-                { backgroundColor: nc.todayAccent + "15", borderLeftColor: nc.todayAccent },
-              ]}
-            >
-              <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
-              <Text style={[styles.infoText, { color: nc.textStrong }]}>
-                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois est prévu une
-                fois votre compte âgé de 24 heures, et s&apos;arrête de lui-même : aucun paiement
-                n&apos;est demandé.
-              </Text>
-            </View>
           </ScrollView>
         </SafeAreaView>
       </KeyboardAvoidingView>
@@ -432,10 +531,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 16,
     marginHorizontal: 20,
-    marginBottom: 32,
+    marginBottom: 16,
     borderRadius: 12,
     gap: 12,
     borderLeftWidth: 4,
   },
-  infoText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  conditions: { flex: 1, gap: 6 },
+  conditionsTitle: { fontWeight: "600" },
+  infoText: { fontSize: 14, lineHeight: 20 },
 });

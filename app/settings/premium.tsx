@@ -26,6 +26,7 @@ import FontAwesome from "@expo/vector-icons/FontAwesome6";
 import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getReferralAppConfig } from "@/services/promoService";
 import {
   ActivityIndicator,
   LayoutAnimation,
@@ -163,6 +164,18 @@ export default function PremiumScreen() {
   const [selectedPlan, setSelectedPlan] = useState<"free" | "premium">(
     "premium",
   );
+  // Saisie d'un code masquable à distance (app_config/referral) ; visible
+  // par défaut et tant que la lecture n'a pas répondu.
+  const [referralEntryVisible, setReferralEntryVisible] = useState(true);
+  useEffect(() => {
+    let active = true;
+    getReferralAppConfig(Platform.OS).then((config) => {
+      if (active) setReferralEntryVisible(config.entryVisible);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   // Abonné annuel : la carte Annuel est désactivée (« Actuel ») ; présélectionner
   // la suite logique, sinon le bouton reste figé sur « Abonnement actuel ».
   // Dérivé à chaque rendu : currentBilling n'arrive qu'après le chargement.
@@ -998,7 +1011,7 @@ export default function PremiumScreen() {
               Restaurer mes achats
             </Text>
           </TouchableOpacity>
-          {currentTier === "free" ? (
+          {currentTier === "free" && referralEntryVisible ? (
             <TouchableOpacity
               style={styles.restoreButton}
               onPress={() => router.push("/settings/referral-code" as any)}

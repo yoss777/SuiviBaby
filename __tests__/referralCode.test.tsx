@@ -47,12 +47,13 @@ jest.mock("@/contexts/ModalContext", () => ({
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import React from "react";
 
-import ReferralCodeScreen from "@/app/settings/referral-code";
+import ReferralCodeScreen, { REFUSAL_FINAL_TEXT, REFUSAL_RETRY_TEXT } from "@/app/settings/referral-code";
 import {
   REFERRAL_ALREADY_USED,
   formatPlannedAt,
   formatRewardEnd,
   hasUsedReferralCode,
+  readReferralEntryStatus,
   isReferralCodeFormatValid,
   normalizeReferralCodeInput,
   redeemReferralCode,
@@ -130,7 +131,31 @@ describe("referral code service", () => {
       outcome: "pending",
       expiresAt: null,
       plannedAt: "2026-12-21T13:05:00.000Z",
+      reason: null,
     });
+  });
+
+  it("reads the waiting-for-a-child and same-household answers", async () => {
+    mockCallable.mockResolvedValueOnce({ data: { success: true, status: "pending", reason: "no-child", plannedAt: null } });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toMatchObject({ outcome: "pending", reason: "no-child" });
+    // Internal reasons (limits, pause) never reach the screen.
+    mockCallable.mockResolvedValueOnce({ data: { success: true, status: "pending", reason: "parrain-daily-cap" } });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toMatchObject({ outcome: "pending", reason: null });
+    mockCallable.mockResolvedValueOnce({ data: { success: true, status: "refused", reason: "same-household" } });
+    await expect(redeemReferralCode("SAM-AB12-CD34")).resolves.toEqual({
+      outcome: "refused",
+      expiresAt: null,
+      plannedAt: null,
+      reason: "same-household",
+      retryable: false,
+    });
+  });
+
+  it("explains a code from the same household and a closed programme", async () => {
+    mockCallable.mockRejectedValueOnce(fnError("functions/failed-precondition", { details: { reason: "same-household" } }));
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("même enfant que vous");
+    mockCallable.mockRejectedValueOnce(fnError("functions/failed-precondition", { details: { reason: "program-closed" } }));
+    await expect(redeemReferralCode("SAM-AB12-CD34")).rejects.toThrow("n'accepte plus de nouveaux codes");
   });
 
   it("formats the planned day in French, nothing for a past or unreadable date", () => {
@@ -160,6 +185,13 @@ describe("referral code service", () => {
     expect(mockCallable).not.toHaveBeenCalled();
   });
 
+  it("reads a refusal decided at payout, ignoring a malformed one", async () => {
+    mockGetDoc.mockResolvedValueOnce(snap({ referralRefusal: { reason: "same-household", canRetry: true } }));
+    await expect(readReferralEntryStatus()).resolves.toEqual({ used: false, refusal: { reason: "same-household", canRetry: true } });
+    mockGetDoc.mockResolvedValueOnce(snap({ referredBy: "p", referralRefusal: "oops" }));
+    await expect(readReferralEntryStatus()).resolves.toEqual({ used: true, refusal: null });
+  });
+
   it("formats the end date in French", () => {
     expect(formatRewardEnd("2027-01-19T10:00:00.000Z")).toMatch(/19 janvier 2027/);
     expect(formatRewardEnd(null)).toBeNull();
@@ -172,6 +204,22 @@ describe("referral code screen", () => {
     mockGetDoc.mockResolvedValue(snap({ referredBy: "p1" }));
     render(<ReferralCodeScreen />);
     expect(await screen.findByText("Code déjà utilisé")).toBeTruthy();
+    expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+  });
+
+  it("explains a refusal decided at payout and lets another family's code be entered", async () => {
+    mockGetDoc.mockResolvedValue(snap({ referralRefusal: { reason: "same-household", canRetry: true, remainingCodes: 2 } }));
+    render(<ReferralCodeScreen />);
+    expect(await screen.findByText(REFUSAL_RETRY_TEXT)).toBeTruthy();
+    expect(screen.getByLabelText("Code de parrainage")).toBeTruthy();
+  });
+
+  it("says the third same-household refusal is final instead of promising a month", async () => {
+    mockGetDoc.mockResolvedValue(snap({ referredBy: "p1", referralRefusal: { reason: "same-household", canRetry: false } }));
+    render(<ReferralCodeScreen />);
+    expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
+    expect(screen.getByText(REFUSAL_FINAL_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/actif ou prévu/)).toBeNull();
     expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
   });
 
@@ -205,7 +253,7 @@ describe("referral code screen", () => {
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("Code accepté")).toBeTruthy();
-    expect(screen.getByText(new RegExp(`prévu à partir du ${day}\\. Le début peut être décalé`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`prévu à partir du ${day}\\. Il peut arriver un peu plus tard`))).toBeTruthy();
     expect(screen.queryByText("1 mois Premium offert")).toBeNull();
   });
 
@@ -215,6 +263,45 @@ describe("referral code screen", () => {
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText(/prévu prochainement/)).toBeTruthy();
+  });
+
+  it("asks to add the child when the month waits for one, with the 90-day limit", async () => {
+    mockCallable.mockResolvedValue({ data: { success: true, status: "pending", reason: "no-child", plannedAt: null } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText("Encore une étape")).toBeTruthy();
+    expect(screen.getByText(/Ajoutez votre enfant[\s\S]*90 jours à partir d'aujourd'hui/)).toBeTruthy();
+    expect(screen.queryByText("Code accepté")).toBeNull();
+  });
+
+  it("says a code from the same household gives no month", async () => {
+    mockCallable.mockResolvedValue({ data: { success: true, status: "refused", reason: "same-household" } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
+    expect(screen.getByText(/ne donne pas de mois Premium/)).toBeTruthy();
+    // Definitive refusal: no second code offered.
+    expect(screen.queryByText("Saisir un autre code")).toBeNull();
+  });
+
+  it("offers another code when the server freed it after a same-household refusal", async () => {
+    mockCallable.mockResolvedValueOnce({ data: { success: true, status: "refused", reason: "same-household", retryable: true } });
+    render(<ReferralCodeScreen />);
+    fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
+    fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
+    expect(await screen.findByText(/Vous pouvez saisir le code d'une autre famille/)).toBeTruthy();
+    fireEvent.press(screen.getByText("Saisir un autre code"));
+    expect(await screen.findByLabelText("Code de parrainage")).toBeTruthy();
+    expect(screen.queryByText(/abonnement actuel/)).toBeNull();
+  });
+
+  it("states the child and household conditions before any entry", async () => {
+    render(<ReferralCodeScreen />);
+    expect(await screen.findByText("Pour recevoir le mois")).toBeTruthy();
+    expect(screen.getByText(/comme parent, dans les 90 jours/)).toBeTruthy();
+    expect(screen.getByText(/même enfant que vous \(autre parent, proche, nounou\), ni si vous avez déjà un abonnement/)).toBeTruthy();
   });
 
   it("says the current subscription is kept when no month was added", async () => {
@@ -296,12 +383,105 @@ describe("referral card entry link", () => {
   it("shows the link only when a handler is given, and calls it", () => {
     const onEnterCode = jest.fn();
     const { rerender } = render(
-      <ReferralCard referralCode="SAM-AB12-CD34" referralCount={0} onCopyCode={jest.fn()} onEnterCode={onEnterCode} />,
+      <ReferralCard referralCode="SAM-AB12-CD34" monthsEarned={0} paidAccess={false} onCopyCode={jest.fn()} onEnterCode={onEnterCode} />,
     );
     fireEvent.press(screen.getByText("Vous avez reçu un code ? Saisissez-le"));
     expect(onEnterCode).toHaveBeenCalled();
-    rerender(<ReferralCard referralCode="SAM-AB12-CD34" referralCount={0} onCopyCode={jest.fn()} />);
+    rerender(<ReferralCard referralCode="SAM-AB12-CD34" monthsEarned={0} paidAccess={false} onCopyCode={jest.fn()} />);
     expect(screen.queryByText("Vous avez reçu un code ? Saisissez-le")).toBeNull();
+  });
+
+  it("shows only the months really received, never tiers or entered codes", () => {
+    render(<ReferralCard referralCode="SAM-AB12-CD34" monthsEarned={2} paidAccess={false} onCopyCode={jest.fn()} />);
+    expect(screen.getByText("2 mois Premium reçus grâce à vos invitations")).toBeTruthy();
+    expect(screen.queryByText(/Ambassadeur|Super Parent|\/10/)).toBeNull();
+  });
+});
+
+describe("referral card texts", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { referralCardCopy } = require("@/components/suivibaby/dashboard/ReferralCard");
+
+  it("promises a month to both only to accounts without paid access", () => {
+    expect(referralCardCopy(0, false)).toEqual({ description: expect.stringContaining("Vous recevez aussi 1 mois"), earned: null });
+    expect(referralCardCopy(1, false).earned).toBe("1 mois Premium reçu grâce à vos invitations");
+  });
+
+  it("warns subscribers that nothing is added to theirs", () => {
+    const { description } = referralCardCopy(0, true);
+    expect(description).toContain("aucun mois n'est ajouté au vôtre");
+    expect(description).not.toContain("Vous recevez aussi");
+  });
+
+  it("promises nothing to the referrer while the account state is unknown", () => {
+    expect(referralCardCopy(0, null).description).toBe("Offrez 1 mois Premium à un autre parent.");
+  });
+
+  it("stops promising a month to the referrer at 10", () => {
+    expect(referralCardCopy(10, false).description).toContain("Vous avez reçu les 10 mois");
+    expect(referralCardCopy(10, false).description).not.toContain("Vous recevez aussi");
+  });
+});
+
+describe("referral switch and visibility", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { parseReferralAppConfig, hasPaidPremiumAccess, hasRecordedAnEvent } = require("@/services/promoService");
+
+  it("shows everything by default, hides per platform or when codes are closed", () => {
+    expect(parseReferralAppConfig(null, "ios")).toEqual({ showInApp: true, entryVisible: true });
+    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
+    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
+    expect(parseReferralAppConfig({ acceptCodes: false, showInApp: false }, "android")).toEqual({ showInApp: false, entryVisible: false });
+    // Like the server: a non-boolean acceptCodes closes the entry (the server would refuse).
+    expect(parseReferralAppConfig({ acceptCodes: "false" }, "android").entryVisible).toBe(false);
+    expect(parseReferralAppConfig({ showInApp: "no" }, "android").showInApp).toBe(true);
+  });
+
+  it("counts subscriptions, trials, lifetime and grandfathered as paid access, not a referral month", () => {
+    const base = {
+      hasActiveSubscription: false,
+      billingPeriod: "unknown",
+      isGrandfathered: false,
+      isTrial: false,
+      isPremium: false,
+      pureReferralMonth: false,
+    };
+    expect(hasPaidPremiumAccess(base)).toBe(false);
+    expect(hasPaidPremiumAccess({ ...base, hasActiveSubscription: true })).toBe(true);
+    expect(hasPaidPremiumAccess({ ...base, billingPeriod: "lifetime" })).toBe(true);
+    expect(hasPaidPremiumAccess({ ...base, isTrial: true })).toBe(true);
+    expect(hasPaidPremiumAccess({ ...base, isGrandfathered: true })).toBe(true);
+    // Premium granted by the server: paid, unless it is only a referral month.
+    expect(hasPaidPremiumAccess({ ...base, isPremium: true })).toBe(true);
+    expect(hasPaidPremiumAccess({ ...base, isPremium: true, pureReferralMonth: true })).toBe(false);
+  });
+
+  it("recognises a pure referral month like the server", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isPureReferralMonth } = require("@/services/promoService");
+    const end = "2027-03-01T10:00:00.000Z";
+    expect(isPureReferralMonth({ source: "referral_reward", referralRewardEnd: end, expiresAt: end })).toBe(true);
+    // A purchase changed expiresAt while source stayed (webhook merge).
+    expect(isPureReferralMonth({ source: "referral_reward", referralRewardEnd: end, expiresAt: "2028-03-01T10:00:00.000Z" })).toBe(false);
+    expect(isPureReferralMonth(null)).toBe(false);
+  });
+
+  it("waits for a first recorded event before showing the card", () => {
+    expect(hasRecordedAnEvent([])).toBe(false);
+    expect(hasRecordedAnEvent([{ lastEventAt: { any: null } }, {}])).toBe(false);
+    expect(hasRecordedAnEvent([{}, { lastEventAt: { any: { seconds: 1 } } }])).toBe(true);
+  });
+});
+
+describe("share-child message", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { buildShareChildMessage } = require("@/utils/shareChildMessage");
+
+  it("adds the download link only when the store listings are public, never a referral code", () => {
+    expect(buildShareChildMessage("Léa", "AB12CD", false)).not.toContain("https://");
+    const withLink = buildShareChildMessage("Léa", "AB12CD", true);
+    expect(withLink).toContain("Télécharge-la ici : https://suivibaby.com");
+    expect(withLink).not.toMatch(/SAM-|invite/);
   });
 });
 
@@ -315,11 +495,17 @@ describe("entry points in the source", () => {
   it("the drawer offers the screen only once the account is known as not referred", () => {
     const src = read("components/drawer/CustomDrawerContent.tsx");
     expect(src).toContain("setHasBeenReferred(Boolean(promoState.referredBy))");
-    expect(src).toMatch(/hasBeenReferred === false\s*\?\s*\(\) => guardedPush\("\/settings\/referral-code"/);
+    expect(src).toMatch(/hasBeenReferred === false && referralConfig\.entryVisible\s*\?\s*\(\) => guardedPush\("\/settings\/referral-code"/);
+  });
+
+  it("the drawer card no longer depends on the marketing consent", () => {
+    const src = read("components/drawer/CustomDrawerContent.tsx");
+    expect(src).toContain("{referralCode && referralConfig.showInApp && hasRecordedAnEvent(children) && (");
+    expect(src).not.toMatch(/marketingEnabled && referralCode/);
   });
 
   it("the Premium screen offers it to free accounts only", () => {
     const src = read("app/settings/premium.tsx");
-    expect(src).toMatch(/currentTier === "free" \? \([\s\S]{0,200}\/settings\/referral-code/);
+    expect(src).toMatch(/currentTier === "free" && referralEntryVisible \? \([\s\S]{0,200}\/settings\/referral-code/);
   });
 });

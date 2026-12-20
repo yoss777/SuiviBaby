@@ -54,7 +54,10 @@ export interface UserPromos {
   clickedPromos: string[];
   lastPromoShownAt?: Timestamp | Date;
   referralCode?: string;
+  /** Mois Premium réellement versés au parrain (écrit par le serveur). */
   referralCount: number;
+  /** Même valeur, champ de référence du serveur (plafond de 10). */
+  referralRewardsGranted?: number;
   referralRewards: string[]; // List of rewards claimed
   /** Written by the server when this account used someone's code. */
   referredBy?: string;
@@ -67,46 +70,3 @@ export const DEFAULT_USER_PROMOS: UserPromos = {
   referralCount: 0,
   referralRewards: [],
 };
-
-// ============================================
-// REFERRAL
-// ============================================
-
-export type ReferralTier = "starter" | "ambassador" | "super_parent";
-
-export const REFERRAL_TIERS: {
-  tier: ReferralTier;
-  label: string;
-  icon: string;
-  minReferrals: number;
-  reward: string;
-}[] = [
-  {
-    tier: "starter",
-    label: "Parrain",
-    icon: "user-plus",
-    minReferrals: 1,
-    reward: "1 mois Premium offert",
-  },
-  {
-    tier: "ambassador",
-    label: "Ambassadeur",
-    icon: "medal",
-    minReferrals: 3,
-    reward: "Badge Ambassadeur + 3 mois Premium",
-  },
-  {
-    tier: "super_parent",
-    label: "Super Parent",
-    icon: "trophy",
-    minReferrals: 10,
-    reward: "Badge Super Parent + 1 an Premium",
-  },
-];
-
-export function getReferralTier(count: number): ReferralTier | null {
-  if (count >= 10) return "super_parent";
-  if (count >= 3) return "ambassador";
-  if (count >= 1) return "starter";
-  return null;
-}

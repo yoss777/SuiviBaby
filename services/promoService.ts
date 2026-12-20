@@ -250,18 +250,137 @@ export function isReferralCodeFormatValid(code: string): boolean {
 }
 
 /**
- * Has this account already used a referral code? Reads user_promos only,
- * without creating the user's own code. null if it cannot be read: the
- * server decides anyway.
+ * Refus d'un parrainage survenu au versement, après la saisie (écrit par le
+ * serveur dans user_promos.referralRefusal, effacé à la saisie suivante).
+ * canRetry : le code est libéré, un code d'une autre famille peut être saisi.
  */
-export async function hasUsedReferralCode(): Promise<boolean | null> {
+export interface ReferralRefusal {
+  reason: string;
+  canRetry: boolean;
+}
+
+export interface ReferralEntryStatus {
+  used: boolean;
+  refusal: ReferralRefusal | null;
+}
+
+function parseReferralRefusal(raw: unknown): ReferralRefusal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { reason?: unknown; canRetry?: unknown };
+  if (typeof r.reason !== "string") return null;
+  return { reason: r.reason, canRetry: r.canRetry === true };
+}
+
+/**
+ * Code de parrainage déjà utilisé, et refus éventuel au versement. Lit
+ * user_promos seulement, sans créer le code de l'utilisateur. null si la
+ * lecture échoue : le serveur tranche de toute façon.
+ */
+export async function readReferralEntryStatus(): Promise<ReferralEntryStatus | null> {
   try {
     const snap = await getDoc(doc(db, "user_promos", getUserId()));
-    return Boolean(snap.exists() && snap.data()?.referredBy);
+    const data = snap.exists() ? snap.data() : undefined;
+    return { used: Boolean(data?.referredBy), refusal: parseReferralRefusal(data?.referralRefusal) };
   } catch (e) {
-    console.error("[promoService] hasUsedReferralCode error:", e);
-    captureServiceError(e, { service: "promo", operation: "hasUsedReferralCode" });
+    console.error("[promoService] readReferralEntryStatus error:", e);
+    captureServiceError(e, { service: "promo", operation: "readReferralEntryStatus" });
     return null;
+  }
+}
+
+/** Has this account already used a referral code? null if unreadable. */
+export async function hasUsedReferralCode(): Promise<boolean | null> {
+  const status = await readReferralEntryStatus();
+  return status ? status.used : null;
+}
+
+/**
+ * Interrupteur app_config/referral (écrit en console, lu ici et par le
+ * serveur). Tout est visible par défaut : un champ absent ou illisible ne
+ * masque rien (la note d'examen Apple décrit le parcours visible).
+ * - showInApp: false → carte de parrainage masquée partout ;
+ * - acceptCodes: false → saisie fermée (le serveur refuse aussi) ;
+ * - entryVisible.ios / .android: false → saisie masquée sur cette
+ *   plateforme seulement (repli iOS après un refus d'Apple ; les codes déjà
+ *   saisis restent versés).
+ */
+export interface ReferralAppConfig {
+  showInApp: boolean;
+  entryVisible: boolean;
+}
+
+/**
+ * Accès Premium payant (abonnement en cours, essai, achat à vie, ancien
+ * abonné) : le serveur n'y ajoute aucun mois de parrainage. Un mois de
+ * parrainage seul n'en fait pas partie.
+ */
+export function hasPaidPremiumAccess(p: {
+  hasActiveSubscription: boolean;
+  billingPeriod: string;
+  isGrandfathered: boolean;
+  isTrial: boolean;
+  /** Droit Premium effectif, toutes sources confondues. */
+  isPremium: boolean;
+  /** subscriptions/{uid} ne décrit qu'un mois de parrainage (isPureReferralMonth). */
+  pureReferralMonth: boolean;
+}): boolean {
+  if (p.hasActiveSubscription || p.billingPeriod === "lifetime" || p.isGrandfathered || p.isTrial) return true;
+  // Premium accordé côté serveur (offert, achat traité par le webhook) : payant
+  // sauf s'il ne s'agit que d'un mois de parrainage, comme le serveur.
+  return p.isPremium && !p.pureReferralMonth;
+}
+
+/**
+ * Même règle que le serveur (referralRewards.isPureReferralMonth) : un achat
+ * change expiresAt, le document n'est alors plus un simple mois offert.
+ */
+export function isPureReferralMonth(data: Record<string, unknown> | null | undefined): boolean {
+  return (
+    !!data &&
+    data.source === "referral_reward" &&
+    typeof data.referralRewardEnd === "string" &&
+    data.referralRewardEnd === data.expiresAt
+  );
+}
+
+/** Lit subscriptions/{uid} ; null si illisible (la carte reste neutre). */
+export async function readPureReferralMonth(): Promise<boolean | null> {
+  try {
+    const snap = await getDoc(doc(db, "subscriptions", getUserId()));
+    return isPureReferralMonth(snap.exists() ? (snap.data() as Record<string, unknown>) : null);
+  } catch (e) {
+    captureServiceError(e, { service: "promo", operation: "readPureReferralMonth" });
+    return null;
+  }
+}
+
+/** La carte apparaît après le premier événement enregistré sur un enfant suivi. */
+export function hasRecordedAnEvent(children: { lastEventAt?: { any?: unknown } | null }[]): boolean {
+  return children.some((c) => c.lastEventAt?.any != null);
+}
+
+export const DEFAULT_REFERRAL_APP_CONFIG: ReferralAppConfig = { showInApp: true, entryVisible: true };
+
+/** Lecture pure, testable : platform = Platform.OS. */
+export function parseReferralAppConfig(data: unknown, platform: string): ReferralAppConfig {
+  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const perPlatform = (d.entryVisible && typeof d.entryVisible === "object" ? d.entryVisible : {}) as Record<string, unknown>;
+  // acceptCodes : même lecture que le serveur (non booléen = fermé, le
+  // serveur refuserait). Les champs d'affichage restent visibles par défaut.
+  const acceptCodes = d.acceptCodes === undefined || d.acceptCodes === true;
+  return {
+    showInApp: d.showInApp !== false,
+    entryVisible: acceptCodes && perPlatform[platform] !== false,
+  };
+}
+
+export async function getReferralAppConfig(platform: string): Promise<ReferralAppConfig> {
+  try {
+    const snap = await getDoc(doc(db, "app_config", "referral"));
+    return parseReferralAppConfig(snap.exists() ? snap.data() : null, platform);
+  } catch (e) {
+    captureServiceError(e, { service: "promo", operation: "getReferralAppConfig" });
+    return DEFAULT_REFERRAL_APP_CONFIG;
   }
 }
 
@@ -290,11 +409,19 @@ export interface ReferralRedeemResult {
    * month starts once the account is 24 h old (or the next day if the daily
    * limit is reached).
    */
-  outcome: "rewarded" | "kept" | "pending";
+  outcome: "rewarded" | "kept" | "pending" | "refused";
   /** ISO end of the free month, when rewarded. */
   expiresAt: string | null;
   /** ISO time from which the pending month is planned. */
   plannedAt: string | null;
+  /**
+   * pending + "no-child": the month waits until a child is added to (or
+   * shared with) this account. refused + "same-household": the code is
+   * taken but gives no month (same child followed by both accounts).
+   */
+  reason?: "no-child" | "same-household" | null;
+  /** refused: the code was freed, another family's code can be entered. */
+  retryable?: boolean;
 }
 
 /**
@@ -322,10 +449,12 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       { referralCode: string },
       {
         success?: boolean;
-        status?: "rewarded" | "pending";
+        status?: "rewarded" | "pending" | "refused";
         filleulRewarded?: boolean;
         expiresAt?: string | null;
         plannedAt?: string | null;
+        reason?: string | null;
+        retryable?: boolean;
       }
     >(functions, "validateReferralCode");
     const { data } = await call({ referralCode: normalizeReferralCodeInput(code) });
@@ -337,8 +466,22 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       });
       throw Object.assign(new Error(GENERIC_REFERRAL_ERROR), { mapped: true });
     }
+    if (data.status === "refused") {
+      return {
+        outcome: "refused",
+        expiresAt: null,
+        plannedAt: null,
+        reason: "same-household",
+        retryable: data.retryable === true,
+      };
+    }
     if (data.status === "pending") {
-      return { outcome: "pending", expiresAt: null, plannedAt: data.plannedAt ?? null };
+      return {
+        outcome: "pending",
+        expiresAt: null,
+        plannedAt: data.plannedAt ?? null,
+        reason: data.reason === "no-child" ? "no-child" : null,
+      };
     }
     // Servers before #206 answered without filleulRewarded: they always rewarded.
     const rewarded = data.filleulRewarded !== false;
@@ -371,6 +514,14 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
       default:
         if (error?.code === "functions/failed-precondition" && error.details?.reason === "own-code") {
           throw new Error("Vous ne pouvez pas utiliser votre propre code.");
+        }
+        if (error?.code === "functions/failed-precondition" && error.details?.reason === "same-household") {
+          throw new Error(
+            "Ce code vient d'une personne qui suit déjà le même enfant que vous : il ne donne pas de mois Premium. Vous pouvez utiliser le code d'une autre famille.",
+          );
+        }
+        if (error?.code === "functions/failed-precondition" && error.details?.reason === "program-closed") {
+          throw new Error("Le programme de parrainage n'accepte plus de nouveaux codes.");
         }
         console.error("[promoService] redeemReferralCode error:", caught);
         captureServiceError(caught, { service: "promo", operation: "redeemReferralCode" });
