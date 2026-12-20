@@ -53,6 +53,13 @@ const account = (uid, ageMs) => {
 const verified = (uid, data = {}) => ({ auth: { uid, token: { email: `${uid}@t.com`, email_verified: true } }, data, app: true });
 const redeem = (uid, code) => fns.validateReferralCode(verified(uid, { referralCode: code }));
 const CODE = { "referral_codes/SAM-AAAA-BBBB": { uid: "parrain" } };
+// Accès au suivi d'un enfant (exigé avant le versement), rôle owner par défaut.
+const kid = (uid, childId = `c_${uid}`, role = "owner") => ({
+  [`user_child_access/${uid}_${childId}`]: { userId: uid, childId },
+  [`children/${childId}`]: { name: "Bébé", ownerId: uid },
+  [`children/${childId}/access/${uid}`]: { userId: uid, role },
+});
+const kids = (...uids) => Object.assign({}, ...uids.map((uid) => kid(uid)));
 const pending = (parrainUid, eligibleMs, extra = {}) => ({ parrainUid, filleulUid: "x", referralCode: "SAM-AAAA-BBBB", status: "pending", eligibleAt: ts(eligibleMs), ...extra });
 
 describe("validateReferralCode — saisie", () => {
@@ -84,14 +91,17 @@ describe("validateReferralCode — saisie", () => {
     expect(referral).toMatchObject({ parrainUid: "parrain", filleulUid: "filleul", status: "pending" });
     expect(referral.eligibleAt.toMillis()).toBe(created + DAY);
     expect(docs.get("user_promos/filleul").referredBy).toBe("parrain");
-    expect(docs.get("user_promos/parrain").referralCount).toBe(1);
+    // La saisie ne compte plus pour le parrain : seuls les mois versés comptent.
+    expect(docs.has("user_promos/parrain")).toBe(false);
+    // Pas encore d'enfant : l'app le rappelle dès la saisie.
+    expect(result).toMatchObject({ reason: "no-child" });
     // Rien de versé avant l'échéance.
     expect(docs.has("subscriptions/filleul")).toBe(false);
     expect(docs.has("subscriptions/parrain")).toBe(false);
   });
 
   it("rewards an account older than 24 h immediately, the month starting now", async () => {
-    const docs = memoryStore({ ...CODE });
+    const docs = memoryStore({ ...CODE, ...kid("filleul") });
     account("filleul", 3 * DAY);
     account("parrain", 30 * DAY);
     const before = Date.now();
@@ -106,6 +116,8 @@ describe("validateReferralCode — saisie", () => {
     expect(docs.get("referrals/filleul")).toMatchObject({ status: "rewarded", filleulRewarded: true, parrainRewarded: true });
     expect(docs.get("referrals/filleul")).not.toHaveProperty("eligibleAt");
     expect(docs.get(`referral_daily/${utcDay(after)}`).granted).toBe(1);
+    // Compteur de la carte = mois versés au parrain.
+    expect(docs.get("user_promos/parrain")).toMatchObject({ referralCount: 1, referralRewardsGranted: 1 });
   });
 
   it("waits 24 h from now when the creation time cannot be read", async () => {
@@ -286,6 +298,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     const data = { ...extra };
     for (let i = 0; i < n; i += 1) {
       data[`referrals/f${i}`] = pending(`p${i}`, T - (n - i) * HOUR);
+      Object.assign(data, kid(`f${i}`));
       accounts[`f${i}`] = { creationTime: new Date(T - 2 * DAY).toUTCString() };
     }
     return data;
@@ -323,7 +336,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
 
   it("answers the user with the next UTC day when the cap is reached at entry", async () => {
     const now = Date.now();
-    const docs = memoryStore({ ...CODE, [`referral_daily/${utcDay(now)}`]: { granted: REFERRAL_DAILY_CAP } });
+    const docs = memoryStore({ ...CODE, ...kid("filleul"), [`referral_daily/${utcDay(now)}`]: { granted: REFERRAL_DAILY_CAP } });
     account("filleul", 3 * DAY);
     const result = await redeem("filleul", "SAM-AAAA-BBBB");
     expect(result).toMatchObject({ status: "pending", filleulRewarded: false });
@@ -332,7 +345,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
   });
 
   it("leaves future referrals alone and is idempotent", async () => {
-    const docs = memoryStore({ "referrals/f0": pending("p0", T - HOUR), "referrals/later": pending("p1", T + HOUR) });
+    const docs = memoryStore({ ...kid("f0"), "referrals/f0": pending("p0", T - HOUR), "referrals/later": pending("p1", T + HOUR) });
     accounts.f0 = { creationTime: new Date(T - 2 * DAY).toUTCString() };
     await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ due: 1, rewarded: 1 });
     await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ due: 0, rewarded: 0 });
@@ -351,7 +364,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
   });
 
   it("pays only the referred user when the referrer's account is gone or locked", async () => {
-    const docs = memoryStore({ "referrals/f0": pending("gone", T - HOUR), "referrals/f1": pending("locked", T - HOUR) });
+    const docs = memoryStore({ ...kids("f0", "f1"), "referrals/f0": pending("gone", T - HOUR), "referrals/f1": pending("locked", T - HOUR) });
     accounts.f0 = { creationTime: new Date(T - 2 * DAY).toUTCString() };
     accounts.f1 = { creationTime: new Date(T - 2 * DAY).toUTCString() };
     accounts.locked = { creationTime: new Date(T - 90 * DAY).toUTCString(), disabled: true };
@@ -367,6 +380,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
       "referrals/locked": pending("p0", T - 3 * HOUR),
       "referrals/broken": pending("p1", T - 2 * HOUR),
       "referrals/ok": pending("p2", T - HOUR),
+      ...kid("ok"),
     });
     accounts.locked = { creationTime: new Date(T - 2 * DAY).toUTCString(), disabled: true };
     accounts.ok = { creationTime: new Date(T - 2 * DAY).toUTCString() };
@@ -399,6 +413,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     const future = new Date(T + 25 * DAY).toISOString();
     const docs = memoryStore({
       "referrals/f": pending("p", T - HOUR),
+      ...kid("f"),
       "users/f": { pendingDeletion: { scheduledAt: iso(T - DAY), deletionDate: future } },
     });
     accounts.f = { creationTime: new Date(T - 2 * DAY).toUTCString() };
@@ -418,6 +433,7 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
   it("pays only the referred user when the referrer asked for deletion (Auth still active)", async () => {
     const docs = memoryStore({
       "referrals/f": pending("p", T - HOUR),
+      ...kid("f"),
       "users/p": { pendingDeletion: { scheduledAt: iso(T - DAY), deletionDate: new Date(T + 25 * DAY).toISOString() } },
     });
     accounts.f = { creationTime: new Date(T - 2 * DAY).toUTCString() };
@@ -483,5 +499,117 @@ describe("processReferralRewards — tâche horaire et plafond du jour", () => {
     memoryStore(seedDue(1, { [`referral_daily/${day}`]: { granted: 22 } }));
     await runReferralRewards(admin.firestore(), T);
     expect(sentEmails()).toHaveLength(0);
+  });
+});
+
+describe("règles du board du 20/12 — foyer, enfant, limite par parrain, interrupteur", () => {
+  const T = Date.UTC(2027, 1, 10, 12, 0, 0);
+  const day = utcDay(T);
+  const old = (uid) => { accounts[uid] = { creationTime: new Date(T - 30 * DAY).toUTCString() }; };
+  // Les deux comptes ont accès à l'enfant `childId` (rôle du second au choix).
+  const shared = (owner, other, childId = "shared", role = "contributor") => ({
+    ...kid(owner, childId),
+    [`user_child_access/${other}_${childId}`]: { userId: other, childId },
+    [`children/${childId}/access/${other}`]: { userId: other, role },
+  });
+
+  it("refuses at entry a code from an account following the same child, without consuming it", async () => {
+    const docs = memoryStore({ ...CODE, ...shared("parrain", "filleul", "shared", "contributor") });
+    account("filleul", 3 * DAY);
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ code: "failed-precondition", details: { reason: "same-household" } });
+    expect(docs.has("referrals/filleul")).toBe(false);
+    expect(docs.has("user_promos/filleul")).toBe(false);
+  });
+
+  it("ignores a stale index entry whose access was revoked", async () => {
+    const docs = memoryStore({ ...CODE, ...shared("parrain", "filleul"), ...kid("filleul", "own") });
+    docs.delete("children/shared/access/filleul");
+    account("filleul", 3 * DAY);
+    account("parrain", 30 * DAY);
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).resolves.toMatchObject({ status: "rewarded", filleulRewarded: true });
+  });
+
+  it("refuses at payout when the two accounts started following the same child after the entry", async () => {
+    const docs = memoryStore({ ...shared("p", "f", "later", "admin"), "referrals/f": pending("p", T - HOUR) });
+    old("f"); old("p");
+    const stats = await runReferralRewards(admin.firestore(), T);
+    expect(stats).toMatchObject({ refused: 1, rewarded: 0 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "refused", refusedReason: "same-household" });
+    expect(docs.get("referrals/f")).not.toHaveProperty("eligibleAt");
+    expect(docs.has("subscriptions/f")).toBe(false);
+    expect(docs.has("subscriptions/p")).toBe(false);
+    expect(docs.has(`referral_daily/${day}`)).toBe(false);
+  });
+
+  it("holds the month until the referred account follows a child, then pays it", async () => {
+    const docs = memoryStore({ "referrals/f": pending("p", T - HOUR) });
+    old("f"); old("p");
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ waitingChild: 1, rewarded: 0 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "pending", lastSkipReason: "no-child" });
+    expect(docs.get("referrals/f").eligibleAt.toMillis()).toBe(T + DAY);
+    expect(docs.get("referrals/f").waitingChildSince.toMillis()).toBe(T);
+
+    // Un enfant supprimé ne compte pas.
+    for (const [path, data] of Object.entries(kid("f", "gone"))) docs.set(path, data);
+    docs.set("children/gone", { name: "Bébé", ownerId: "f", deletedAt: ts(T) });
+    await expect(runReferralRewards(admin.firestore(), T + DAY)).resolves.toMatchObject({ waitingChild: 1 });
+    expect(docs.get("referrals/f").waitingChildSince.toMillis()).toBe(T);
+
+    // Suivi partagé par un autre foyer : compte comme un enfant.
+    for (const [path, data] of Object.entries(shared("other", "f", "c2", "admin"))) docs.set(path, data);
+    await expect(runReferralRewards(admin.firestore(), T + 2 * DAY)).resolves.toMatchObject({ rewarded: 1 });
+    expect(docs.get("subscriptions/f")).toMatchObject({ source: "referral_reward" });
+    expect(docs.get("subscriptions/p")).toMatchObject({ source: "referral_reward" });
+  });
+
+  it("expires a referral still without a child after 90 days of waiting", async () => {
+    const { REFERRAL_CHILD_MAX_WAIT_MS } = require("../src/billing/referralRewards");
+    const docs = memoryStore({ "referrals/f": pending("p", T - HOUR, { waitingChildSince: ts(T - REFERRAL_CHILD_MAX_WAIT_MS) }) });
+    old("f"); old("p");
+    await expect(runReferralRewards(admin.firestore(), T)).resolves.toMatchObject({ expired: 1 });
+    expect(docs.get("referrals/f")).toMatchObject({ status: "expired", expiredReason: "no-child" });
+    expect(docs.get("referrals/f")).not.toHaveProperty("eligibleAt");
+    expect(docs.has("subscriptions/f")).toBe(false);
+  });
+
+  it("pays at most 3 referrals of the same referrer a UTC day, without blocking the others", async () => {
+    const { REFERRAL_PARRAIN_DAILY_CAP } = require("../src/billing/referralRewards");
+    expect(REFERRAL_PARRAIN_DAILY_CAP).toBe(3);
+    const seed = { ...kids("a", "b", "c", "d", "e") };
+    ["a", "b", "c", "d"].forEach((uid, i) => { seed[`referrals/${uid}`] = pending("p", T - (10 - i) * HOUR); old(uid); });
+    seed["referrals/e"] = pending("q", T - HOUR);
+    old("e"); old("p"); old("q");
+    const docs = memoryStore(seed);
+
+    const stats = await runReferralRewards(admin.firestore(), T);
+    expect(stats).toMatchObject({ rewarded: 4, skipped: 1, deferred: 0 });
+    expect(docs.get("referrals/d")).toMatchObject({ status: "pending", lastSkipReason: "parrain-daily-cap" });
+    expect(docs.get("referrals/d").eligibleAt.toMillis()).toBe(nextUtcDayStart(T));
+    expect(docs.get("referrals/e").status).toBe("rewarded");
+    expect(docs.get(`referral_daily/${day}/parrains/p`).granted).toBe(3);
+    expect(docs.get(`referral_daily/${day}`).granted).toBe(4);
+    expect(docs.get("user_promos/p")).toMatchObject({ referralCount: 3, referralRewardsGranted: 3 });
+
+    // Jour suivant : le quatrième passe.
+    await runReferralRewards(admin.firestore(), nextUtcDayStart(T) + HOUR);
+    expect(docs.get("referrals/d").status).toBe("rewarded");
+    expect(docs.get("user_promos/p").referralCount).toBe(4);
+  });
+
+  it("closes code entry and pauses payouts with app_config/referral", async () => {
+    memoryStore({ ...CODE, ...kid("filleul"), "app_config/referral": { acceptCodes: false } });
+    account("filleul", 3 * DAY);
+    await expect(redeem("filleul", "SAM-AAAA-BBBB")).rejects.toMatchObject({ details: { reason: "program-closed" } });
+
+    const docs = memoryStore({ ...CODE, ...kid("filleul"), "app_config/referral": { payouts: false } });
+    const result = await redeem("filleul", "SAM-AAAA-BBBB");
+    expect(result).toMatchObject({ status: "pending", reason: "paused" });
+    expect(docs.get("referrals/filleul").status).toBe("pending");
+    await expect(runReferralRewards(admin.firestore(), Date.now() + DAY)).resolves.toMatchObject({ paused: true, rewarded: 0 });
+    expect(docs.has("subscriptions/filleul")).toBe(false);
+
+    // Interrupteur rouvert : versé au passage suivant.
+    docs.set("app_config/referral", {});
+    await expect(runReferralRewards(admin.firestore(), Date.now() + DAY)).resolves.toMatchObject({ rewarded: 1 });
   });
 });

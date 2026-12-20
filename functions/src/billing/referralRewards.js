@@ -8,7 +8,15 @@
 // - processReferralRewards : tâche horaire qui verse les parrainages échus ;
 // - plafond global : REFERRAL_DAILY_CAP parrainages récompensés par jour UTC,
 //   au-delà le document reste en attente et passe le jour suivant ;
-// - alerte e-mail à 80 % du plafond, une fois par jour (marqueur alertSentAt).
+// - alerte e-mail à 80 % du plafond, une fois par jour (marqueur alertSentAt) ;
+// - règles du board du 20/12 (docs/strategie/board-parrainage/board.md),
+//   vérifiées au versement car les accès changent après la saisie :
+//   * deux comptes ayant accès au même enfant : aucun mois (refusé) ;
+//   * le filleul doit avoir accès au suivi d'au moins un enfant ; sinon le
+//     mois attend, puis expire après REFERRAL_CHILD_MAX_WAIT_MS ;
+//   * au plus REFERRAL_PARRAIN_DAILY_CAP parrainages versés par code et par
+//     jour UTC, les suivants passent le jour suivant ;
+// - interrupteur app_config/referral : acceptCodes (saisie), payouts (versement).
 const admin = require("firebase-admin");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { hasUnlimitedFeature, subscriptionStateFrom } = require("./subscription");
@@ -21,6 +29,13 @@ const REFERRAL_REWARD_CAP = 10;
 const REFERRAL_DAILY_CAP = 30;
 // Alerte à 80 % du plafond du jour.
 const REFERRAL_DAILY_ALERT_AT = 24;
+// Parrainages versés par parrain et par jour UTC : un seul compte ne vide pas
+// le plafond global.
+const REFERRAL_PARRAIN_DAILY_CAP = 3;
+// Attente d'un premier enfant après l'échéance ; au-delà, le parrainage expire.
+const REFERRAL_CHILD_MAX_WAIT_MS = 90 * 24 * 60 * 60 * 1000;
+// Nouvel essai quand le filleul n'a pas encore d'enfant.
+const CHILD_RETRY_MS = 24 * 60 * 60 * 1000;
 // Âge minimal du compte filleul avant le versement.
 const REFERRAL_WAIT_MS = 24 * 60 * 60 * 1000;
 // Parrainages traités par exécution de la tâche horaire.
@@ -101,6 +116,55 @@ function rewardEndFor(subSnap, nowMs) {
   return oneMonthAfter(nowMs);
 }
 
+/**
+ * Interrupteur app_config/referral, lisible par l'app (masquer la carte ou la
+ * saisie sans nouvelle version). Absent = tout est ouvert.
+ * - acceptCodes: false → plus aucun nouveau code accepté ;
+ * - payouts: false → aucun versement (incident) : les parrainages attendent.
+ */
+async function referralConfig(db) {
+  const data = (await db.doc("app_config/referral").get()).data() || {};
+  return { acceptCodes: data.acceptCodes !== false, payouts: data.payouts !== false };
+}
+
+/** Enfants indexés pour un compte (user_child_access, peut survivre à une révocation). */
+async function indexedChildIds(db, uid) {
+  const snap = await db.collection("user_child_access").where("userId", "==", uid).get();
+  return snap.docs.map((d) => d.data()?.childId).filter((id) => typeof id === "string" && id.length > 0);
+}
+
+/**
+ * Les deux comptes ont-ils accès au même enfant, quel que soit le rôle ?
+ * L'index des deux comptes donne les enfants candidats ; le document d'accès
+ * (source de vérité) doit exister des deux côtés.
+ */
+async function sharesAChild(db, aUid, bUid) {
+  if (!aUid || !bUid || bUid === DELETED_USER_ID || aUid === bUid) return false;
+  const childIds = new Set([...(await indexedChildIds(db, aUid)), ...(await indexedChildIds(db, bUid))]);
+  for (const childId of childIds) {
+    const [a, b] = await Promise.all([
+      db.doc(`children/${childId}/access/${aUid}`).get(),
+      db.doc(`children/${childId}/access/${bUid}`).get(),
+    ]);
+    if (a.exists && b.exists) return true;
+  }
+  return false;
+}
+
+/**
+ * Le compte a-t-il accès au suivi d'un enfant non supprimé (créé par lui ou
+ * partagé avec lui) ? Filtre les comptes jetables sans refuser la saisie.
+ */
+async function hasAChild(db, uid) {
+  for (const childId of await indexedChildIds(db, uid)) {
+    const access = await db.doc(`children/${childId}/access/${uid}`).get();
+    if (!access.exists) continue;
+    const child = await db.doc(`children/${childId}`).get();
+    if (child.exists && !child.data()?.deletedAt) return true;
+  }
+  return false;
+}
+
 function rewardDoc(nowMs, endMs) {
   const end = new Date(endMs).toISOString();
   return {
@@ -143,9 +207,24 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) 
       return { status: "pending", reason: "daily-cap", plannedAtMs: nextUtcDayStart(nowMs) };
     }
 
-    const parrainUid = payParrain && typeof data.parrainUid === "string" && data.parrainUid !== DELETED_USER_ID
+    // Limite par parrain : comptée sur le propriétaire du code, payé ou non.
+    const codeOwner = typeof data.parrainUid === "string" && data.parrainUid !== DELETED_USER_ID
       ? data.parrainUid
       : null;
+    let parrainDailyRef = null;
+    let parrainToday = 0;
+    if (codeOwner) {
+      parrainDailyRef = db.doc(`referral_daily/${day}/parrains/${codeOwner}`);
+      parrainToday = Number((await tx.get(parrainDailyRef)).data()?.granted) || 0;
+      if (parrainToday >= REFERRAL_PARRAIN_DAILY_CAP) {
+        const nextDay = nextUtcDayStart(nowMs);
+        // Hors de la file jusqu'au jour suivant : ne bloque pas les autres.
+        tx.update(referralRef, { eligibleAt: Timestamp.fromMillis(nextDay), lastSkipReason: "parrain-daily-cap" });
+        return { status: "pending", reason: "parrain-daily-cap", plannedAtMs: nextDay };
+      }
+    }
+
+    const parrainUid = payParrain ? codeOwner : null;
     const filleulSubRef = db.doc(`subscriptions/${filleulUid}`);
     const filleulSub = await tx.get(filleulSubRef);
     let parrainSubRef = null;
@@ -171,12 +250,17 @@ async function grantReferral(db, filleulUid, nowMs, { payParrain = true } = {}) 
     if (filleulRewarded) tx.set(filleulSubRef, rewardDoc(nowMs, filleulEnd), { merge: true });
     if (parrainRewarded) {
       tx.set(parrainSubRef, rewardDoc(nowMs, parrainEnd), { merge: true });
-      tx.set(parrainPromosRef, { referralRewardsGranted: parrainGranted + 1 }, { merge: true });
+      // referralCount = mois réellement versés au parrain (lu par la carte,
+      // y compris dans les anciennes versions) ; plus compté à la saisie.
+      tx.set(parrainPromosRef, { referralRewardsGranted: parrainGranted + 1, referralCount: parrainGranted + 1 }, { merge: true });
     }
     // Le plafond compte les parrainages qui ont réellement versé un mois.
     const counted = filleulRewarded || parrainRewarded;
     if (counted) {
       tx.set(dailyRef, { granted: grantedToday + 1, updatedAt: Timestamp.fromMillis(nowMs) }, { merge: true });
+    }
+    if (parrainDailyRef) {
+      tx.set(parrainDailyRef, { granted: parrainToday + 1, updatedAt: Timestamp.fromMillis(nowMs) }, { merge: true });
     }
     const expiresAt = filleulRewarded ? new Date(filleulEnd).toISOString() : null;
     tx.update(referralRef, {
@@ -200,6 +284,55 @@ async function cancelPendingReferral(db, filleulUid) {
     if (!snap.exists || snap.data()?.status !== "pending") return false;
     tx.delete(ref);
     return true;
+  });
+}
+
+/**
+ * Parrainage refusé avant versement (deux comptes du même foyer) : aucun
+ * mois, le code reste consommé. Sort de la file.
+ */
+async function refuseReferral(db, filleulUid, nowMs, reason) {
+  return db.runTransaction(async (tx) => {
+    const ref = db.doc(`referrals/${filleulUid}`);
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
+    tx.update(ref, {
+      status: "refused",
+      refusedReason: reason,
+      refusedAt: admin.firestore.Timestamp.fromMillis(nowMs),
+      eligibleAt: admin.firestore.FieldValue.delete(),
+    });
+    return { status: "refused", reason };
+  });
+}
+
+/**
+ * Filleul sans enfant à l'échéance : nouvel essai dans 24 h. Après
+ * REFERRAL_CHILD_MAX_WAIT_MS d'attente, le parrainage expire sans mois.
+ */
+async function holdForChild(db, filleulUid, nowMs) {
+  const Timestamp = admin.firestore.Timestamp;
+  return db.runTransaction(async (tx) => {
+    const ref = db.doc(`referrals/${filleulUid}`);
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data()?.status !== "pending") return { status: snap.data()?.status || "missing" };
+    const sinceMs = snap.data()?.waitingChildSince?.toMillis?.();
+    const since = Number.isFinite(sinceMs) ? sinceMs : nowMs;
+    if (nowMs - since >= REFERRAL_CHILD_MAX_WAIT_MS) {
+      tx.update(ref, {
+        status: "expired",
+        expiredReason: "no-child",
+        expiredAt: Timestamp.fromMillis(nowMs),
+        eligibleAt: admin.firestore.FieldValue.delete(),
+      });
+      return { status: "expired", reason: "no-child" };
+    }
+    tx.update(ref, {
+      eligibleAt: Timestamp.fromMillis(nowMs + CHILD_RETRY_MS),
+      waitingChildSince: Timestamp.fromMillis(since),
+      lastSkipReason: "no-child",
+    });
+    return { status: "pending", reason: "no-child", plannedAtMs: null };
   });
 }
 
@@ -310,12 +443,17 @@ async function deferReferral(db, filleulUid, nowMs, reason) {
 
 /**
  * Vérifie les comptes puis verse :
+ * - versements suspendus (app_config/referral.payouts) → rien ;
  * - filleul supprimé → parrainage annulé ;
  * - filleul en cours de suppression (demande en période de grâce, ou purge)
  *   → repoussé de 6 h : s'il annule sa suppression, il reçoit son mois ;
+ * - filleul et parrain ayant accès au même enfant → refusé, aucun mois ;
+ * - filleul sans enfant → attend (holdForChild) ;
  * - parrain supprimé ou en cours de suppression → seul le filleul est payé.
  */
-async function grantDueReferral(db, filleulUid, nowMs) {
+async function grantDueReferral(db, filleulUid, nowMs, config = null) {
+  const { payouts } = config || (await referralConfig(db));
+  if (!payouts) return { status: "pending", reason: "paused", plannedAtMs: null };
   const filleul = await accountState(db, filleulUid);
   if (filleul === "missing") {
     const cancelled = await cancelPendingReferral(db, filleulUid);
@@ -327,7 +465,20 @@ async function grantDueReferral(db, filleulUid, nowMs) {
     return { status: "pending", reason: "filleul-deleting" };
   }
   const referral = await db.doc(`referrals/${filleulUid}`).get();
-  const parrainUid = referral.exists ? referral.data()?.parrainUid : null;
+  if (!referral.exists || referral.data()?.status !== "pending") {
+    return { status: referral.exists ? referral.data()?.status || "rewarded" : "missing" };
+  }
+  const parrainUid = referral.data()?.parrainUid ?? null;
+  const eligibleMs = referral.data()?.eligibleAt?.toMillis?.();
+  if (Number.isFinite(eligibleMs) && eligibleMs > nowMs) {
+    return { status: "pending", reason: "waiting", plannedAtMs: eligibleMs };
+  }
+  if (await sharesAChild(db, filleulUid, parrainUid)) {
+    const refused = await refuseReferral(db, filleulUid, nowMs, "same-household");
+    if (refused.status === "refused") console.log(`referralRewards: ${filleulUid} refused (same household)`);
+    return refused;
+  }
+  if (!(await hasAChild(db, filleulUid))) return holdForChild(db, filleulUid, nowMs);
   const parrain = await accountState(db, parrainUid);
   return grantReferral(db, filleulUid, nowMs, { payParrain: parrain === "active" });
 }
@@ -338,13 +489,21 @@ async function runReferralRewards(db, nowMs) {
   const dueQuery = db.collection("referrals").where("eligibleAt", "<=", Timestamp.fromMillis(nowMs));
   const due = await dueQuery.orderBy("eligibleAt").limit(JOB_BATCH_LIMIT).get();
 
-  const stats = { due: due.size, rewarded: 0, cancelled: 0, skipped: 0, deferred: 0, failed: 0 };
+  const stats = { due: due.size, rewarded: 0, cancelled: 0, refused: 0, expired: 0, waitingChild: 0, skipped: 0, deferred: 0, failed: 0 };
+  const config = await referralConfig(db);
+  if (!config.payouts) {
+    console.log("referralRewards: payouts paused (app_config/referral.payouts = false)", JSON.stringify({ due: due.size }));
+    return { ...stats, paused: true, backlog: null };
+  }
   for (const [index, referral] of due.docs.entries()) {
     const filleulUid = referral.id;
     try {
-      const result = await grantDueReferral(db, filleulUid, nowMs);
+      const result = await grantDueReferral(db, filleulUid, nowMs, config);
       if (result.status === "rewarded" && result.paidNow) stats.rewarded += 1;
       else if (result.status === "cancelled") stats.cancelled += 1;
+      else if (result.status === "refused") stats.refused += 1;
+      else if (result.status === "expired") stats.expired += 1;
+      else if (result.reason === "no-child") stats.waitingChild += 1;
       else if (result.reason === "daily-cap") {
         // Les suivants attendent aussi le jour UTC suivant.
         stats.deferred = due.size - index;
@@ -392,16 +551,21 @@ const processReferralRewards = onSchedule(
 module.exports = {
   JOB_BATCH_LIMIT,
   REFERRAL_DAILY_ALERT_AT,
+  REFERRAL_CHILD_MAX_WAIT_MS,
   REFERRAL_DAILY_CAP,
+  REFERRAL_PARRAIN_DAILY_CAP,
   REFERRAL_REWARD_CAP,
   REFERRAL_WAIT_MS,
   alertIfNearDailyCap,
   eligibleAtFor,
   grantDueReferral,
   grantReferral,
+  hasAChild,
   nextUtcDayStart,
   oneMonthAfter,
   processReferralRewards,
+  referralConfig,
   runReferralRewards,
+  sharesAChild,
   utcDay,
 };
