@@ -300,8 +300,8 @@ export async function hasUsedReferralCode(): Promise<boolean | null> {
  * non booléen, lecture en cours) : le parrainage n'apparaît que si son
  * ouverture est explicite, pour ne jamais montrer une offre que le serveur
  * refuserait (décision du 20/12 : programme fermé au lancement).
- * - showInApp: true → carte de parrainage affichée ;
- * - acceptCodes: true → saisie ouverte (le serveur l'exige aussi) ;
+ * - showInApp: true ET acceptCodes: true → carte et saisie affichées
+ *   (acceptCodes est aussi exigé par le serveur) ;
  * - entryVisible.ios / .android: false → saisie masquée sur cette
  *   plateforme seulement (repli iOS après un refus d'Apple ; les codes déjà
  *   saisis restent versés).
@@ -361,7 +361,7 @@ export function hasRecordedAnEvent(children: { lastEventAt?: { any?: unknown } |
   return children.some((c) => c.lastEventAt?.any != null);
 }
 
-export const DEFAULT_REFERRAL_APP_CONFIG: ReferralAppConfig = { showInApp: false, entryVisible: false };
+export const DEFAULT_REFERRAL_APP_CONFIG: Readonly<ReferralAppConfig> = Object.freeze({ showInApp: false, entryVisible: false });
 
 /** Lecture pure, testable : platform = Platform.OS. */
 export function parseReferralAppConfig(data: unknown, platform: string): ReferralAppConfig {
@@ -369,10 +369,11 @@ export function parseReferralAppConfig(data: unknown, platform: string): Referra
   const perPlatform = (d.entryVisible && typeof d.entryVisible === "object" ? d.entryVisible : {}) as Record<string, unknown>;
   // Ouverture explicite seulement (le serveur, lui, traite un acceptCodes
   // absent comme ouvert : le document de production existe et le fixe).
-  const acceptCodes = d.acceptCodes === true;
+  // La carte invite à partager son code : inutile si les codes sont refusés.
+  const showInApp = d.showInApp === true && d.acceptCodes === true;
   return {
-    showInApp: d.showInApp === true,
-    entryVisible: acceptCodes && perPlatform[platform] !== false,
+    showInApp,
+    entryVisible: showInApp && perPlatform[platform] !== false,
   };
 }
 
@@ -523,7 +524,7 @@ export async function redeemReferralCode(code: string): Promise<ReferralRedeemRe
           );
         }
         if (error?.code === "functions/failed-precondition" && error.details?.reason === "program-closed") {
-          throw new Error("Le programme de parrainage n'accepte plus de nouveaux codes.");
+          throw new Error("Le parrainage n'est pas disponible pour le moment.");
         }
         console.error("[promoService] redeemReferralCode error:", caught);
         captureServiceError(caught, { service: "promo", operation: "redeemReferralCode" });
