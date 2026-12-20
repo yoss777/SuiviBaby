@@ -10,7 +10,6 @@ import React, { memo, useCallback } from "react";
 import { Dimensions, StyleSheet, Text, Pressable, View } from "react-native";
 import Animated, {
   FadeOut,
-  LinearTransition,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -52,7 +51,6 @@ export const InsightCard = memo(function InsightCard({
 
   const translateX = useSharedValue(0);
   const opacity = useSharedValue(1);
-  const cardHeight = useSharedValue<number | undefined>(undefined);
 
   const handleLearnMore = useCallback(() => {
     if (!onLearnMore) return;
@@ -64,15 +62,6 @@ export const InsightCard = memo(function InsightCard({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     onDismiss?.(insight.id);
   }, [insight.id, onDismiss]);
-
-  const handleDismissButton = useCallback(() => {
-    // Fade out then dismiss
-    opacity.value = withTiming(0, { duration: 250 });
-    translateX.value = withTiming(0, { duration: 250 });
-    setTimeout(() => {
-      dismiss();
-    }, 250);
-  }, [dismiss, opacity, translateX]);
 
   const panGesture = onDismiss
     ? Gesture.Pan()
@@ -105,6 +94,7 @@ export const InsightCard = memo(function InsightCard({
 
   const cardContent = (
     <Animated.View
+      exiting={FadeOut.duration(250)}
       style={[
         styles.card,
         {
@@ -156,7 +146,7 @@ export const InsightCard = memo(function InsightCard({
               <Pressable
                 android_ripple={rippleBorderless}
                 style={({ pressed }) => pressedOpacity(pressed, 0.2)}
-                onPress={handleDismissButton}
+                onPress={dismiss}
                 hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
                 accessibilityRole="button"
                 accessibilityLabel="Masquer"

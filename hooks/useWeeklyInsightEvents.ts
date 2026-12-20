@@ -19,6 +19,7 @@ import { runAfterInteractions } from "@/utils/afterInteractions";
 
 export type WeeklyInsightEvent = {
   id: string;
+  idempotencyKey?: string;
   type: string;
   date: Date;
   quality?: string;
@@ -43,6 +44,7 @@ const EMPTY: WeeklyInsightEvent[] = [];
 function mapEvents(events: any[]): WeeklyInsightEvent[] {
   return events.map((e) => ({
     id: e.id ?? "",
+    idempotencyKey: e.idempotencyKey,
     type: e.type,
     date: toDate(e.date),
     quality: e.quality,

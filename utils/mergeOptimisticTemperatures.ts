@@ -15,6 +15,7 @@ interface OptimisticLike {
 
 interface InsightEventLike {
   id: string;
+  idempotencyKey?: string;
   type: string;
   date: Date;
   valeur?: number;
@@ -51,7 +52,13 @@ export function mergeOptimisticTemperatures<T extends InsightEventLike>(
           Math.abs(e.date.getTime() - date.getTime()) < SAME_INSTANT_MS),
     );
     if (alreadyThere) continue;
-    merged.push({ id: entry.realId ?? entry.tempId, type: "temperature", valeur: ev.valeur, date } as T);
+    merged.push({
+      id: entry.realId ?? entry.tempId,
+      idempotencyKey: ev.idempotencyKey,
+      type: "temperature",
+      valeur: ev.valeur,
+      date,
+    } as T);
   }
   return merged;
 }

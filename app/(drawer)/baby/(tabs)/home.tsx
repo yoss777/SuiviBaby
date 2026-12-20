@@ -46,6 +46,7 @@ import {
   useExamRemindersSetting,
 } from "@/services/examReminderSettingStore";
 import { useSmartContent } from "@/hooks/useSmartContent";
+import { useDismissedInsights } from "@/hooks/useDismissedInsights";
 import { getWeeklyEventsCache } from "@/services/weeklyEventsCache";
 import { getOptimisticEntries, subscribe as subscribeOptimistic } from "@/services/optimisticEventsStore";
 import { mergeOptimisticTemperatures } from "@/utils/mergeOptimisticTemperatures";
@@ -258,7 +259,8 @@ export default function HomeDashboard() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [dismissedInsightIds, setDismissedInsightIds] = useState<Set<string>>(new Set());
+  const { ids: dismissedInsightIds, dismiss: handleDismissInsight } =
+    useDismissedInsights(auth.currentUser?.uid, activeChild?.id);
   const { canManage: canManageContent, known: canManageKnown } = useCanManageContentState();
 
   const [showMilestonesModal, setShowMilestonesModal] = useState(false);
@@ -626,24 +628,6 @@ export default function HomeDashboard() {
     }, []),
   );
 
-  // Load dismissed insight IDs from storage
-  useEffect(() => {
-    AsyncStorage.getItem("@dismissed_insights")
-      .then((raw) => {
-        if (raw) setDismissedInsightIds(new Set(JSON.parse(raw)));
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleDismissInsight = useCallback((insightId: string) => {
-    setDismissedInsightIds((prev) => {
-      const next = new Set(prev);
-      next.add(insightId);
-      AsyncStorage.setItem("@dismissed_insights", JSON.stringify([...next])).catch(() => {});
-      return next;
-    });
-  }, []);
-
   // Smart Content : 7 derniers jours pour le moteur d'insights. Lecture
   // différée après le premier rendu, filtrée par type, en cache par jour
   // (voir hooks/useWeeklyInsightEvents.ts).
@@ -677,6 +661,7 @@ export default function HomeDashboard() {
 
   const smartContent = useSmartContent({
     events: allEventsForInsights,
+    dismissedInsightIds,
     childId: activeChild?.id ?? null,
     babyBirthDate: activeChild?.birthDate ?? null,
     babyName: activeChild?.name ?? "",
