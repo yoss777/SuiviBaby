@@ -448,19 +448,23 @@ export default function ReferralCodeScreen() {
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            <View
-              style={[styles.header, { backgroundColor: nc.backgroundCard, shadowColor: nc.shadow }]}
-            >
-              <FontAwesome name="gift" size={40} color={tint} {...hiddenIcon} />
-              <Text style={[styles.title, { color: nc.textStrong }]} accessibilityRole="header">
-                Vous avez un code ?
-              </Text>
-              <Text style={[styles.subtitle, { color: nc.textLight }]}>
-                Un autre parent vous a envoyé son code ? Vous pouvez recevoir 1 mois Premium.
-              </Text>
-            </View>
+            {/* La promesse du mois n'accompagne que le formulaire (ni chargement,
+                ni indisponible, ni code déjà utilisé, ni résultat affiché). */}
+            {state.kind === "form" ? (
+              <View
+                style={[styles.header, { backgroundColor: nc.backgroundCard, shadowColor: nc.shadow }]}
+              >
+                <FontAwesome name="gift" size={40} color={tint} {...hiddenIcon} />
+                <Text style={[styles.title, { color: nc.textStrong }]} accessibilityRole="header">
+                  Vous avez un code ?
+                </Text>
+                <Text style={[styles.subtitle, { color: nc.textLight }]}>
+                  Un autre parent vous a envoyé son code ? Vous pouvez recevoir 1 mois Premium.
+                </Text>
+              </View>
+            ) : null}
 
-            {state.kind === "form" || state.kind === "checking" ? (
+            {state.kind === "form" ? (
               <View
                 style={[
                   styles.infoBox,

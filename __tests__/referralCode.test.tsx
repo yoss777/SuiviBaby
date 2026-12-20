@@ -221,6 +221,9 @@ describe("referral code screen", () => {
       expect(await screen.findByText("Parrainage indisponible")).toBeTruthy();
       expect(screen.getByText(REFERRAL_UNAVAILABLE_TEXT)).toBeTruthy();
       expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
+      // Aucune promesse de mois au-dessus du message.
+      expect(screen.queryByText(/recevoir 1 mois Premium/)).toBeNull();
+      expect(screen.queryByText("Pour recevoir le mois")).toBeNull();
       view.unmount();
     }
   });
@@ -238,6 +241,7 @@ describe("referral code screen", () => {
     expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
     expect(screen.getByText(REFUSAL_FINAL_TEXT)).toBeTruthy();
     expect(screen.queryByText(/actif ou prévu/)).toBeNull();
+    expect(screen.queryByText(/Vous pouvez recevoir 1 mois Premium/)).toBeNull();
     expect(screen.queryByLabelText("Code de parrainage")).toBeNull();
   });
 
