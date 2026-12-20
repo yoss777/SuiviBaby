@@ -3,8 +3,10 @@
  * LECTURE SEULE. Aucun identifiant n'est affiché : seulement des totaux et des
  * pourcentages (un pourcentage n'est donné qu'à partir de 5 comptes).
  *
- * - Activation : comptes créés dans la période qui ont saisi au moins un
- *   événement dans les 7 jours suivant leur inscription.
+ * - Activation : parmi les comptes inscrits depuis au moins 7 jours, ceux qui
+ *   ont saisi un événement daté d'avant la fin de leur 7e jour. Pas de borne
+ *   basse : un événement daté d'avant l'inscription (biberon « il y a 2 h »
+ *   saisi juste après) n'a pu être saisi qu'après, il compte.
  * - Actifs à J+7 : parmi les comptes inscrits depuis au moins 14 jours, ceux qui
  *   ont saisi un événement entre le 7e et le 14e jour.
  * - Enfants suivis par plusieurs personnes, et rapport → essai (O3) : lus dans
@@ -118,11 +120,16 @@ async function main() {
   const excluded = readExcluded(args.excludeFile);
 
   const cohort = await signupCohort(admin.auth(), args.sinceMs, args.untilMs, excluded);
+  let activationCohort = 0;
   let activated = 0;
   let matured = 0;
   let activeD7 = 0;
   for (const u of cohort) {
-    if ((await eventsBetween(db, admin, u.uid, u.created, u.created + 7 * DAY_MS)) > 0) activated += 1;
+    // Inscrits depuis moins de 7 jours : pas encore mesurables (biais à la baisse).
+    if (nowMs - u.created >= 7 * DAY_MS) {
+      activationCohort += 1;
+      if ((await eventsBetween(db, admin, u.uid, 0, u.created + 7 * DAY_MS)) > 0) activated += 1;
+    }
     if (nowMs - u.created >= 14 * DAY_MS) {
       matured += 1;
       if ((await eventsBetween(db, admin, u.uid, u.created + 7 * DAY_MS, u.created + 14 * DAY_MS)) > 0) activeD7 += 1;
@@ -137,7 +144,7 @@ async function main() {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   console.log(`Projet ${args.project} — inscriptions du ${day(args.sinceMs)} au ${day(args.untilMs)} (exclus : ${excluded.size})`);
   console.log(`Comptes inscrits                         : ${cohort.length}`);
-  console.log(`Premier événement sous 7 jours (≥ 75 %)  : ${ratio(activated, cohort.length)}`);
+  console.log(`Premier événement sous 7 jours (≥ 75 %)  : ${ratio(activated, activationCohort)} — inscrits depuis 7 j ou plus`);
   console.log(`Actifs entre J+7 et J+14 (≥ 35 %)        : ${ratio(activeD7, matured)} — inscrits depuis 14 j ou plus`);
   if (latest) {
     const c = latest.caregivers || {};
