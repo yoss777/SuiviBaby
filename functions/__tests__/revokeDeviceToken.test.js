@@ -27,25 +27,25 @@ beforeEach(() => {
 describe("revokeDeviceToken", () => {
   it("jeton et ancien compte corrects : le document de ce téléphone est supprimé", async () => {
     const docs = memoryStore({ [DOC]: { userId: "dad", token: TOKEN, platform: "ios" } });
-    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4")).resolves.toEqual({ ok: true });
+    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW)).resolves.toEqual({ ok: true });
     expect(docs.has(DOC)).toBe(false);
   });
 
   it("jeton repris par un autre compte sur ce téléphone : son document n'est jamais supprimé", async () => {
     const docs = memoryStore({ [DOC]: { userId: "mum", token: TOKEN, platform: "ios" } });
-    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4")).resolves.toEqual({ ok: true });
+    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW)).resolves.toEqual({ ok: true });
     expect(docs.has(DOC)).toBe(true);
   });
 
   it("jeton différent sous le même identifiant (collision de nettoyage) : rien supprimé", async () => {
     const docs = memoryStore({ [DOC]: { userId: "dad", token: "ExponentPushToken[abcDEF123456_]", platform: "ios" } });
-    await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4");
+    await revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW);
     expect(docs.has(DOC)).toBe(true);
   });
 
   it("document absent : même réponse (rien n'est révélé)", async () => {
     memoryStore({});
-    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4")).resolves.toEqual({ ok: true });
+    await expect(revokeDeviceTokenCore(db(), { token: TOKEN, userId: "dad", queuedAt: NOW }, "1.2.3.4", NOW)).resolves.toEqual({ ok: true });
   });
 
   it.each([
