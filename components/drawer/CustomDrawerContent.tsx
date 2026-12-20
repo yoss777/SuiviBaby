@@ -38,6 +38,7 @@ import {
   fetchActivePromos,
   hasPaidPremiumAccess,
   hasRecordedAnEvent,
+  readPureReferralMonth,
   trackClick,
   dismissPromo as dismissPromoService,
 } from "@/services/promoService";
@@ -80,13 +81,21 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
   const [referralCode, setReferralCode] = useState("");
   const [referralMonths, setReferralMonths] = useState(0);
   const [referralConfig, setReferralConfig] = useState(DEFAULT_REFERRAL_APP_CONFIG);
-  const { storeSubscription, billingPeriod, isGrandfathered, isTrial } = usePremium();
-  const paidAccess = hasPaidPremiumAccess({
-    hasActiveSubscription: storeSubscription?.hasActiveSubscription === true,
-    billingPeriod,
-    isGrandfathered,
-    isTrial,
-  });
+  const [pureReferralMonth, setPureReferralMonth] = useState<boolean | null>(null);
+  const { storeSubscription, billingPeriod, isGrandfathered, isTrial, isPremium, isLoading: premiumLoading } = usePremium();
+  // null tant que l'état n'est pas connu : la carte reste neutre (aucune
+  // promesse d'un mois au parrain avant de savoir s'il a un accès payant).
+  const paidAccess =
+    premiumLoading || pureReferralMonth === null
+      ? null
+      : hasPaidPremiumAccess({
+          hasActiveSubscription: storeSubscription?.hasActiveSubscription === true,
+          billingPeriod,
+          isGrandfathered,
+          isTrial,
+          isPremium,
+          pureReferralMonth,
+        });
   // null tant que l'état n'est pas lu : le lien de saisie n'apparaît qu'ensuite.
   const [hasBeenReferred, setHasBeenReferred] = useState<boolean | null>(null);
   const [marketingEnabled, setMarketingEnabled] = useState(false);
@@ -114,14 +123,21 @@ export function CustomDrawerContent(props: DrawerContentComponentProps) {
         return;
       }
       let mounted = true;
-      Promise.all([getUserPromoState(), obtenirPreferencesNotifications(), getReferralAppConfig(Platform.OS)])
-        .then(async ([promoState, prefs, refConfig]) => {
+      Promise.all([
+        getUserPromoState(),
+        obtenirPreferencesNotifications(),
+        getReferralAppConfig(Platform.OS),
+        readPureReferralMonth(),
+      ])
+        .then(async ([promoState, prefs, refConfig, pureMonth]) => {
           if (!mounted) return;
           lastDrawerLoadRef.current = { key: cacheKey, at: Date.now() };
           setReferralCode(promoState.referralCode ?? "");
           // Mois réellement versés (le serveur ne compte plus les codes saisis).
-          setReferralMonths(promoState.referralRewardsGranted ?? promoState.referralCount ?? 0);
+          // referralCount n'est pas relu : avant #210 il comptait les codes saisis.
+          setReferralMonths(promoState.referralRewardsGranted ?? 0);
           setReferralConfig(refConfig);
+          setPureReferralMonth(pureMonth);
           setHasBeenReferred(Boolean(promoState.referredBy));
           setMarketingEnabled(prefs.marketing);
           // Load active promos if marketing enabled

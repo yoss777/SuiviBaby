@@ -51,6 +51,57 @@ const hiddenIcon = {
   importantForAccessibility: "no-hide-descendants",
 } as const;
 
+/**
+ * Titre et texte du résultat (exporté pour les tests). positive : un mois est
+ * versé ou prévu sans action ; sinon icône neutre.
+ */
+export function resultCopy(
+  result: ReferralRedeemResult,
+  end: string | null,
+  planned: string | null,
+): { title: string; body: string; positive: boolean } {
+  switch (result.outcome) {
+    case "rewarded":
+      return {
+        title: "1 mois Premium offert",
+        body: end ? `Premium est actif jusqu'au ${end}.` : "Premium est actif pour un mois.",
+        positive: true,
+      };
+    case "pending":
+      if (result.reason === "no-child") {
+        return {
+          title: "Encore une étape",
+          body: `Votre code est enregistré. Ajoutez votre enfant dans l'application, ou acceptez l'invitation de l'autre parent à suivre votre enfant comme parent. Vous avez 90 jours à partir d'aujourd'hui ; passé ce délai, le code ne donne pas de mois. Une fois l'enfant ajouté, votre mois Premium arrive${planned ? `, à partir du ${planned}` : ""}.`,
+          positive: false,
+        };
+      }
+      return {
+        title: "Code accepté",
+        body: `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Il peut arriver un peu plus tard en cas de forte affluence. Vous n'avez rien à faire.`,
+        positive: true,
+      };
+    case "refused":
+      return {
+        title: "Pas de mois avec ce code",
+        body: "Ce code ne donne pas de mois Premium : vous suivez déjà le même enfant que la personne qui vous l'a envoyé.",
+        positive: false,
+      };
+    default:
+      return {
+        title: "Code enregistré",
+        body: "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.",
+        positive: false,
+      };
+  }
+}
+
+const CONDITIONS = [
+  "Un seul code par compte, avec une adresse e-mail vérifiée.",
+  "Votre compte doit avoir plus de 24 heures.",
+  "Ajoutez votre enfant dans l'application, comme parent, dans les 90 jours.",
+  "Pas de mois si la personne qui vous invite suit déjà le même enfant que vous (autre parent, proche, nounou), ni si vous avez déjà un abonnement.",
+];
+
 // Retour haptique facultatif : un échec ne doit rien interrompre.
 function notify(type: Haptics.NotificationFeedbackType) {
   Promise.resolve(Haptics.notificationAsync(type)).catch(() => {});
@@ -186,25 +237,16 @@ export default function ReferralCodeScreen() {
       const { outcome } = state.result;
       const end = formatRewardEnd(state.result.expiresAt);
       const planned = formatPlannedAt(state.result.plannedAt);
-      const noChild = outcome === "pending" && state.result.reason === "no-child";
-      const title =
-        outcome === "rewarded" ? "1 mois Premium offert" : outcome === "pending" ? "Code accepté" : "Code enregistré";
-      const body =
-        outcome === "rewarded"
-          ? end
-            ? `Premium est actif jusqu'au ${end}.`
-            : "Premium est actif pour un mois."
-          : noChild
-            ? `Ajoutez votre enfant dans l'application (ou acceptez l'invitation de l'autre parent) : votre mois Premium sera versé ensuite${planned ? `, au plus tôt le ${planned}` : ""}. Sans enfant ajouté dans les 90 jours, le code ne donne pas de mois.`
-            : outcome === "pending"
-              ? `${planned ? `Votre mois Premium est prévu à partir du ${planned}.` : "Votre mois Premium est prévu prochainement."} Le début peut être décalé de quelques heures. Vous n'avez rien à faire.`
-              : outcome === "refused"
-                ? "Ce code vient d'une personne qui suit le même enfant que vous : il ne donne pas de mois Premium."
-                : "Votre abonnement actuel couvre déjà Premium : il est conservé tel quel. Merci d'avoir utilisé ce code.";
+      const { title, body, positive } = resultCopy(state.result, end, planned);
       return (
         <View style={cardStyle}>
           <View style={styles.sectionHeader}>
-            <FontAwesome name="gift" size={20} color={nc.success} {...hiddenIcon} />
+            <FontAwesome
+              name={positive ? "gift" : "circle-info"}
+              size={20}
+              color={positive ? nc.success : nc.textLight}
+              {...hiddenIcon}
+            />
             <Text
               ref={resultTitleRef}
               style={[styles.sectionTitle, { color: nc.textStrong }]}
@@ -337,27 +379,36 @@ export default function ReferralCodeScreen() {
                 Vous avez un code ?
               </Text>
               <Text style={[styles.subtitle, { color: nc.textLight }]}>
-                Un proche vous a envoyé son code ? Il vous offre 1 mois Premium.
+                Un autre parent vous a envoyé son code ? Vous pouvez recevoir 1 mois Premium.
               </Text>
             </View>
+
+            {state.kind === "form" || state.kind === "checking" ? (
+              <View
+                style={[
+                  styles.infoBox,
+                  { backgroundColor: nc.todayAccent + "15", borderLeftColor: nc.todayAccent },
+                ]}
+              >
+                <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
+                <View style={styles.conditions}>
+                  <Text style={[styles.infoText, styles.conditionsTitle, { color: nc.textStrong }]} accessibilityRole="header">
+                    Pour recevoir le mois
+                  </Text>
+                  {CONDITIONS.map((line) => (
+                    <Text key={line} style={[styles.infoText, { color: nc.textStrong }]}>
+                      {`•  ${line}`}
+                    </Text>
+                  ))}
+                  <Text style={[styles.infoText, { color: nc.textStrong }]}>
+                    Le mois est offert : rien à payer ni à résilier à la fin.
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 
             {renderBody()}
 
-            <View
-              style={[
-                styles.infoBox,
-                { backgroundColor: nc.todayAccent + "15", borderLeftColor: nc.todayAccent },
-              ]}
-            >
-              <FontAwesome name="circle-info" size={20} color={nc.todayAccent} {...hiddenIcon} />
-              <Text style={[styles.infoText, { color: nc.textStrong }]}>
-                Un seul code par compte, avec une adresse e-mail vérifiée. Le mois est versé une
-                fois votre compte âgé de 24 heures et votre enfant ajouté (comme parent), et
-                s&apos;arrête de lui-même : aucun paiement n&apos;est demandé. Le code d&apos;une
-                personne qui suit déjà le même enfant que vous (autre parent, proche, nounou) ne
-                donne pas de mois.
-              </Text>
-            </View>
           </ScrollView>
         </SafeAreaView>
       </KeyboardAvoidingView>
@@ -439,10 +490,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 16,
     marginHorizontal: 20,
-    marginBottom: 32,
+    marginBottom: 16,
     borderRadius: 12,
     gap: 12,
     borderLeftWidth: 4,
   },
-  infoText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  conditions: { flex: 1, gap: 6 },
+  conditionsTitle: { fontWeight: "600" },
+  infoText: { fontSize: 14, lineHeight: 20 },
 });

@@ -10,6 +10,7 @@ import FontAwesome from "@expo/vector-icons/FontAwesome6";
 import * as Haptics from "expo-haptics";
 import React, { memo, useCallback } from "react";
 import {
+  AccessibilityInfo,
   Clipboard,
   Share,
   StyleSheet,
@@ -22,27 +23,30 @@ import { pressedOpacity, RIPPLE_CLIP, usePressRipple } from "@/components/ui/pre
 /** Mois au plus versés à un même parrain (serveur : REFERRAL_REWARD_CAP). */
 export const REFERRAL_MAX_MONTHS = 10;
 
-/** Texte de la carte selon l'état du compte (exporté pour les tests). */
-export function referralCardCopy(monthsEarned: number, paidAccess: boolean): { description: string; earned: string | null } {
+/**
+ * Texte de la carte selon l'état du compte (exporté pour les tests).
+ * paidAccess null : état pas encore connu, texte neutre sans promesse au parrain.
+ */
+export function referralCardCopy(
+  monthsEarned: number,
+  paidAccess: boolean | null,
+): { description: string; earned: string | null } {
   const months = Math.max(0, Math.floor(monthsEarned));
   const earned =
     months > 0 ? `${months} mois Premium reçu${months > 1 ? "s" : ""} grâce à vos invitations` : null;
+  const offer = "Offrez 1 mois Premium à un autre parent.";
+  if (paidAccess === null) return { description: offer, earned };
   if (paidAccess) {
-    return {
-      description:
-        "La famille que vous invitez reçoit 1 mois Premium offert. Votre abonnement couvre déjà Premium : aucun mois n'est ajouté au vôtre.",
-      earned,
-    };
+    return { description: `${offer} Votre abonnement couvre déjà Premium : aucun mois n'est ajouté au vôtre.`, earned };
   }
   if (months >= REFERRAL_MAX_MONTHS) {
     return {
-      description: `Vous avez reçu les ${REFERRAL_MAX_MONTHS} mois du programme. Vos invitations offrent toujours 1 mois Premium à la famille invitée.`,
+      description: `Vous avez reçu les ${REFERRAL_MAX_MONTHS} mois du programme. Vos invitations restent possibles : l'autre parent peut toujours recevoir 1 mois.`,
       earned,
     };
   }
   return {
-    description:
-      "La famille que vous invitez reçoit 1 mois Premium offert, et vous aussi, une fois qu'elle a ajouté son enfant (jusqu'à 10 mois).",
+    description: `${offer} Vous recevez aussi 1 mois quand il a ajouté son enfant (${REFERRAL_MAX_MONTHS} mois au maximum).`,
     earned,
   };
 }
@@ -51,8 +55,8 @@ interface ReferralCardProps {
   referralCode: string;
   /** Mois réellement versés à ce compte (jamais les codes saisis). */
   monthsEarned: number;
-  /** Abonnement, essai, achat à vie ou grandfathered : rien n'est ajouté. */
-  paidAccess: boolean;
+  /** Abonnement, essai, achat à vie ou grandfathered : rien n'est ajouté. null : inconnu. */
+  paidAccess: boolean | null;
   onCopyCode: () => void;
   /** Shown only while this account has not used someone's code. */
   onEnterCode?: () => void;
@@ -78,7 +82,7 @@ export const ReferralCard = memo(function ReferralCard({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await Share.share({
-        message: `Je t'invite sur ${APP_NAME}, l'app de suivi de bébé. Avec mon code ${referralCode}, tu reçois 1 mois Premium offert : https://suivibaby.com/invite/${referralCode}`,
+        message: `Je t'invite sur ${APP_NAME}, l'app de suivi de bébé. Avec mon code ${referralCode}, tu peux recevoir 1 mois Premium offert (conditions dans l'app) : https://suivibaby.com/invite/${referralCode}`,
       });
     } catch {
       // User cancelled
@@ -88,6 +92,7 @@ export const ReferralCard = memo(function ReferralCard({
   const handleCopy = useCallback(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     Clipboard.setString(referralCode);
+    AccessibilityInfo.announceForAccessibility("Code copié");
     onCopyCode();
   }, [referralCode, onCopyCode]);
 
@@ -100,8 +105,6 @@ export const ReferralCard = memo(function ReferralCard({
           borderColor: colorScheme === "dark" ? nc.textMuted : tint + "30",
         },
       ]}
-      accessibilityRole="summary"
-      accessibilityLabel={`Inviter des parents. ${copy.description}${copy.earned ? ` ${copy.earned}.` : ""}`}
     >
       {/* Accent strip */}
       <View style={[styles.accentStrip, { backgroundColor: tint }]} />
@@ -110,8 +113,14 @@ export const ReferralCard = memo(function ReferralCard({
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <FontAwesome name="user-plus" size={14} color={tint} />
-          <Text style={[styles.headerTitle, { color: nc.textStrong }]}>
+          <FontAwesome
+            name="user-plus"
+            size={14}
+            color={tint}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          />
+          <Text style={[styles.headerTitle, { color: nc.textStrong }]} accessibilityRole="header">
             {"Inviter des parents"}
           </Text>
         </View>
@@ -136,9 +145,7 @@ export const ReferralCard = memo(function ReferralCard({
           ]}
           onPress={handleCopy}
           accessibilityRole="button"
-          accessibilityLabel={`Code parrainage : ${referralCode}. Appuyez pour copier`}
-          accessibilityHint="Copie le code dans le presse-papier"
-          accessibilityState={{ disabled: false }}
+          accessibilityLabel={`Copier le code de parrainage ${referralCode}`}
         >
           <FontAwesome name="copy" size={12} color={nc.textMuted} />
           <Text style={[styles.codeText, { color: nc.textStrong }]}>
@@ -156,7 +163,6 @@ export const ReferralCard = memo(function ReferralCard({
           accessibilityRole="button"
           accessibilityLabel="Partager le code de parrainage"
           accessibilityHint="Ouvre le menu de partage"
-          accessibilityState={{ disabled: false }}
         >
           <FontAwesome name="share-nodes" size={12} color={Colors[colorScheme].onTint} />
           <Text style={[styles.shareText, { color: Colors[colorScheme].onTint }]}>
@@ -170,7 +176,7 @@ export const ReferralCard = memo(function ReferralCard({
           style={({ pressed }) => [styles.enterCodeLink, pressedOpacity(pressed)]}
           onPress={onEnterCode}
           hitSlop={8}
-          accessibilityRole="link"
+          accessibilityRole="button"
         >
           <Text style={[styles.enterCodeText, { color: tint }]}>
             {"Vous avez reçu un code ? Saisissez-le"}

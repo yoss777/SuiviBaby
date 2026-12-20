@@ -228,7 +228,7 @@ describe("referral code screen", () => {
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
     expect(await screen.findByText("Code accepté")).toBeTruthy();
-    expect(screen.getByText(new RegExp(`prévu à partir du ${day}\\. Le début peut être décalé`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`prévu à partir du ${day}\\. Il peut arriver un peu plus tard`))).toBeTruthy();
     expect(screen.queryByText("1 mois Premium offert")).toBeNull();
   });
 
@@ -245,8 +245,9 @@ describe("referral code screen", () => {
     render(<ReferralCodeScreen />);
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
-    expect(await screen.findByText(/Ajoutez votre enfant/)).toBeTruthy();
-    expect(screen.getByText(/90 jours/)).toBeTruthy();
+    expect(await screen.findByText("Encore une étape")).toBeTruthy();
+    expect(screen.getByText(/Ajoutez votre enfant[\s\S]*90 jours à partir d'aujourd'hui/)).toBeTruthy();
+    expect(screen.queryByText("Code accepté")).toBeNull();
   });
 
   it("says a code from the same household gives no month", async () => {
@@ -254,14 +255,16 @@ describe("referral code screen", () => {
     render(<ReferralCodeScreen />);
     fireEvent.changeText(await screen.findByLabelText("Code de parrainage"), "SAM-AB12-CD34");
     fireEvent.press(screen.getByLabelText("Valider le code de parrainage"));
-    expect(await screen.findByText(/ne donne pas de mois Premium/)).toBeTruthy();
+    expect(await screen.findByText("Pas de mois avec ce code")).toBeTruthy();
+    expect(screen.getByText(/ne donne pas de mois Premium/)).toBeTruthy();
     expect(screen.queryByText(/abonnement actuel/)).toBeNull();
   });
 
   it("states the child and household conditions before any entry", async () => {
     render(<ReferralCodeScreen />);
-    expect(await screen.findByText(/votre enfant ajouté \(comme parent\)/)).toBeTruthy();
-    expect(screen.getByText(/même enfant que vous \(autre parent, proche, nounou\)/)).toBeTruthy();
+    expect(await screen.findByText("Pour recevoir le mois")).toBeTruthy();
+    expect(screen.getByText(/comme parent, dans les 90 jours/)).toBeTruthy();
+    expect(screen.getByText(/même enfant que vous \(autre parent, proche, nounou\), ni si vous avez déjà un abonnement/)).toBeTruthy();
   });
 
   it("says the current subscription is kept when no month was added", async () => {
@@ -363,19 +366,23 @@ describe("referral card texts", () => {
   const { referralCardCopy } = require("@/components/suivibaby/dashboard/ReferralCard");
 
   it("promises a month to both only to accounts without paid access", () => {
-    expect(referralCardCopy(0, false)).toEqual({ description: expect.stringContaining("et vous aussi"), earned: null });
+    expect(referralCardCopy(0, false)).toEqual({ description: expect.stringContaining("Vous recevez aussi 1 mois"), earned: null });
     expect(referralCardCopy(1, false).earned).toBe("1 mois Premium reçu grâce à vos invitations");
   });
 
   it("warns subscribers that nothing is added to theirs", () => {
     const { description } = referralCardCopy(0, true);
     expect(description).toContain("aucun mois n'est ajouté au vôtre");
-    expect(description).not.toContain("et vous aussi");
+    expect(description).not.toContain("Vous recevez aussi");
+  });
+
+  it("promises nothing to the referrer while the account state is unknown", () => {
+    expect(referralCardCopy(0, null).description).toBe("Offrez 1 mois Premium à un autre parent.");
   });
 
   it("stops promising a month to the referrer at 10", () => {
     expect(referralCardCopy(10, false).description).toContain("Vous avez reçu les 10 mois");
-    expect(referralCardCopy(10, false).description).not.toContain("et vous aussi");
+    expect(referralCardCopy(10, false).description).not.toContain("Vous recevez aussi");
   });
 });
 
@@ -388,15 +395,38 @@ describe("referral switch and visibility", () => {
     expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
     expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
     expect(parseReferralAppConfig({ acceptCodes: false, showInApp: false }, "android")).toEqual({ showInApp: false, entryVisible: false });
+    // Like the server: a non-boolean acceptCodes closes the entry (the server would refuse).
+    expect(parseReferralAppConfig({ acceptCodes: "false" }, "android").entryVisible).toBe(false);
+    expect(parseReferralAppConfig({ showInApp: "no" }, "android").showInApp).toBe(true);
   });
 
   it("counts subscriptions, trials, lifetime and grandfathered as paid access, not a referral month", () => {
-    const base = { hasActiveSubscription: false, billingPeriod: "unknown", isGrandfathered: false, isTrial: false };
+    const base = {
+      hasActiveSubscription: false,
+      billingPeriod: "unknown",
+      isGrandfathered: false,
+      isTrial: false,
+      isPremium: false,
+      pureReferralMonth: false,
+    };
     expect(hasPaidPremiumAccess(base)).toBe(false);
     expect(hasPaidPremiumAccess({ ...base, hasActiveSubscription: true })).toBe(true);
     expect(hasPaidPremiumAccess({ ...base, billingPeriod: "lifetime" })).toBe(true);
     expect(hasPaidPremiumAccess({ ...base, isTrial: true })).toBe(true);
     expect(hasPaidPremiumAccess({ ...base, isGrandfathered: true })).toBe(true);
+    // Premium granted by the server: paid, unless it is only a referral month.
+    expect(hasPaidPremiumAccess({ ...base, isPremium: true })).toBe(true);
+    expect(hasPaidPremiumAccess({ ...base, isPremium: true, pureReferralMonth: true })).toBe(false);
+  });
+
+  it("recognises a pure referral month like the server", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isPureReferralMonth } = require("@/services/promoService");
+    const end = "2027-03-01T10:00:00.000Z";
+    expect(isPureReferralMonth({ source: "referral_reward", referralRewardEnd: end, expiresAt: end })).toBe(true);
+    // A purchase changed expiresAt while source stayed (webhook merge).
+    expect(isPureReferralMonth({ source: "referral_reward", referralRewardEnd: end, expiresAt: "2028-03-01T10:00:00.000Z" })).toBe(false);
+    expect(isPureReferralMonth(null)).toBe(false);
   });
 
   it("waits for a first recorded event before showing the card", () => {

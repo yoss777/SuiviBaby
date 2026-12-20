@@ -290,8 +290,39 @@ export function hasPaidPremiumAccess(p: {
   billingPeriod: string;
   isGrandfathered: boolean;
   isTrial: boolean;
+  /** Droit Premium effectif, toutes sources confondues. */
+  isPremium: boolean;
+  /** subscriptions/{uid} ne décrit qu'un mois de parrainage (isPureReferralMonth). */
+  pureReferralMonth: boolean;
 }): boolean {
-  return p.hasActiveSubscription || p.billingPeriod === "lifetime" || p.isGrandfathered || p.isTrial;
+  if (p.hasActiveSubscription || p.billingPeriod === "lifetime" || p.isGrandfathered || p.isTrial) return true;
+  // Premium accordé côté serveur (offert, achat traité par le webhook) : payant
+  // sauf s'il ne s'agit que d'un mois de parrainage, comme le serveur.
+  return p.isPremium && !p.pureReferralMonth;
+}
+
+/**
+ * Même règle que le serveur (referralRewards.isPureReferralMonth) : un achat
+ * change expiresAt, le document n'est alors plus un simple mois offert.
+ */
+export function isPureReferralMonth(data: Record<string, unknown> | null | undefined): boolean {
+  return (
+    !!data &&
+    data.source === "referral_reward" &&
+    typeof data.referralRewardEnd === "string" &&
+    data.referralRewardEnd === data.expiresAt
+  );
+}
+
+/** Lit subscriptions/{uid} ; null si illisible (la carte reste neutre). */
+export async function readPureReferralMonth(): Promise<boolean | null> {
+  try {
+    const snap = await getDoc(doc(db, "subscriptions", getUserId()));
+    return isPureReferralMonth(snap.exists() ? (snap.data() as Record<string, unknown>) : null);
+  } catch (e) {
+    captureServiceError(e, { service: "promo", operation: "readPureReferralMonth" });
+    return null;
+  }
 }
 
 /** La carte apparaît après le premier événement enregistré sur un enfant suivi. */
@@ -305,9 +336,12 @@ export const DEFAULT_REFERRAL_APP_CONFIG: ReferralAppConfig = { showInApp: true,
 export function parseReferralAppConfig(data: unknown, platform: string): ReferralAppConfig {
   const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const perPlatform = (d.entryVisible && typeof d.entryVisible === "object" ? d.entryVisible : {}) as Record<string, unknown>;
+  // acceptCodes : même lecture que le serveur (non booléen = fermé, le
+  // serveur refuserait). Les champs d'affichage restent visibles par défaut.
+  const acceptCodes = d.acceptCodes === undefined || d.acceptCodes === true;
   return {
     showInApp: d.showInApp !== false,
-    entryVisible: d.acceptCodes !== false && perPlatform[platform] !== false,
+    entryVisible: acceptCodes && perPlatform[platform] !== false,
   };
 }
 
