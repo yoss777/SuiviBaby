@@ -296,10 +296,12 @@ export async function hasUsedReferralCode(): Promise<boolean | null> {
 
 /**
  * Interrupteur app_config/referral (écrit en console, lu ici et par le
- * serveur). Tout est visible par défaut : un champ absent ou illisible ne
- * masque rien (la note d'examen Apple décrit le parcours visible).
- * - showInApp: false → carte de parrainage masquée partout ;
- * - acceptCodes: false → saisie fermée (le serveur refuse aussi) ;
+ * serveur). Tout est MASQUÉ par défaut (document absent, illisible, champ
+ * non booléen, lecture en cours) : le parrainage n'apparaît que si son
+ * ouverture est explicite, pour ne jamais montrer une offre que le serveur
+ * refuserait (décision du 20/12 : programme fermé au lancement).
+ * - showInApp: true → carte de parrainage affichée ;
+ * - acceptCodes: true → saisie ouverte (le serveur l'exige aussi) ;
  * - entryVisible.ios / .android: false → saisie masquée sur cette
  *   plateforme seulement (repli iOS après un refus d'Apple ; les codes déjà
  *   saisis restent versés).
@@ -359,17 +361,17 @@ export function hasRecordedAnEvent(children: { lastEventAt?: { any?: unknown } |
   return children.some((c) => c.lastEventAt?.any != null);
 }
 
-export const DEFAULT_REFERRAL_APP_CONFIG: ReferralAppConfig = { showInApp: true, entryVisible: true };
+export const DEFAULT_REFERRAL_APP_CONFIG: ReferralAppConfig = { showInApp: false, entryVisible: false };
 
 /** Lecture pure, testable : platform = Platform.OS. */
 export function parseReferralAppConfig(data: unknown, platform: string): ReferralAppConfig {
   const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const perPlatform = (d.entryVisible && typeof d.entryVisible === "object" ? d.entryVisible : {}) as Record<string, unknown>;
-  // acceptCodes : même lecture que le serveur (non booléen = fermé, le
-  // serveur refuserait). Les champs d'affichage restent visibles par défaut.
-  const acceptCodes = d.acceptCodes === undefined || d.acceptCodes === true;
+  // Ouverture explicite seulement (le serveur, lui, traite un acceptCodes
+  // absent comme ouvert : le document de production existe et le fixe).
+  const acceptCodes = d.acceptCodes === true;
   return {
-    showInApp: d.showInApp !== false,
+    showInApp: d.showInApp === true,
     entryVisible: acceptCodes && perPlatform[platform] !== false,
   };
 }

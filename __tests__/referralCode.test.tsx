@@ -427,14 +427,24 @@ describe("referral switch and visibility", () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { parseReferralAppConfig, hasPaidPremiumAccess, hasRecordedAnEvent } = require("@/services/promoService");
 
-  it("shows everything by default, hides per platform or when codes are closed", () => {
-    expect(parseReferralAppConfig(null, "ios")).toEqual({ showInApp: true, entryVisible: true });
-    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
-    expect(parseReferralAppConfig({ entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
+  it("hides everything unless explicitly opened, and per platform", () => {
+    const { DEFAULT_REFERRAL_APP_CONFIG } = require("@/services/promoService");
+    expect(DEFAULT_REFERRAL_APP_CONFIG).toEqual({ showInApp: false, entryVisible: false });
+    expect(parseReferralAppConfig(null, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    expect(parseReferralAppConfig({}, "ios")).toEqual({ showInApp: false, entryVisible: false });
+    const open = { showInApp: true, acceptCodes: true };
+    expect(parseReferralAppConfig(open, "ios")).toEqual({ showInApp: true, entryVisible: true });
+    expect(parseReferralAppConfig({ ...open, entryVisible: { ios: false } }, "ios")).toEqual({ showInApp: true, entryVisible: false });
+    expect(parseReferralAppConfig({ ...open, entryVisible: { ios: false } }, "android")).toEqual({ showInApp: true, entryVisible: true });
     expect(parseReferralAppConfig({ acceptCodes: false, showInApp: false }, "android")).toEqual({ showInApp: false, entryVisible: false });
-    // Like the server: a non-boolean acceptCodes closes the entry (the server would refuse).
-    expect(parseReferralAppConfig({ acceptCodes: "false" }, "android").entryVisible).toBe(false);
-    expect(parseReferralAppConfig({ showInApp: "no" }, "android").showInApp).toBe(true);
+    // A non-boolean value never opens anything.
+    expect(parseReferralAppConfig({ acceptCodes: "true", showInApp: "yes" }, "android")).toEqual({ showInApp: false, entryVisible: false });
+  });
+
+  it("hides the referral when the switch cannot be read", async () => {
+    const { getReferralAppConfig } = require("@/services/promoService");
+    mockGetDoc.mockRejectedValueOnce(new Error("offline"));
+    await expect(getReferralAppConfig("ios")).resolves.toEqual({ showInApp: false, entryVisible: false });
   });
 
   it("counts subscriptions, trials, lifetime and grandfathered as paid access, not a referral month", () => {
