@@ -38,8 +38,12 @@ Point de départ mesuré le 20/12 (33 comptes créés depuis le 01/11, hors robo
 **Gelé jusqu'au lancement** : parrainage (fermé, `app_config/referral` tout à `false`, revue le 04/03),
 nouvelles offres, prédictions de sommeil, nouvelle IA, refontes graphiques, Apple Watch, publicité payante,
 nouvelles études de positionnement. Exceptions : défauts, confidentialité, retours des testeurs. Bloc
-« En cours » (P1) avant janvier si le périmètre reste maîtrisé ; boutons du petit widget iPhone (P2) après le
-lancement s'ils demandent du natif complexe.
+« En cours » (P1) avant janvier si le périmètre reste maîtrisé.
+
+**Widget « Bébé maintenant »** — Le [suivi des sprints du widget](strategie/widget/SUIVI_WIDGET.md)
+regroupe la recette sur iPhone et Samsung, les anomalies et les décisions de publication. La 1.0.39
+conserve le widget actuel sous réserve de validation. Les boutons du petit widget iPhone (P2)
+sont proposés pour la 1.1.1 selon les retours du premier mois.
 
 **Répartition du temps** : testeurs et expérience 30 % · fiabilité 25 % · achats et stores 20 % ·
 confidentialité, santé, exploitation 15 % · communication 10 %.
