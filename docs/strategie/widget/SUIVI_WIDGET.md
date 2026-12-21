@@ -55,10 +55,15 @@ recette de la 1.0.39 n’est acquise. Les contrôles historiques 5 à 8 et 29 so
 | Réglage | Valeur | Effet |
 |---|---|---|
 | `enabled` | `true` | Envois du widget actifs |
-| `ios` | `false` | iPhone : aucune notification silencieuse ; le widget iPhone ne se met à jour que par l'app (ouverture, arrière-plan, minuterie du widget). Android : envois en temps réel |
+| `ios` | `false` | iPhone : aucune mise à jour distante du contenu ; le widget iPhone ne se met à jour que par l'app (ouverture, arrière-plan, minuterie du widget). Les notifications silencieuses d'**effacement** restent envoyées (voir point 1 ci-dessous). Android : envois en temps réel |
 | `allowUids` | absent | Aucune restriction de destinataires (tous les membres avec consentement valide) |
 | `wipe` | absent | Effacement à distance actif (seul `false` le coupe) |
 | `minConsentVersion` | absent | Consentement santé exigé : version 2.2 ou plus (`functions/src/shared/consent.js`) |
+
+**Points relevés à la lecture du code (21/12)** :
+
+1. **`ios: false` ne coupe pas l'effacement iPhone.** [wipe.js](../../../functions/src/widget/wipe.js) ne consulte que `wipe` : les notifications silencieuses d'effacement partent vers les iPhone même avec `ios: false`. Les essais de confidentialité de W1 (C02, C03, C04) peuvent donc mesurer l'effacement distant sur iPhone. Décision de Yoss (21/12) : les mises à jour distantes du contenu iOS restent désactivées tant que leur fiabilité n'a pas été démontrée.
+2. **Seuil de consentement 2.2 au lieu de 2.3.** Le serveur accepte par défaut un consentement santé 2.2 ([consent.js](../../../functions/src/shared/consent.js)), alors que la première politique qui décrit explicitement le widget est la 2.3. À traiter **avant la mise en production** (voir W4), sans modifier la production d'ici là. Le réglage `minConsentVersion` permet de passer à « 2.3 » sans déploiement ; vérifier avant le changement l'effet sur les comptes encore en 2.2 (widget effacé, nouvelle demande de consentement).
 
 Les comptes de test A, B, C n'existent pas encore : leurs droits seront vérifiés à leur création.
 
@@ -151,6 +156,7 @@ dangereuse d’une simple préférence de présentation. Signaler un échantillo
 
 ## W4 — Corriger et décider avant la soumission
 
+- [ ] **Avant le 17 janvier** — Régler le seuil de consentement du widget (point 2 de W0) : passer `minConsentVersion` à « 2.3 » ou consigner la décision contraire de Yoss, après vérification de l'effet sur les comptes encore en 2.2.
 - [ ] **13 janvier** — Trier les anomalies par gravité et plateforme. Affecter chaque correction à une personne et à une version.
 - [ ] **13–15 janvier** — Reproduire chaque défaut retenu, écrire un test de régression quand il est automatisable, corriger et faire relire le changement.
 - [ ] **15 janvier au plus tard** — Installer la candidate corrigée sur les deux appareils. Réserver plus de 24 h pour rejouer C05 avant la décision.
