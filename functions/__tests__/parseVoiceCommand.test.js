@@ -8,6 +8,7 @@ jest.mock("@anthropic-ai/sdk", () => ({
 }));
 
 const fns = require("../index");
+const { quotaDayKey } = require("../src/billing/quotas");
 
 const call = (data, uid = "u1") => ({ auth: uid ? { uid } : null, data, app: null });
 const noDoc = () => ({ exists: false, data: () => ({}) });
@@ -70,7 +71,8 @@ describe("parseVoiceCommand", () => {
   });
 
   it("enforces the daily cap before calling the model", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    // Même jour que le quota (heure de Paris), sinon le test échoue entre minuit et 1 h.
+    const today = quotaDayKey();
     stubFirestore({ voiceParseDate: today, voiceParseCount: 200 });
     await expect(fns.parseVoiceCommand(call({ text: "pipi" })))
       .rejects.toMatchObject({ code: "resource-exhausted" });
@@ -108,7 +110,8 @@ describe("parseVoiceCommand", () => {
   });
 
   it("refunds the daily slot when the model fails", async () => {
-    const today = new Date().toISOString().split("T")[0];
+    // Même jour que le quota (heure de Paris), sinon le test échoue entre minuit et 1 h.
+    const today = quotaDayKey();
     const { usageSet } = stubFirestore({ voiceParseDate: today, voiceParseCount: 5 });
     mockCreate.mockRejectedValue(Object.assign(new Error("overloaded"), { status: 529 }));
     await expect(fns.parseVoiceCommand(call({ text: "pipi" }))).rejects.toMatchObject({ code: "unavailable" });
