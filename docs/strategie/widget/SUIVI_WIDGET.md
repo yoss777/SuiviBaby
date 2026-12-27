@@ -1,14 +1,12 @@
 # Suivi du chantier « Bébé maintenant »
 
-**Dernière revue le 20 décembre 2026 · Cible de mise en production le 2 février 2027 · Décision en attente**
+**Dernière revue le 27 décembre 2026 · Cible de mise en production le 2 février 2027 · Décision en attente**
 
 La 1.0.39 conserve le widget actuel sur iPhone et Android sous réserve de la recette sur appareils.
 Le chrono des sessions reste gratuit. Le petit widget iPhone conserve le choix de la session dans
 l’app. Les nouveaux boutons et les autres évolutions sont candidats à la 1.1.1.
 
-**Prochaine action** — W0 lancé le 20/12 : tests automatisés (R01) et réglages (R02) relevés. Reste à Yoss :
-relever version et build sur les deux téléphones, créer les comptes de test, réserver deux téléphones pour
-l’essai de 24 h. Le premier essai long doit finir avant le lancement discret du 7 janvier.
+**Prochaine action** — La candidate 1.0.39 existe depuis le 27/12 (commit 2486a86) : iPhone build 72 sur TestFlight, Android versionCode 54 publié sur la piste Alpha. Tests automatisés rejoués sur ce commit (R04). Reste à Yoss : installer la 1.0.39 sur les deux téléphones et relever modèle et système, créer les comptes de test, réserver deux téléphones pour l’essai de 24 h (C05). Le premier essai long doit finir avant le lancement discret du 7 janvier.
 
 Ce fichier suit la mise en production et la suite du chantier. Le [plan de novembre](PLAN_ACTION_WIDGET.md)
 retrace la construction du widget. Les numéros entre parenthèses renvoient à la
@@ -74,11 +72,11 @@ Les comptes de test A, B, C n'existent pas encore : leurs droits seront vérifi�
 
 | Appareil | Modèle et système | Version et compilation | Commit | Canal | Réglages effectifs | Date |
 |---|---|---|---|---|---|---|
-| iPhone | — (à relever par Yoss : Réglages → Général → Informations) | — (TestFlight : version et build installés) | — | TestFlight | R02 | — |
-| Samsung | — (non branché en USB le 20/12) | — (Play : Paramètres → Applications → SuiviBaby) | — | Google Play test | R02 | — |
+| iPhone | — (à relever par Yoss : Réglages → Général → Informations) | 1.0.39 (72) disponible le 27/12, installation à confirmer | 2486a86 | TestFlight (groupe interne) | R02 | — |
+| Samsung | — (non branché en USB le 20/12) | 1.0.39 (54) publiée sur Alpha le 27/12, installation à confirmer | 2486a86 | Google Play test (Alpha) | R02 | — |
 
-Code de référence au 20/12 : `main` 5b9a418, version déclarée 1.0.38 (la 1.0.39 n'est pas encore compilée).
-Tant qu'elle manque, W0 se fait en « répétition » sur la 1.0.38 installée.
+Code de référence de la candidate : `main` 2486a86, version 1.0.39 (iPhone build 72, Android versionCode 54), compilée le 27/12.
+Les essais faits avant le 27/12 sur la 1.0.38 comptent comme répétition et sont à refaire sur la 1.0.39.
 
 Depuis la racine du dépôt, avec les dépendances de l’app et des fonctions installées, lancer les deux commandes.
 
@@ -240,6 +238,7 @@ copier de jeton, d’adresse, de prénom réel ou de données de santé dans le 
 | R01 | 20/12/2026 | 5b9a418 (1.0.38 déclarée) | Tests automatisés | Widget, W0 | 282 tests app (16 suites) et 137 serveur (3 suites) réussis | OK | Répétition avant la 1.0.39 |
 | R02 | 20/12/2026 | Production | Configuration | `app_config/widgetPush` | Lecture seule : `enabled: true`, `ios: false`, autres réglages absents (valeurs par défaut) | OK | Voir W0, aucun identifiant recopié |
 | R03 | 21–22/12/2026 | Production | Configuration | Versions de consentement et `widgetCap` des appareils avec widget | Lecture seule : 10 appareils, 2 en consentement 2.2 (Android, app 1.0.16 et 1.0.17, `widgetCap: 1`, aucun enfant accessible) | OK | Voir W0 point 2 ; anciennes versions ni effaçables à distance ni expirantes ; aucun identifiant recopié |
+| R04 | 27/12/2026 | 2486a86 (1.0.39, iPhone 72, Android 54) | Tests automatisés | Widget, W0 | 282 tests app (16 suites) et 137 serveur (3 suites) réussis | OK | Premier passage sur la candidate |
 
 ## Registre des anomalies
 
