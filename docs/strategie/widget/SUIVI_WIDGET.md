@@ -72,8 +72,8 @@ Les comptes de test A, B, C n'existent pas encore : leurs droits seront vérifi�
 
 | Appareil | Modèle et système | Version et compilation | Commit | Canal | Réglages effectifs | Date |
 |---|---|---|---|---|---|---|
-| iPhone | — (à relever par Yoss : Réglages → Général → Informations) | 1.0.39 (72) disponible le 27/12, installation à confirmer | 2486a86 | TestFlight (groupe interne) | R02 | — |
-| Samsung | — (non branché en USB le 20/12) | 1.0.39 (54) publiée sur Alpha le 27/12, installation à confirmer | 2486a86 | Google Play test (Alpha) | R02 | — |
+| iPhone | iPhone 13 Pro Max (iPhone14,3), iOS 27.2.1 (24B156) | 1.0.39 (72) installée | 2486a86 | TestFlight (groupe interne) | R02 | 29/12 |
+| Samsung | Galaxy S21 Ultra (SM-G998B), Android 15, One UI 7.0 (G998BXXSJHZC2) | 1.0.39 (54) installée depuis Play | 2486a86 | Google Play test (Alpha) | R02 | 29/12 |
 
 Code de référence de la candidate : `main` 2486a86, version 1.0.39 (iPhone build 72, Android versionCode 54), compilée le 27/12.
 Les essais faits avant le 27/12 sur la 1.0.38 comptent comme répétition et sont à refaire sur la 1.0.39.
