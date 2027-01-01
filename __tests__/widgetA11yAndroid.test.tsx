@@ -47,9 +47,22 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe("accessibilité", () => {
-  it("tuiles sieste et balade : phrase avec heure de début et durée", () => {
-    expect(show({ lives: [napLive(NOW - 68 * 60_000)] }).a11y).toContain("Sieste en cours depuis 13:52, 1 heure et 8 minutes");
-    expect(show({ lives: [walkLive(NOW - 25 * 60_000)] }).a11y).toContain("Balade en cours depuis 14:35, 25 minutes");
+  // A03 : la description n'est recalculée qu'au redessin (parfois 1 h plus
+  // tard) ; une durée y vieillirait (« 0 minute » dit à 20 min). L'heure de
+  // début reste juste.
+  it("tuiles sieste et balade : phrase avec l'heure de début, sans durée qui vieillit", () => {
+    expect(show({ lives: [napLive(NOW - 68 * 60_000)] }).a11y).toContain("Sieste en cours depuis 13:52");
+    expect(show({ lives: [walkLive(NOW - 25 * 60_000)] }).a11y).toContain("Balade en cours depuis 14:35");
+    const tile = show({ lives: [napLive(NOW - 68 * 60_000)] }).a11y.find((a) => a.startsWith("Sieste en cours")) ?? "";
+    expect(tile).not.toMatch(/minute|heure/);
+  });
+
+  it("sommeil en cours : total dit sans durée qui vieillit (terminé + heure de début)", () => {
+    const d = show({
+      lives: [napLive(NOW - 20 * 60_000)],
+      day: { mealsCount: 0, bottleMl: 0, lastMealMs: null, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 95, sleepRunningFromMs: NOW - 20 * 60_000 },
+    });
+    expect(d.a11y.some((a) => a.includes("1 heure et 35 minutes de sommeil avant la sieste en cours, commencée à 14:40"))).toBe(true);
   });
 
   it("tuile tétée : le contenu, puis l'action", () => {
@@ -79,7 +92,7 @@ describe("accessibilité", () => {
   it("racine courte : le prénom seul ; sessions et fraîcheur lues par leurs propres nœuds (A5)", () => {
     const d = show({ lives: [napLive(NOW - H)], generatedAtMs: NOW - 3 * H, recent: [BAIN] });
     expect(d.a11y.find((a) => a.startsWith("Léa"))).toBe("Léa");
-    expect(d.a11y.filter((a) => a.startsWith("Sieste en cours"))).toEqual(["Sieste en cours depuis 14:00, 1 heure"]);
+    expect(d.a11y.filter((a) => a.startsWith("Sieste en cours"))).toEqual(["Sieste en cours depuis 14:00"]);
     expect(d.a11y.filter((a) => a.includes("mis à jour à 12:00") || a.includes("Mis à jour à 12:00"))).toHaveLength(1);
   });
 
@@ -465,5 +478,21 @@ describe("grand texte : tuiles de session sans débordement (A2, A3, A4, A7)", (
         expect(cells.reduce((s, c) => s + wOf(c), 0)).toBeLessThanOrEqual(dp - 24);
       }
     }
+  });
+});
+
+describe("sommeil commencé avant minuit (total du jour borné à minuit)", () => {
+  it("l'heure dite est celle de la nuit, pas « 00:00 »", () => {
+    const start = at(-1, 21, 0);
+    const night = { ...napLive(start), nap: false, sinceMs: start };
+    const d = show({
+      lives: [night],
+      day: { mealsCount: 0, bottleMl: 0, lastMealMs: null, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0, sleepRunningFromMs: at(0, 0, 0) },
+    });
+    const say = d.a11y.join(" | ");
+    expect(say).toContain("nuit en cours, commencée hier à 21:00");
+    expect(say).not.toContain("00:00");
+    // La tuile dit aussi le jour du début.
+    expect(say).toContain("Nuit en cours depuis hier à 21:00");
   });
 });

@@ -113,3 +113,24 @@ describe("session oubliée ? (staleAtMs)", () => {
     expect(allText(show({ lives: [nursing] }))).not.toContain("oubliée");
   });
 });
+
+it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A06)", () => {
+  for (const family of ["systemSmall", "systemMedium"]) {
+    const d = show({ childId: undefined, childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, family);
+    expect(allText(d)).toContain("Ouvrez SuiviBaby pour mettre à jour");
+    expect(allText(d)).not.toContain("Aucun repas noté");
+  }
+});
+
+it("« 1 j » à 24 h révolues, comme Android : 23 h 55 reste une durée", () => {
+  const before = allText(show({ lastMealMs: NOW - (23 * H + 55 * 60_000) }));
+  expect(before).not.toContain("1 j");
+  expect(before).toContain("23h55");
+  expect(allText(show({ lastMealMs: NOW - 24 * H }))).toContain("1 j");
+});
+
+it("jours entiers écoulés : 39 h donne « 1 j » et « 1 jour », pas 2 (A08)", () => {
+  const d = show({ lastMealMs: NOW - 39 * H });
+  expect(allText(d)).toContain("1 j");
+  expect(allText(d)).not.toContain("2 j");
+});

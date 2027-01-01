@@ -286,6 +286,18 @@ describe("timeline iPhone (durées à la minute)", () => {
     expect(dates.length).toBeLessThan(140);
   });
 
+  it("entrée exacte à 24 h révolues du dernier repas et du dernier change (« 1 j »)", () => {
+    const now = new Date(2026, 10, 16, 15, 0).getTime();
+    const meal = now - 3 * 3600_000 - 7 * 60_000;
+    const diaper = now - 5 * 3600_000 - 11 * 60_000;
+    const { dates } = widgetTimelinePlan(
+      props({ generatedAtMs: now, lastMealMs: meal, day: { mealsCount: 1, bottleMl: 0, lastMealMs: meal, diapersCount: 1, lastDiaperMs: diaper, sleepMinutes: 0 } as any }),
+      now,
+    );
+    expect(dates).toContain(meal + 24 * 3600_000);
+    expect(dates).toContain(diaper + 24 * 3600_000);
+  });
+
   it("entrées exactes : rappel qui passe au rouge, minuit, bascule Sieste/Nuit", () => {
     const now = new Date(2026, 10, 16, 15, 0).getTime();
     const mealAt = now + 6 * 3600_000 + 7 * 60_000; // après la fenêtre de 4 h

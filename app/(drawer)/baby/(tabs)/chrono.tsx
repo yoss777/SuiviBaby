@@ -36,6 +36,9 @@ import { useChildPermissions } from "@/hooks/useChildPermissions";
 import { useForegroundServerRefresh } from "@/hooks/useForegroundServerRefresh";
 import { useMergedOptimisticEvents } from "@/hooks/useMergedOptimisticEvents";
 import { useOngoingClock } from "@/hooks/useOngoingClock";
+import { staleWarningColor } from "@/components/suivibaby/dashboard/StaleSessionNotice";
+import { isForgottenSession } from "@/utils/sessionLimits";
+import { isStaleSession } from "@/utils/forgottenSession";
 import { useCalendarDay } from "@/hooks/useMinuteTick";
 import {
   combineSlices,
@@ -1245,6 +1248,13 @@ const TimelineCard = React.memo(
           ),
         )
       : 0;
+    // « oubliée ? » au même seuil que l'Accueil et le widget (sieste 6 h, nuit
+    // 15 h, balade 9 h) ; au-delà de 24 h (durée refusée par le serveur), la
+    // durée n'a plus de sens : « plus de 24 h » plutôt que « 100h12 » (A02).
+    const staleKind = isOngoingPromenade ? "walk" : (event as any).isNap === false ? "night" : "nap";
+    const isForgotten = isOngoing && isStaleSession((startDate as Date).getTime(), staleKind, nowMs);
+    const overDay = isOngoing && isForgottenSession((startDate as Date).getTime(), nowMs);
+    const ongoingLabel = overDay ? "plus de 24 h" : formatDuration(elapsedMinutes);
 
     return (
       <View style={styles.itemRow}>
@@ -1295,10 +1305,18 @@ const TimelineCard = React.memo(
               <Text
                 style={[
                   styles.cardTimeOngoing,
-                  { color: isOngoingPromenade ? eventColors.activite.dark : eventColors.sommeil.dark },
+                  {
+                    color: isForgotten
+                      ? staleWarningColor(colorScheme)
+                      : isOngoingPromenade
+                        ? eventColors.activite.dark
+                        : eventColors.sommeil.dark,
+                  },
                 ]}
+                // Colonne de 42 dp : « oubliée ? » tient sur une ligne, réduit si besoin.
+                {...(isForgotten ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.7 } : {})}
               >
-                en cours
+                {isForgotten ? "oubliée\u00A0?" : "en cours"}
               </Text>
             </>
           ) : (
@@ -1326,7 +1344,7 @@ const TimelineCard = React.memo(
           }
           disabled={!onPress && !onDelete}
           accessibilityRole="button"
-          accessibilityLabel={`${displayLabel}, ${formatTime(date)}${details ? `, ${details}` : ""}`}
+          accessibilityLabel={`${displayLabel}, ${formatTime(date)}${isOngoing ? `, en cours depuis ${overDay ? "plus de 24 heures" : formatDuration(elapsedMinutes)}${isForgotten ? ", oubliée ?" : ""}` : ""}${details ? `, ${details}` : ""}`}
           accessibilityHint={onPress || onDelete ? ROW_LONG_PRESS_HINT : undefined}
           accessibilityActions={buildRowAccessibilityActions({
             canEdit: !!onPress,
@@ -1362,8 +1380,8 @@ const TimelineCard = React.memo(
             <Text style={[styles.cardDetails, { color: secondaryTextColor }]}>
               {isOngoing
                 ? details
-                  ? `${formatDuration(elapsedMinutes)} · ${details}`
-                  : formatDuration(elapsedMinutes)
+                  ? `${ongoingLabel} · ${details}`
+                  : ongoingLabel
                 : details}
             </Text>
           )}
