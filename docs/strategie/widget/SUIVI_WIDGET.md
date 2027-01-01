@@ -1,14 +1,12 @@
 # Suivi du chantier « Bébé maintenant »
 
-**Dernière revue le 20 décembre 2026 · Cible de mise en production le 2 février 2027 · Décision en attente**
+**Dernière revue le 1er janvier 2027 · Cible de mise en production le 2 février 2027 · Décision en attente**
 
 La 1.0.39 conserve le widget actuel sur iPhone et Android sous réserve de la recette sur appareils.
 Le chrono des sessions reste gratuit. Le petit widget iPhone conserve le choix de la session dans
 l’app. Les nouveaux boutons et les autres évolutions sont candidats à la 1.1.1.
 
-**Prochaine action** — W0 lancé le 20/12 : tests automatisés (R01) et réglages (R02) relevés. Reste à Yoss :
-relever version et build sur les deux téléphones, créer les comptes de test, réserver deux téléphones pour
-l’essai de 24 h. Le premier essai long doit finir avant le lancement discret du 7 janvier.
+**Prochaine action** — Android : W1/W2 passés sur l’émulateur (R05, R07, R08), C05 conforme ; une anomalie moyenne à corriger (A01, petit format). Reste : C05 et W1/W2 sur iPhone, C03, C06 et F04 sur deux téléphones, F08 avec un compte Premium de test. Le premier essai long sur iPhone doit finir avant le lancement discret du 7 janvier.
 
 Ce fichier suit la mise en production et la suite du chantier. Le [plan de novembre](PLAN_ACTION_WIDGET.md)
 retrace la construction du widget. Les numéros entre parenthèses renvoient à la
@@ -23,8 +21,8 @@ Les sprints W7 et W8 dépendent de la décision du 4 mars. Aucune date de sortie
 | Sprint | Période | Responsable proposé | Livrable attendu | État |
 |---|---|---|---|---|
 | W0 | 21–24 déc. | Développement + Yoss | Versions identifiées, comptes et appareils prêts | En cours (lancé le 20/12) |
-| W1 | 25–31 déc. | Yoss + développement | Résultats de confidentialité et d’expiration | À faire |
-| W2 | 1–6 janv. | Yoss + développement | Actions et synchronisation validées avant les tests parents | À faire |
+| W1 | 25–31 déc. | Yoss + développement | Résultats de confidentialité et d’expiration | En cours : Android (émulateur) C01, C02, C04, C05, C07 OK ; C03 bloqué ; iPhone à faire |
+| W2 | 1–6 janv. | Yoss + développement | Actions et synchronisation validées avant les tests parents | En cours : Android (émulateur) F01, F03, F05, F06, F07 OK, F02 avec réserve ; F04, F08 bloqués ; iPhone à faire |
 | W3 | 7–12 janv. | Yoss + parents volontaires | Retours d’usage et recette d’accessibilité | À faire |
 | W4 | 13–17 janv. | Développement + Yoss | Corrections vérifiées et décision sur la version à soumettre | À faire |
 | W5 | 18 janv.–2 févr. | Yoss | Version soumise, vérifiée et décision de publication | À faire |
@@ -74,11 +72,11 @@ Les comptes de test A, B, C n'existent pas encore : leurs droits seront vérifi�
 
 | Appareil | Modèle et système | Version et compilation | Commit | Canal | Réglages effectifs | Date |
 |---|---|---|---|---|---|---|
-| iPhone | — (à relever par Yoss : Réglages → Général → Informations) | — (TestFlight : version et build installés) | — | TestFlight | R02 | — |
-| Samsung | — (non branché en USB le 20/12) | — (Play : Paramètres → Applications → SuiviBaby) | — | Google Play test | R02 | — |
+| iPhone | iPhone 13 Pro Max (iPhone14,3), iOS 27.2.1 (24B156) | 1.0.39 (72) installée | 2486a86 | TestFlight (groupe interne) | R02 | 29/12 |
+| Samsung | Galaxy S21 Ultra (SM-G998B), Android 15, One UI 7.0 (G998BXXSJHZC2) | 1.0.39 (54) installée depuis Play | 2486a86 | Google Play test (Alpha) | R02 | 29/12 |
 
-Code de référence au 20/12 : `main` 5b9a418, version déclarée 1.0.38 (la 1.0.39 n'est pas encore compilée).
-Tant qu'elle manque, W0 se fait en « répétition » sur la 1.0.38 installée.
+Code de référence de la candidate : `main` 2486a86, version 1.0.39 (iPhone build 72, Android versionCode 54), compilée le 27/12.
+Les essais faits avant le 27/12 sur la 1.0.38 comptent comme répétition et sont à refaire sur la 1.0.39.
 
 Depuis la racine du dépôt, avec les dépendances de l’app et des fonctions installées, lancer les deux commandes.
 
@@ -97,18 +95,20 @@ prendre le téléphone du destinataire comme colonne de résultat et inverser le
 
 | ID | Manipulation et résultat attendu | iPhone | Samsung |
 |---|---|---|---|
-| C01 | Poser, retirer le dernier widget, puis reposer et rouvrir l’app (5, 16, 23). Le message d’information apparaît une seule fois. Après détection du retrait, aucun nouvel affichage ni envoi destiné au widget absent. La repose rétablit les mises à jour autorisées. | — | — |
-| C02 | Déconnecter A en ligne, puis en mode avion (30, 44). Le prénom et le suivi disparaissent. Reconnecter C et rétablir le réseau. Aucun retour des données privées de A ni rappel destiné à A. | — | — |
-| C03 | Depuis A, retirer l’accès de B à X avec le widget de B affiché, puis recommencer hors ligne côté B (6). Vérifier l’effacement à réception, l’absence de nouvelles données et le refus d’accès à la réouverture. Mesurer le délai. | — | — |
-| C04 | Retirer le consentement du compte de test. Vérifier l’effacement et l’arrêt des envois. Rejouer avec un ancien consentement 2.2 si le seuil effectif l’exclut. Documenter tout écart entre le seuil et la politique prévue. | — | — |
-| C05 | Noter l’heure de la dernière donnée générée. Isoler l’appareil du réseau. Contrôler à 2 h, juste avant 24 h, puis après 24 h et la première actualisation prévue (7). Relever l’heure réelle du masquage. Il ne reste ni prénom ni donnée du bébé. | — | — |
-| C06 | Verrouiller sans déverrouillage biométrique involontaire (8). Vérifier les deux formats d’écran verrouillé iPhone et le mode En veille si disponible. Sur Samsung, vérifier les surfaces effectivement accessibles sans déverrouillage. Aucun détail sensible visible sur une surface protégée. | — | — |
-| C07 | Afficher X puis Y, changer rapidement de compte et rouvrir un ancien lien. Aucune donnée de Y chez B ou C, aucune saisie sur le mauvais enfant. | — | — |
+| C01 | Poser, retirer le dernier widget, puis reposer et rouvrir l’app (5, 16, 23). Le message d’information apparaît une seule fois. Après détection du retrait, aucun nouvel affichage ni envoi destiné au widget absent. La repose rétablit les mises à jour autorisées. | — | OK R05 (émulateur) ; notice vue une fois sur Samsung (R06) |
+| C02 | Déconnecter A en ligne, puis en mode avion (30, 44). Le prénom et le suivi disparaissent. Reconnecter C et rétablir le réseau. Aucun retour des données privées de A ni rappel destiné à A. | — | OK R05 (émulateur) |
+| C03 | Depuis A, retirer l’accès de B à X avec le widget de B affiché, puis recommencer hors ligne côté B (6). Vérifier l’effacement à réception, l’absence de nouvelles données et le refus d’accès à la réouverture. Mesurer le délai. | — | Bloqué : deux appareils nécessaires |
+| C04 | Retirer le consentement du compte de test. Vérifier l’effacement et l’arrêt des envois. Rejouer avec un ancien consentement 2.2 si le seuil effectif l’exclut. Documenter tout écart entre le seuil et la politique prévue. | — | OK R05 (émulateur) ; rejeu 2.2 non fait (écriture en production) |
+| C05 | Noter l’heure de la dernière donnée générée. Isoler l’appareil du réseau. Contrôler à 2 h, juste avant 24 h, puis après 24 h et la première actualisation prévue (7). Relever l’heure réelle du masquage. Il ne reste ni prénom ni donnée du bébé. | — | OK R07 (émulateur) : masqué 24 h 01 min 20 s après la dernière donnée ; essai Samsung interrompu (R06) |
+| C06 | Verrouiller sans déverrouillage biométrique involontaire (8). Vérifier les deux formats d’écran verrouillé iPhone et le mode En veille si disponible. Sur Samsung, vérifier les surfaces effectivement accessibles sans déverrouillage. Aucun détail sensible visible sur une surface protégée. | — | Partiel R05 : rien sur l’écran verrouillé ; surfaces Samsung à tester sur le téléphone |
+| C07 | Afficher X puis Y, changer rapidement de compte et rouvrir un ancien lien. Aucune donnée de Y chez B ou C, aucune saisie sur le mauvais enfant. | — | OK R05 (émulateur) |
 
 Sur iPhone, [l’effacement distant](../../../functions/src/widget/wipe.js) dépend d’une notification silencieuse.
 Distinguer l’heure du retrait, la réception éventuelle, la réouverture et l’expiration locale.
 Un envoi serveur réussi ne prouve pas l’effacement sur l’écran. Si la notification manque, vérifier
 séparément C05 et le nettoyage à la réouverture. Signaler toute persistance inattendue avant décision.
+
+**Colonne Samsung** — Le Samsung n’a servi que le 29/12 (C05 interrompu, R06). Les résultats Android viennent de l’émulateur Android 15 de l’iMac (Pixel, 1.0.39 versionCode 54), marqués « émulateur ». Le Samsung reste à rejouer pour C03, C06 et F04.
 
 **Sortie** — C01 à C07 documentés sur les plateformes concernées. Tout doute sur l’accès d’un ancien membre, le mauvais enfant ou l’expiration reste ouvert jusqu’à reproduction et vérification.
 
@@ -120,14 +120,14 @@ dans le journal. Refaire l’essai dans l’autre sens. Noter les délais observ
 
 | ID | Manipulation et résultat attendu | iPhone | Samsung |
 |---|---|---|---|
-| F01 | Comparer dernier repas, change, compteurs et événements récents à l’accueil (1, 3, 9, 13). Les zones disponibles ouvrent le bon formulaire ou l’accueil. Les libellés sensibles restent génériques quand prévu. | — | — |
-| F02 | Démarrer puis arrêter une sieste et une balade, depuis l’app puis depuis les formats qui le permettent (2, 12, 39). Tester le double appui et « Annuler ». Une seule session est modifiée, la durée enregistrée correspond aux minutes affichées. | — | — |
-| F03 | Sur petit widget iPhone, essayer une session puis deux simultanées. Vérifier la confirmation, « Arrêter quelle session ? » et l’annulation. Le choix n’arrête que la session visée. Sur Android, tester les zones d’arrêt distinctes. | — | — |
-| F04 | A démarre une tétée et alterne les côtés, puis met en pause et reprend. B observe et termine la session partagée (24). L’état finit par concorder sur les deux appareils et une seule tétée apparaît au journal. | — | — |
-| F05 | Lancer une sieste, quitter immédiatement l’app et mettre en veille (4, 11, 15, 17, 26). Vérifier à 20 min, au passage de 59 min à 1 h et après 4 h. Le chrono continue, sans remise à zéro ni session fantôme. | — | — |
-| F06 | Démarrer et terminer une sieste hors ligne, rétablir la connexion, puis tester une session traversant minuit (18, 19, 36, 40). Aucune déconnexion forcée, confirmation lisible et un seul événement sur le bon jour selon le journal. | — | — |
-| F07 | Avec C, toucher les zones d’écriture. Puis rétrograder un parent de test en lecture seule et réessayer après synchronisation. Aucune modification du suivi n’est possible. | — | — |
-| F08 | Comparer un compte gratuit et un compte Premium avec rappels activés. Les sessions restent visibles gratuitement, les rappels respectent les réglages et l’offre, sans sollicitation d’achat dans le widget. | — | — |
+| F01 | Comparer dernier repas, change, compteurs et événements récents à l’accueil (1, 3, 9, 13). Les zones disponibles ouvrent le bon formulaire ou l’accueil. Les libellés sensibles restent génériques quand prévu. | — | OK R05 (émulateur) |
+| F02 | Démarrer puis arrêter une sieste et une balade, depuis l’app puis depuis les formats qui le permettent (2, 12, 39). Tester le double appui et « Annuler ». Une seule session est modifiée, la durée enregistrée correspond aux minutes affichées. | — | OK avec réserve R05 : A03 ; pas de bouton « Annuler » sur Android (arrêt direct) |
+| F03 | Sur petit widget iPhone, essayer une session puis deux simultanées. Vérifier la confirmation, « Arrêter quelle session ? » et l’annulation. Le choix n’arrête que la session visée. Sur Android, tester les zones d’arrêt distinctes. | — | OK R05 (émulateur) |
+| F04 | A démarre une tétée et alterne les côtés, puis met en pause et reprend. B observe et termine la session partagée (24). L’état finit par concorder sur les deux appareils et une seule tétée apparaît au journal. | — | Bloqué : deux appareils nécessaires |
+| F05 | Lancer une sieste, quitter immédiatement l’app et mettre en veille (4, 11, 15, 17, 26). Vérifier à 20 min, au passage de 59 min à 1 h et après 4 h. Le chrono continue, sans remise à zéro ni session fantôme. | — | OK R07 (émulateur) : 20 min, 59 min → 1h01, 4h01 sans remise à zéro ; réserves A03, A04 |
+| F06 | Démarrer et terminer une sieste hors ligne, rétablir la connexion, puis tester une session traversant minuit (18, 19, 36, 40). Aucune déconnexion forcée, confirmation lisible et un seul événement sur le bon jour selon le journal. | — | OK R05 hors ligne (émulateur) ; passage de minuit à faire |
+| F07 | Avec C, toucher les zones d’écriture. Puis rétrograder un parent de test en lecture seule et réessayer après synchronisation. Aucune modification du suivi n’est possible. | — | OK R05 (émulateur) |
+| F08 | Comparer un compte gratuit et un compte Premium avec rappels activés. Les sessions restent visibles gratuitement, les rappels respectent les réglages et l’offre, sans sollicitation d’achat dans le widget. | — | Bloqué : pas de compte Premium de test |
 
 Si les envois iOS sont désactivés, marquer la partie distante concernée « bloqué » ou « hors périmètre »
 avec le motif et vérifier le rattrapage à l’ouverture. Ne pas modifier la production pour obtenir un résultat.
@@ -240,12 +240,25 @@ copier de jeton, d’adresse, de prénom réel ou de données de santé dans le 
 | R01 | 20/12/2026 | 5b9a418 (1.0.38 déclarée) | Tests automatisés | Widget, W0 | 282 tests app (16 suites) et 137 serveur (3 suites) réussis | OK | Répétition avant la 1.0.39 |
 | R02 | 20/12/2026 | Production | Configuration | `app_config/widgetPush` | Lecture seule : `enabled: true`, `ios: false`, autres réglages absents (valeurs par défaut) | OK | Voir W0, aucun identifiant recopié |
 | R03 | 21–22/12/2026 | Production | Configuration | Versions de consentement et `widgetCap` des appareils avec widget | Lecture seule : 10 appareils, 2 en consentement 2.2 (Android, app 1.0.16 et 1.0.17, `widgetCap: 1`, aucun enfant accessible) | OK | Voir W0 point 2 ; anciennes versions ni effaçables à distance ni expirantes ; aucun identifiant recopié |
+| R04 | 27/12/2026 | 2486a86 (1.0.39, iPhone 72, Android 54) | Tests automatisés | Widget, W0 | 282 tests app (16 suites) et 137 serveur (3 suites) réussis | OK | Premier passage sur la candidate |
+| R05 | 28/12/2026 | 1.0.39 (Android 54) | Émulateur Android 15 (Pixel) | C01, C02, C04, C06, C07, F01, F02, F03, F06, F07 | Pose et retrait, déconnexion en ligne et hors ligne, retrait du consentement : widget vidé immédiatement ; bascule rapide entre enfants sans fuite ; lecture seule sans boutons d’écriture ; arrêt distinct des sessions ; sieste hors ligne comptée une fois | OK, C06 partiel, F02 avec réserve | A03, A05, A06, A07 ; comptes de test A, B, C |
+| R06 | 29/12/2026 | 1.0.39 (Android 54) | Samsung S21 Ultra, Android 15 | C01, C05 | Notice affichée une fois ; change fictif affiché en 1 min ; mode avion 21:25, essai arrêté vers 21:45 (téléphone repris) | C01 OK, C05 interrompu | A08 |
+| R07 | 31/12/2026–01/01/2027 | 1.0.39 (Android 54) | Émulateur Android 15 (Pixel) | F05, C05 | Sieste lancée à 09:54:21, mode avion et veille à 09:55:10. 20 min, 59 min → 1h01, « màj 09:54 » à 11:57 (2 h + 3 min), « oubliée ? » à 15:56, 4h01 sans remise à zéro. Masquage à 09:55:41 le 01/01 (attendu 09:55:21) ; reste « SuiviBaby / Ouvrez SuiviBaby pour mettre à jour », ni prénom ni donnée | OK | Heure du masquage prise dans le journal système ; A03, A04, A09 |
+| R08 | 01/01/2027 | 1.0.39 (Android 54) | Émulateur Android 15 (Pixel) | Réouverture après C05 | L’accueil propose une fin plausible pour la sieste oubliée (enregistrée 1h30) ; le widget se remplit à nouveau | OK avec anomalie | A01 (petit widget), A02 |
 
 ## Registre des anomalies
 
 | ID | Cas et plateforme | Écart et reproduction | Gravité | Responsable | Version cible | Correctif ou PR | Nouvel essai et état |
 |---|---|---|---|---|---|---|---|
-| A01 | — | — | — | — | — | — | — |
+| A01 | F01, Android petit format | Dernier repas vieux de 4 j 4h25 affiché « il y a 4h25 » et « à 06:06 » sans la date. La zone de repos du petit format utilise le motif « H'h'mm » de l’horloge native, qui repart de zéro toutes les 24 h, et n’a pas la bascule en jours du grand format (23 h 50). Reproduit en R08 | Moyenne | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A02 | Journal, Android | Une sieste de plus de 24 h reste « en cours » au Journal (100h12) alors que l’accueil l’écarte | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A03 | F02, F05, Android | Lecteur d’écran : « 0 minute » pour une session de moins d’1 h (l’affichage dit 20 min) ; correct au-delà d’1 h | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A04 | F05, Android | Total de sommeil figé entre deux redessins (ex. 2h01 pendant que la tuile dit 4h01) ; écart d’1 min entre tuile et total | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A05 | F01, Android | Total de sommeil tronqué « 🌙 … » dans la bande du petit format | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A06 | C04, Android | Après retrait du consentement, « Aucun repas noté » laisse croire qu’aucun repas n’existe | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A07 | C01, Android | « màj 00:00 » vu à la pose du widget | Mineure | Développement | 1.0.40 | — | À reconfirmer (non corrigé : heure des dernières données) |
+| A08 | C05, Samsung | « il y a 2 j » pour 39 h 17 (arrondi) | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A09 | F05, Android | « oubliée ? » reste violet (grisé « à vérifier ») au lieu de l’ambre prévu par le code | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
 
 ## Décisions
 
