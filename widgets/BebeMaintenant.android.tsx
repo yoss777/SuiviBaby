@@ -452,7 +452,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   const liveSay = (l: WidgetLive) =>
     l.kind === "nursing"
       ? a11yLive(l)
-      : `${labelOf(l)} en cours depuis ${sinceTime(l)}${isStale(l) ? ", oubliée ? à vérifier" : ""}`;
+      : `${labelOf(l)} en cours depuis ${l.sinceMs && daysAgo(l.sinceMs) > 0 ? whenSpoken(l.sinceMs).replace(/^à /, "") : sinceTime(l)}${isStale(l) ? ", oubliée ? à vérifier" : ""}`;
   // Zone d'une session : tétée = lien + libellé ; sommeil, balade = libellé seul
   // (l'appui sur la tuile ouvre l'app).
   const tileMods = (l: WidgetLive) =>
@@ -755,7 +755,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           <Row verticalAlignment="center" modifiers={[width(labelW)]}>
             {dot(isStale(l) ? C.warn : k.dot)}
             <Spacer modifiers={[width(5)]} />
-            {txt(isStale(l) ? "Oubliée ?" : label, isStale(l) ? C.warn : k.text, small ? 11 : 12, true)}
+            {txt(isStale(l) ? `${label} ?` : label, isStale(l) ? C.warn : k.text, small ? 11 : 12, true)}
           </Row>
         )}
         {/* Pas de bouton d'arrêt à 3 sessions : trop petit pour le doigt ; l'appui

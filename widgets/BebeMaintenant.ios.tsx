@@ -532,8 +532,8 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
       {tileLink(
         l,
         <HStack spacing={5} modifiers={[accessibilityElement("ignore"), ...liveLabel(l)]}>
-          {dotText(CAT[l.kind].dot, 8)}
-          <Text modifiers={[F(12, "semibold"), foregroundStyle(CAT[l.kind].text), ...fit1]}>
+          {dotText(isStale(l) ? C.warn : CAT[l.kind].dot, 8)}
+          <Text modifiers={[F(12, "semibold"), foregroundStyle(isStale(l) ? C.warn : CAT[l.kind].text), ...fit1]}>
             {l.kind === "nursing" && l.side ? `${CAT.nursing.short} ${l.side}` : isStale(l) ? `${labelOf(l)} · oubliée ?` : labelOf(l)}
           </Text>
           <Spacer />

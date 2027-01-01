@@ -492,5 +492,7 @@ describe("sommeil commencé avant minuit (total du jour borné à minuit)", () =
     const say = d.a11y.join(" | ");
     expect(say).toContain("nuit en cours, commencée hier à 21:00");
     expect(say).not.toContain("00:00");
+    // La tuile dit aussi le jour du début.
+    expect(say).toContain("Nuit en cours depuis hier à 21:00");
   });
 });

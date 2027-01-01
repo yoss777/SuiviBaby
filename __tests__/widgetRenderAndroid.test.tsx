@@ -179,7 +179,7 @@ it("session ouverte depuis plus de 23 h : texte, pas l'horloge qui repart de 0h0
   expect(raw).not.toContain(`"startMs":${start}`);
 });
 
-it("trois sessions, l'une oubliée : « Oubliée ? » en ambre sur la tuile compacte (A09)", () => {
+it("trois sessions, l'une oubliée : « Sieste ? » en ambre sur la tuile compacte (A09)", () => {
   const stale = { ...napLive(NOW - 7 * H), staleAtMs: NOW - H };
   const walk = (startMs: number) => ({ ...napLive(startMs), kind: "walk", nap: null });
   const raw = JSON.stringify(
@@ -190,7 +190,8 @@ it("trois sessions, l'une oubliée : « Oubliée ? » en ambre sur la tuile comp
       heightDp: 222,
     }),
   );
-  expect(raw).toContain("Oubliée ?");
+  // « Sieste ? » : court (colonne de 56 dp) et distingue deux sessions oubliées.
+  expect(raw).toContain("Sieste ?");
   expect(raw).toContain("#8A4B00");
 });
 
