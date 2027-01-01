@@ -92,3 +92,77 @@ describe("session oubliée ? (staleAtMs)", () => {
     expect(raw(l)).toContain(`"atMs":${NOW + 20 * 60_000}`);
   });
 });
+
+describe("petit format au repos : dernier repas de plus de 24 h (A01)", () => {
+  const SMALL = { widthDp: 200, heightDp: 200 };
+  const rest = (mealMs: number) =>
+    show({ lastMealMs: mealMs, day: { mealsCount: 0, bottleMl: 0, lastMealMs: mealMs, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0 } }, SMALL);
+
+  it("4 jours : « 4 j » et la date, jamais l'horloge qui repart de 0h00", () => {
+    const d = rest(at(-4, 6, 6));
+    expect(d.texts).toContain("4 j");
+    expect(d.texts).toContain("le 12/11");
+    expect(JSON.stringify(d)).not.toContain("H'h'mm");
+  });
+
+  it("hier, moins de 23 h 50 : durée native et « hier à 23:10 »", () => {
+    const d = rest(at(-1, 23, 10));
+    expect(d.texts).toContain("hier à 23:10");
+    expect(d.texts).not.toContain("1 j");
+  });
+
+  it("aujourd'hui : « à 13:00 » inchangé", () => {
+    expect(rest(at(0, 13, 0)).texts).toContain("à 13:00");
+  });
+});
+
+it("petit format au repos : redessin au passage en jours (23 h 50) du dernier repas", () => {
+  const meal = NOW - 23 * H;
+  const raw = JSON.stringify(
+    render(widgetProps({ lastMealMs: meal, day: { mealsCount: 0, bottleMl: 0, lastMealMs: meal, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0 } }), {
+      colorScheme: "light",
+      nativeLevel: 3,
+      widthDp: 200,
+      heightDp: 200,
+    }),
+  );
+  expect(raw).toContain(`"atMs":${meal + 23 * H + 50 * 60_000}`);
+});
+
+it("oubliée ? avec données anciennes : titre en ambre même si le chrono est gris (A09)", () => {
+  const l = { ...napLive(NOW - 7 * H), staleAtMs: NOW - H };
+  const raw = JSON.stringify(
+    render(widgetProps({ lives: [l], generatedAtMs: NOW - 3 * H }), { colorScheme: "light", nativeLevel: 3, widthDp: 420, heightDp: 222 }),
+  );
+  expect(raw).toContain("oubliée ?");
+  expect(raw).toContain("#8A4B00");
+});
+
+it("petit format, sommeil en cours : total 🌙 natif qui avance seul (A04)", () => {
+  const start = NOW - 20 * 60_000;
+  const raw = JSON.stringify(
+    render(
+      widgetProps({
+        lives: [napLive(start)],
+        day: { mealsCount: 1, bottleMl: 0, lastMealMs: NOW - 2 * H, diapersCount: 1, lastDiaperMs: NOW - H, sleepMinutes: 0, sleepRunningFromMs: start },
+      }),
+      { colorScheme: "light", nativeLevel: 3, widthDp: 200, heightDp: 200 },
+    ),
+  );
+  expect(raw).toContain("m'm'");
+});
+
+it("jours entiers écoulés : 39 h donne « 1 j », pas « 2 j » (A08)", () => {
+  const meal = NOW - 39 * H;
+  const d = show({ lastMealMs: meal, day: { mealsCount: 0, bottleMl: 0, lastMealMs: meal, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0 } }, { widthDp: 200, heightDp: 200 });
+  expect(d.texts).toContain("1 j");
+  expect(d.texts).not.toContain("2 j");
+});
+
+it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A06)", () => {
+  for (const size of [{ widthDp: 420, heightDp: 222 }, { widthDp: 200, heightDp: 200 }]) {
+    const d = show({ childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, size);
+    expect(allText(d)).toContain("Ouvrez SuiviBaby pour mettre à jour");
+    expect(allText(d)).not.toContain("Aucun repas noté");
+  }
+});

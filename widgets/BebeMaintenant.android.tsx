@@ -293,6 +293,13 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     day?.sleepRunningFromMs != null && lives.some((l) => l.kind === "sleep") ? Math.min(day.sleepRunningFromMs, now) : null;
   const sleepBaseMs = day && sleepRunning != null ? sleepRunning - day.sleepMinutes * 60000 : null;
   const sleepNowMin = day ? day.sleepMinutes + (sleepRunning != null ? Math.max(0, Math.floor(now / 60000) - Math.floor(sleepRunning / 60000)) : 0) : 0;
+  // Dit par TalkBack : la description n'est recalculée qu'au redessin, donc
+  // pendant un sommeil on dit le terminé et l'heure de début (toujours justes).
+  const sleepSay = !day
+    ? ""
+    : sleepRunning == null
+      ? `${spokenDur(day.sleepMinutes)} de sommeil`
+      : `${day.sleepMinutes > 0 ? `${spokenDur(day.sleepMinutes)} de sommeil terminé, ` : ""}sommeil en cours depuis ${clock(sleepRunning)}`;
 
   // ----- Grille -----
   const env = environment as WidgetEnvironment & { widthDp?: number; heightDp?: number };
@@ -323,11 +330,18 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   // estimée : emoji ≈ 15 dp en 12 sp, écart de 4, nombre en gras. Si les trois
   // cellules (et 4 dp entre elles) ne tiennent pas en largeur, la bande est retirée.
   const bandEmojiW = Math.ceil(15 * FS);
-  const bandCellW = (value: string) => bandEmojiW + 4 + Math.ceil(textW12(value) * 1.08);
+  // Nombre en gras : ≈ 20 % plus large que l'estimation en maigre (« 🌙 0m »
+  // était coupé en « … » sur l'émulateur).
+  const bandCellW = (value: string) => bandEmojiW + 4 + Math.ceil(textW12(value) * 1.25) + 2;
   const bandValues = day
     ? [`${day.mealsCount}`, `${day.diapersCount}`, sleepLabel(sleepNowMin).replace(" min", "m")]
     : [];
-  const bandUsed = bandValues.reduce((sum, v) => sum + bandCellW(v), 0);
+  // Sommeil en cours : le total avance seul, la place est réservée pour le
+  // plus large à venir (« 59m », puis « 23h59 » après le redessin d'1 h).
+  const bandSleepW =
+    day && sleepBaseMs != null ? (now - sleepBaseMs < HOUR ? "59m" : "23h59") : (bandValues[2] ?? "");
+  const bandWidths = bandValues.length ? [bandValues[0], bandValues[1], bandSleepW] : [];
+  const bandUsed = bandWidths.reduce((sum, v) => sum + bandCellW(v), 0);
   const bandFits = bandUsed + 8 <= innerW;
   const bandWanted = small && day && n <= 1 && bandFits ? S(26) : 0;
   const bandH = n === 1 && bandWanted > 0 && zoneH - bandWanted < SINGLE_MIN ? 0 : bandWanted;
@@ -416,7 +430,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   const liveSay = (l: WidgetLive) =>
     l.kind === "nursing"
       ? a11yLive(l)
-      : `${labelOf(l)} en cours depuis ${sinceTime(l)}, ${spokenDur(Math.max(0, Math.floor(now / 60000) - Math.floor(l.timerStartMs / 60000)))}${isStale(l) ? ", oubliée ? à vérifier" : ""}`;
+      : `${labelOf(l)} en cours depuis ${sinceTime(l)}${isStale(l) ? ", oubliée ? à vérifier" : ""}`;
   // Zone d'une session : tétée = lien + libellé ; sommeil, balade = libellé seul
   // (l'appui sur la tuile ouvre l'app).
   const tileMods = (l: WidgetLive) =>
@@ -476,7 +490,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
               <Spacer modifiers={[width(4)]} />
               <Box contentAlignment="bottomStart" modifiers={[size(boxW, bigH)]}>
                 {old
-                  ? txt(`${Math.max(1, Math.round((now - (ms as number)) / DAY))} j`, late ? C.alert : C.strong, big, true)
+                  ? txt(`${Math.max(1, Math.floor((now - (ms as number)) / DAY))} j`, late ? C.alert : C.strong, big, true)
                   : elapsed(ms, late ? C.alert : C.strong, numSp)}
               </Box>
               {late || ahead ? <Spacer modifiers={[width(6)]} /> : null}
@@ -519,7 +533,14 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     }
     const big = small || zoneH < 108 ? 28 : 34;
     const sp = small ? 12 : 13;
-    const at = `${mealWord && !small ? `${mealWord} ` : "à "}${clock(props.lastMealMs)}`;
+    // Au-delà de 23 h 50, « 4 j » en texte : l'horloge native (« H'h'mm »)
+    // repartirait de 0h00 toutes les 24 h (« 4h25 » pour 4 jours). L'heure
+    // dit alors aussi le jour (« hier à 06:06 », « le 28/12 »).
+    const mealMs = props.lastMealMs;
+    const old = now - mealMs >= DAYS_FROM_MS;
+    const k = daysAgo(mealMs);
+    const when = k <= 0 ? clock(mealMs) : k === 1 ? `hier à ${clock(mealMs)}` : `le ${ddmm(mealMs)}`;
+    const at = mealWord && !small ? `${mealWord} ${when}` : k <= 0 ? `à ${when}` : when;
     const ahead = upcoming(props.alerts.mealAtMs);
     return (
       <Column verticalAlignment="center" modifiers={[size(zoneW, h), ...linkMods("meal", a11yLast("Dernier repas", props.lastMealMs, mealLate, props.alerts.mealAtMs))]}>
@@ -530,7 +551,12 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           sp,
         )}
         {gap(2)}
-        {fixedLine(big, elapsed(props.lastMealMs, mealLate ? C.alert : C.strong, big))}
+        {fixedLine(
+          big,
+          old
+            ? txt(`${Math.max(1, Math.floor((now - mealMs) / DAY))} j`, mealLate ? C.alert : C.strong, big, true)
+            : elapsed(mealMs, mealLate ? C.alert : C.strong, big),
+        )}
         {gap(2)}
         {txt(ahead && !small ? `${at} · ${ahead}` : at, mealLate ? C.alert : C.soft, sp)}
       </Column>
@@ -613,7 +639,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           ...tileMods(l),
         ]}
       >
-        {titleShown ? labelRow(k.text, k.dot, tileTitle(l, false), small ? 12 : 13) : null}
+        {titleShown ? labelRow(isStale(l) ? C.warn : k.text, isStale(l) ? C.warn : k.dot, tileTitle(l, false), small ? 12 : 13) : null}
         {titleShown ? gap(4) : null}
         {rowChip ? (
           <Row verticalAlignment="center">
@@ -660,7 +686,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           ...tileMods(l),
         ]}
       >
-        {labelRow(k.text, k.dot, tileTitle(l, !small), 12)}
+        {labelRow(isStale(l) ? C.warn : k.text, isStale(l) ? C.warn : k.dot, tileTitle(l, !small), 12)}
         {showChip ? (
           <Row verticalAlignment="center">
             {/* Bouton compact « ■ » : « ■ Arrêter » prenait la place de l'unité
@@ -859,7 +885,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           sleepBaseMs != null ? fixedLine(15, elapsed(sleepBaseMs, C.strong, 15)) : sleepLabel(day.sleepMinutes),
           "de sommeil",
           false,
-          `${spokenDur(sleepNowMin)} de sommeil`,
+          sleepSay,
         )}
         {events.length ? <Spacer key="gap-sleep-title" modifiers={[size(Rw, ITEM_GAP)]} /> : null}
         {events.length ? (
@@ -923,7 +949,22 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           <Spacer modifiers={[width(bandGap)]} />
           {cell("💧", values[1], diaperLate, `${day.diapersCount} change${day.diapersCount > 1 ? "s" : ""}${diaperLate ? ", rappel dépassé" : ""}`)}
           <Spacer modifiers={[width(bandGap)]} />
-          {cell("🌙", values[2], false, `${spokenDur(sleepNowMin)} de sommeil`)}
+          {sleepBaseMs != null && nativeLevel >= 3 && now - sleepBaseMs < DAYS_FROM_MS ? (
+            // Sommeil en cours : total qui avance seul (le texte restait figé
+            // entre deux redessins). Format « 12m » puis « 1h05 » ; redessin à 1 h.
+            <Row verticalAlignment="center" modifiers={[width(bandCellW(bandSleepW)), semantics({ contentDescription: sleepSay })]}>
+              {txt("🌙", C.strong, 12)}
+              <Spacer modifiers={[width(4)]} />
+              <Elapsed
+                startMs={Math.floor(sleepBaseMs / 60000) * 60000}
+                pattern={now - sleepBaseMs < HOUR ? "m'm'" : "H'h'mm"}
+                color={C.strong}
+                fontSize={12}
+              />
+            </Row>
+          ) : (
+            cell("🌙", values[2], false, sleepSay)
+          )}
         </Row>
       </Column>
     );
@@ -942,14 +983,16 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     ...(n === 0 && props.lastMealMs ? [props.lastMealMs + HOUR] : []),
     nextMidnight,
     midnightFromNow,
-    // Passage en jours (23 h 50) puis à chaque nouveau jour.
-    ...(restDual
-      ? [props.lastMealMs, day?.lastDiaperMs].flatMap((ms) => {
+    // Passage en jours (23 h 50) puis à chaque nouveau jour (petit format :
+    // repas seul).
+    ...(n === 0
+      ? (restDual ? [props.lastMealMs, day?.lastDiaperMs] : [props.lastMealMs]).flatMap((ms) => {
           if (!ms) return [];
           const el = now - ms;
           if (el < DAYS_FROM_MS) return [ms + DAYS_FROM_MS];
-          const k = Math.max(1, Math.round(el / DAY));
-          return [ms + (k + 0.5) * DAY];
+          // Jours entiers écoulés (39 h = « 1 j », A08) : change à chaque 24 h.
+          const k = Math.max(1, Math.floor(el / DAY));
+          return [ms + (k + 1) * DAY];
         })
       : []),
     ...(generatedAt > 0 ? [generatedAt + STALE_LIVE_MS] : []),
@@ -1041,7 +1084,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   // Données de plus de 24 h (membre retiré du foyer, consentement retiré, app
   // plus ouverte) : ni prénom ni données, seulement une invitation à ouvrir
   // l'app. Redessin programmé à l'heure dite (RefreshAt), comme l'iPhone.
-  if (generatedAt > 0 && now - generatedAt > EXPIRE_MS) {
+  // Widget vidé (déconnexion, consentement retiré : aucun enfant) : même écran
+  // neutre, plutôt qu'« Aucun repas noté » qui laissait croire à un suivi vide (A06).
+  if ((generatedAt > 0 && now - generatedAt > EXPIRE_MS) || !props.childName?.trim()) {
     const msg = "Ouvrez SuiviBaby pour mettre à jour";
     return (
       <Column

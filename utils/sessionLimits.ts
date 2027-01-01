@@ -58,3 +58,8 @@ export function lateNapMessage(start: Date): string | null {
   const hh = `${String(h).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
   return `Une sieste à ${hh} ? À cette heure-ci, c'est plutôt une nuit.`;
 }
+
+/** Session sans fin ouverte depuis 24 h ou plus : oubliée (le serveur refuse une telle durée). */
+export function isForgottenSession(startMs: number, nowMs = Date.now()): boolean {
+  return Number.isFinite(startMs) && nowMs - startMs >= MAX_SESSION_MS;
+}

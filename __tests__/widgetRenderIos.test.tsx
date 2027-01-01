@@ -113,3 +113,11 @@ describe("session oubliée ? (staleAtMs)", () => {
     expect(allText(show({ lives: [nursing] }))).not.toContain("oubliée");
   });
 });
+
+it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A06)", () => {
+  for (const family of ["systemSmall", "systemMedium"]) {
+    const d = show({ childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, family);
+    expect(allText(d)).toContain("Ouvrez SuiviBaby pour mettre à jour");
+    expect(allText(d)).not.toContain("Aucun repas noté");
+  }
+});

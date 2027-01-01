@@ -181,13 +181,13 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     return Math.max(60, minutesBetween(ms, Math.floor(now / 300000) * 300000));
   };
   const agoText = (ms: number) => {
-    if (isDaysAgo(ms)) return `${Math.max(1, Math.round((now - ms) / 86400000))} j`;
+    if (isDaysAgo(ms)) return `${Math.max(1, Math.floor((now - ms) / 86400000))} j`;
     const m = agoMinutes(ms);
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
   };
   const agoSay = (ms: number) => {
     if (!isDaysAgo(ms)) return minutesSay(agoMinutes(ms));
-    const n = Math.max(1, Math.round((now - ms) / 86400000));
+    const n = Math.max(1, Math.floor((now - ms) / 86400000));
     return `${n} jour${n > 1 ? "s" : ""}`;
   };
   const sideWord = (side: string | null | undefined) => (side === "G" ? "gauche" : side === "D" ? "droit" : "");
@@ -278,7 +278,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   // app plus ouverte) : ni prénom ni données, seulement une invitation à
   // ouvrir l'app. Décidé par le widget à l'heure dite (entrée de timeline
   // préparée, services/widgetSync.ts) : garanti sans réseau ni notification.
-  if (generatedAt > 0 && now - generatedAt > 24 * 3600 * 1000) {
+  // Widget vidé (déconnexion, consentement retiré : aucun enfant) : même écran
+  // neutre, plutôt qu'« Aucun repas noté » qui laissait croire à un suivi vide (A06).
+  if ((generatedAt > 0 && now - generatedAt > 24 * 3600 * 1000) || !props.childName?.trim()) {
     const msg = "Ouvrez SuiviBaby pour mettre à jour";
     const say = `SuiviBaby. ${msg}`;
     if (family === "accessoryInline") return <Text modifiers={[widgetURL(homeUrl), accessibilityLabel(say), typeCap]}>SuiviBaby</Text>;
