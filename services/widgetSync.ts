@@ -113,6 +113,10 @@ function addExactEntries(dates: Set<number>, props: NowWidgetProps, now: number,
     exact(l.staleAtMs);
     exact(l.expiresAtMs);
   }
+  // Dernier repas / change : « 1 j » pile à 24 h révolues (BebeMaintenant.ios.tsx).
+  for (const ms of [props.lastMealMs, props.day?.lastDiaperMs]) {
+    if (typeof ms === "number") exact(ms + 24 * 3600_000);
+  }
   // Minuit local (compteurs du jour masqués) et bascule Sieste/Nuit.
   const d = new Date(now);
   for (const [plusDay, h] of [[1, 0], [0, 8], [0, 19], [1, 8]] as const) {

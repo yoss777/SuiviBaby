@@ -154,7 +154,7 @@ it("petit format, sommeil en cours : total 🌙 natif qui avance seul (A04)", ()
   // Toujours « H'h'mm » (« 0h20 ») : un format en minutes repartirait de 0 à 1 h
   // si l'alarme de redessin tardait.
   expect(raw).toContain(`"startMs":${start},"pattern":"H'h'mm","color":"#1f2937","fontSize":12`);
-  expect(raw).not.toContain("m'm'");
+  expect(raw).not.toContain("m' min'");
 });
 
 it("jours entiers écoulés : 39 h donne « 1 j », pas « 2 j » (A08)", () => {
@@ -195,7 +195,7 @@ it("trois sessions, l'une oubliée : « Sieste ? » en ambre sur la tuile compac
   expect(raw).toContain("#8A4B00");
 });
 
-it("petit widget étroit : si la place réservée au compteur ne tient pas, texte fixe plutôt que perdre la bande (A05)", () => {
+it("petit widget étroit : si le total de sommeil ne peut pas avancer faute de place, il est masqué, repas et changes restent (A05)", () => {
   const start = NOW - 20 * 60_000;
   const d = show(
     {
@@ -205,5 +205,85 @@ it("petit widget étroit : si la place réservée au compteur ne tient pas, text
     { widthDp: 150, heightDp: 200 },
   );
   expect(d.texts).toContain("🍼");
-  expect(d.texts).toContain("20m");
+  expect(d.texts).toContain("💧");
+  // Un total figé (« 20m ») serait faux quelques minutes plus tard.
+  expect(d.texts).not.toContain("🌙");
+  expect(d.texts).not.toContain("20m");
+});
+
+it("sommeil en cours sans vues natives récentes : total masqué plutôt que figé", () => {
+  const start = NOW - 20 * 60_000;
+  const d = dumpWidget(
+    render(
+      widgetProps({
+        lives: [napLive(start)],
+        day: { mealsCount: 1, bottleMl: 0, lastMealMs: NOW - 2 * H, diapersCount: 1, lastDiaperMs: NOW - H, sleepMinutes: 0, sleepRunningFromMs: start },
+      }),
+      { colorScheme: "light", nativeLevel: 2, widthDp: 200, heightDp: 200 },
+    ),
+  );
+  expect(d.texts).toContain("💧");
+  expect(d.texts).not.toContain("🌙");
+});
+
+it("aucun sommeil en cours : total du jour figé affiché (il ne bouge pas)", () => {
+  const d = show(
+    { day: { mealsCount: 1, bottleMl: 0, lastMealMs: NOW - 2 * H, diapersCount: 1, lastDiaperMs: NOW - H, sleepMinutes: 95 } },
+    { widthDp: 200, heightDp: 200 },
+  );
+  expect(d.texts).toContain("🌙");
+  expect(d.texts).toContain("1h35");
+});
+
+// Durées natives toujours « H'h'mm » (« 0h59 », « 1h00 », « 1h03 ») : aucun
+// changement de format à 1 h, donc rien ne dépend d'un redessin à ce moment-là
+// (l'alarme n'est pas exacte : « 3 min » s'affichait au lieu de « 1h03 »).
+describe("format « 0h45 » : passage de 59 min à 1h00 et 1h03 sans redessin", () => {
+  const M = 60_000;
+  const rawOf = (over: Record<string, unknown>, size = { widthDp: 420, heightDp: 222 }) =>
+    JSON.stringify(render(widgetProps(over), { colorScheme: "light", nativeLevel: 3, ...size }));
+  const elapsedPatterns = (raw: string) => [...raw.matchAll(/"pattern":"([^"]+)"/g)].map((m) => m[1]);
+  const restDay = (meal: number, diaper: number) => ({
+    lastMealMs: meal,
+    day: { mealsCount: 1, bottleMl: 0, lastMealMs: meal, diapersCount: 1, lastDiaperMs: diaper, sleepMinutes: 0 },
+  });
+
+  for (const min of [59, 60, 63]) {
+    it(`${min} min : tuile de sieste en cours en « H'h'mm », aucun redessin à début + 1 h`, () => {
+      const start = NOW - min * M;
+      const raw = rawOf({ lives: [napLive(start)] });
+      expect(raw).toContain(`"startMs":${start},"pattern":"H'h'mm"`);
+      expect(elapsedPatterns(raw).every((p) => p === "H'h'mm")).toBe(true);
+      expect(raw).not.toContain(`"atMs":${start + H}`);
+    });
+
+    it(`${min} min : derniers repas et change (grand format) en « H'h'mm »`, () => {
+      const meal = NOW - min * M;
+      const diaper = NOW - (min - 2) * M;
+      const raw = rawOf(restDay(meal, diaper));
+      expect(raw).toContain(`"startMs":${meal},"pattern":"H'h'mm"`);
+      expect(raw).toContain(`"startMs":${diaper},"pattern":"H'h'mm"`);
+      expect(elapsedPatterns(raw).every((p) => p === "H'h'mm")).toBe(true);
+      expect(raw).not.toContain(`"atMs":${meal + H}`);
+      expect(raw).not.toContain(`"atMs":${diaper + H}`);
+    });
+
+    it(`${min} min : dernier repas (petit format) en « H'h'mm »`, () => {
+      const meal = NOW - min * M;
+      const raw = rawOf(restDay(meal, NOW - 3 * H), { widthDp: 200, heightDp: 200 });
+      expect(raw).toContain(`"startMs":${meal},"pattern":"H'h'mm"`);
+      expect(raw).not.toContain(`"atMs":${meal + H}`);
+    });
+
+    it(`${min} min : total de sommeil en cours (colonne du jour, grand format) en « H'h'mm »`, () => {
+      const start = NOW - min * M;
+      const raw = rawOf({
+        lives: [napLive(start)],
+        day: { mealsCount: 1, bottleMl: 0, lastMealMs: NOW - 3 * H, diapersCount: 1, lastDiaperMs: NOW - 3 * H, sleepMinutes: 0, sleepRunningFromMs: start },
+      });
+      expect(elapsedPatterns(raw).length).toBeGreaterThan(0);
+      expect(elapsedPatterns(raw).every((p) => p === "H'h'mm")).toBe(true);
+      expect(raw).not.toContain(`"atMs":${start + H}`);
+    });
+  }
 });

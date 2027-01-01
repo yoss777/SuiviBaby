@@ -122,6 +122,13 @@ it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A0
   }
 });
 
+it("« 1 j » à 24 h révolues, comme Android : 23 h 55 reste une durée", () => {
+  const before = allText(show({ lastMealMs: NOW - (23 * H + 55 * 60_000) }));
+  expect(before).not.toContain("1 j");
+  expect(before).toContain("23h55");
+  expect(allText(show({ lastMealMs: NOW - 24 * H }))).toContain("1 j");
+});
+
 it("jours entiers écoulés : 39 h donne « 1 j » et « 1 jour », pas 2 (A08)", () => {
   const d = show({ lastMealMs: NOW - 39 * H });
   expect(allText(d)).toContain("1 j");

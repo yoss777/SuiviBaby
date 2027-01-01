@@ -169,7 +169,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           .replace(/\b(\d+)h(\d{2})\b/, (_m, h: string, mm: string) => minutesSay(Number(h) * 60 + Number(mm)))
           .replace(/\b(\d+) min\b/, (_m, mm: string) => minutesSay(Number(mm)));
   const sleepLabel = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}` : `${min} min`);
-  const isDaysAgo = (ms: number) => now - ms >= (23 * 60 + 50) * 60000;
+  // « 1 j » à 24 h révolues, comme Android (entrée de timeline pile à 24 h,
+  // services/widgetSync.ts) ; avant, « 23h55 ».
+  const isDaysAgo = (ms: number) => now - ms >= 86400000;
   // « il y a » : à la minute pendant la première heure. Au-delà, la timeline
   // n'a qu'une entrée toutes les 5 min de la pendule (option D,
   // services/widgetSync.ts) : le temps est compté jusqu'au dernier multiple de
@@ -181,13 +183,13 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     return Math.max(60, minutesBetween(ms, Math.floor(now / 300000) * 300000));
   };
   const agoText = (ms: number) => {
-    if (isDaysAgo(ms)) return `${Math.max(1, Math.floor((now - ms) / 86400000))} j`;
+    if (isDaysAgo(ms)) return `${Math.floor((now - ms) / 86400000)} j`;
     const m = agoMinutes(ms);
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
   };
   const agoSay = (ms: number) => {
     if (!isDaysAgo(ms)) return minutesSay(agoMinutes(ms));
-    const n = Math.max(1, Math.floor((now - ms) / 86400000));
+    const n = Math.floor((now - ms) / 86400000);
     return `${n} jour${n > 1 ? "s" : ""}`;
   };
   const sideWord = (side: string | null | undefined) => (side === "G" ? "gauche" : side === "D" ? "droit" : "");
