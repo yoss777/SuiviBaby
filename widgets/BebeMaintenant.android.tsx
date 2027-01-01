@@ -274,9 +274,15 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     const k = daysAgo(ms);
     return k <= 0 ? `à ${clock(ms)}` : k === 1 ? `hier à ${clock(ms)}` : `le ${ddmm(ms)} à ${clock(ms)}`;
   };
-  // Au-delà de 23 h 50, la durée passe en jours (texte) : l'horloge native
-  // repartirait de « 0h00 » à 24 h ; la marge couvre le retard de l'alarme.
-  const DAYS_FROM_MS = 23 * HOUR + 50 * 60 * 1000;
+  // Au-delà de 23 h, la durée passe en texte : l'horloge native (heure modulo
+  // 24) repartirait de « 0h00 » à 24 h. La marge d'1 h couvre le retard de
+  // l'alarme de redessin, non exacte (plusieurs minutes constatées).
+  const DAYS_FROM_MS = 23 * HOUR;
+  // Jours entiers écoulés (39 h = « 1 j », A08) ; entre 23 h et 24 h : « > 23 h ».
+  const longAgo = (ms: number) => {
+    const d = Math.floor((now - ms) / DAY);
+    return d >= 1 ? `${d} j` : "> 23 h";
+  };
   // Filet de fraîcheur : une session en cours sans mise à jour depuis 2 h peut
   // être finie ailleurs sans qu'on le sache ; on dit de quand date l'info.
   const STALE_LIVE_MS = 2 * HOUR;
@@ -295,11 +301,16 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   const sleepNowMin = day ? day.sleepMinutes + (sleepRunning != null ? Math.max(0, Math.floor(now / 60000) - Math.floor(sleepRunning / 60000)) : 0) : 0;
   // Dit par TalkBack : la description n'est recalculée qu'au redessin, donc
   // pendant un sommeil on dit le terminé et l'heure de début (toujours justes).
+  // sleepRunningFromMs est borné à minuit (calcul du total du jour) : l'heure
+  // dite vient de la session (« nuit en cours depuis hier à 21:00 »).
+  const sleepLive = lives.find((l) => l.kind === "sleep");
+  const sleepWord = sleepLive?.nap === true ? "sieste" : sleepLive?.nap === false ? "nuit" : "sommeil";
+  const sleepSinceMs = sleepLive ? sleepLive.sinceMs || sleepLive.timerStartMs : sleepRunning;
   const sleepSay = !day
     ? ""
     : sleepRunning == null
       ? `${spokenDur(day.sleepMinutes)} de sommeil`
-      : `${day.sleepMinutes > 0 ? `${spokenDur(day.sleepMinutes)} de sommeil terminé, ` : ""}sommeil en cours depuis ${clock(sleepRunning)}`;
+      : `${day.sleepMinutes > 0 ? `${spokenDur(day.sleepMinutes)} de sommeil avant ${sleepWord === "sommeil" ? "le" : "la"} ${sleepWord} en cours, ` : `${sleepWord} en cours, `}commencé${sleepWord === "sommeil" ? "" : "e"} ${whenSpoken(sleepSinceMs as number)}`;
 
   // ----- Grille -----
   const env = environment as WidgetEnvironment & { widthDp?: number; heightDp?: number };
@@ -336,12 +347,19 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   const bandValues = day
     ? [`${day.mealsCount}`, `${day.diapersCount}`, sleepLabel(sleepNowMin).replace(" min", "m")]
     : [];
-  // Sommeil en cours : le total avance seul, la place est réservée pour le
-  // plus large à venir (« 59m », puis « 23h59 » après le redessin d'1 h).
-  const bandSleepW =
-    day && sleepBaseMs != null ? (now - sleepBaseMs < HOUR ? "59m" : "23h59") : (bandValues[2] ?? "");
-  const bandWidths = bandValues.length ? [bandValues[0], bandValues[1], bandSleepW] : [];
-  const bandUsed = bandWidths.reduce((sum, v) => sum + bandCellW(v), 0);
+  // Sommeil en cours : total natif qui avance seul, toujours « H'h'mm »
+  // (« 0h12 », « 1h05 ») : un format en minutes repartirait de 0 à 1 h si le
+  // redessin (alarme non exacte) tardait. Début arrondi à la minute, comme
+  // l'horloge. Place réservée jusqu'à « 9h59 » (redessin à 10 h), sinon
+  // « 23h59 » ; si la réserve ne tient pas, texte fixe plutôt que perdre la bande.
+  const bandStart = sleepBaseMs != null ? Math.floor(sleepBaseMs / 60000) * 60000 : null;
+  const bandReserve = bandStart != null ? (now - bandStart < 10 * HOUR ? "9h59" : "23h59") : null;
+  const bandWidthOf = (third: string) =>
+    bandValues.length ? [bandValues[0], bandValues[1], third].reduce((sum, v) => sum + bandCellW(v), 0) : 0;
+  const bandNative =
+    bandStart != null && bandReserve != null && now - bandStart < DAYS_FROM_MS && bandWidthOf(bandReserve) + 8 <= innerW;
+  const bandSleepW = bandNative ? (bandReserve as string) : (bandValues[2] ?? "");
+  const bandUsed = bandWidthOf(bandSleepW);
   const bandFits = bandUsed + 8 <= innerW;
   const bandWanted = small && day && n <= 1 && bandFits ? S(26) : 0;
   const bandH = n === 1 && bandWanted > 0 && zoneH - bandWanted < SINGLE_MIN ? 0 : bandWanted;
@@ -403,7 +421,11 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
       // qui avance seule. Les secondes de la 1re minute ont été essayées : le
       // redessin à 1 min dépend d'une alarme Android non exacte, qui n'arrivait
       // pas (secondes restées affichées après 4 min sur le S21).
-      elapsed(l.timerStartMs, liveStale ? C.softOnTile : isStale(l) ? C.warn : C.strong, sp)
+      // Plus de 23 h : texte (« > 23 h », « 1 j ») ; l'horloge native
+      // repartirait de 0h00 à 24 h (une nuit oubliée lue « 0h05 »).
+      now - l.timerStartMs >= DAYS_FROM_MS
+        ? txt(longAgo(l.timerStartMs), liveStale ? C.softOnTile : C.warn, sp, true)
+        : elapsed(l.timerStartMs, liveStale ? C.softOnTile : isStale(l) ? C.warn : C.strong, sp)
     );
   // Sommeil : « Sieste » ou « Nuit », comme sur l'Accueil.
   const labelOf = (l: WidgetLive) =>
@@ -490,7 +512,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
               <Spacer modifiers={[width(4)]} />
               <Box contentAlignment="bottomStart" modifiers={[size(boxW, bigH)]}>
                 {old
-                  ? txt(`${Math.max(1, Math.floor((now - (ms as number)) / DAY))} j`, late ? C.alert : C.strong, big, true)
+                  ? txt(longAgo(ms as number), late ? C.alert : C.strong, big, true)
                   : elapsed(ms, late ? C.alert : C.strong, numSp)}
               </Box>
               {late || ahead ? <Spacer modifiers={[width(6)]} /> : null}
@@ -554,7 +576,7 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
         {fixedLine(
           big,
           old
-            ? txt(`${Math.max(1, Math.floor((now - mealMs) / DAY))} j`, mealLate ? C.alert : C.strong, big, true)
+            ? txt(longAgo(mealMs), mealLate ? C.alert : C.strong, big, true)
             : elapsed(mealMs, mealLate ? C.alert : C.strong, big),
         )}
         {gap(2)}
@@ -731,9 +753,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
       >
         {chronoOnly ? null : (
           <Row verticalAlignment="center" modifiers={[width(labelW)]}>
-            {dot(k.dot)}
+            {dot(isStale(l) ? C.warn : k.dot)}
             <Spacer modifiers={[width(5)]} />
-            {txt(label, k.text, small ? 11 : 12, true)}
+            {txt(isStale(l) ? "Oubliée ?" : label, isStale(l) ? C.warn : k.text, small ? 11 : 12, true)}
           </Row>
         )}
         {/* Pas de bouton d'arrêt à 3 sessions : trop petit pour le doigt ; l'appui
@@ -949,18 +971,13 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           <Spacer modifiers={[width(bandGap)]} />
           {cell("💧", values[1], diaperLate, `${day.diapersCount} change${day.diapersCount > 1 ? "s" : ""}${diaperLate ? ", rappel dépassé" : ""}`)}
           <Spacer modifiers={[width(bandGap)]} />
-          {sleepBaseMs != null && nativeLevel >= 3 && now - sleepBaseMs < DAYS_FROM_MS ? (
+          {bandNative && bandStart != null && nativeLevel >= 3 ? (
             // Sommeil en cours : total qui avance seul (le texte restait figé
-            // entre deux redessins). Format « 12m » puis « 1h05 » ; redessin à 1 h.
+            // entre deux redessins, A04), « 0h12 » puis « 1h05 ».
             <Row verticalAlignment="center" modifiers={[width(bandCellW(bandSleepW)), semantics({ contentDescription: sleepSay })]}>
               {txt("🌙", C.strong, 12)}
               <Spacer modifiers={[width(4)]} />
-              <Elapsed
-                startMs={Math.floor(sleepBaseMs / 60000) * 60000}
-                pattern={now - sleepBaseMs < HOUR ? "m'm'" : "H'h'mm"}
-                color={C.strong}
-                fontSize={12}
-              />
+              {fixedLine(12, <Elapsed startMs={bandStart} pattern="H'h'mm" color={C.strong} fontSize={12} />)}
             </Row>
           ) : (
             cell("🌙", values[2], false, sleepSay)
@@ -980,6 +997,11 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
     ...lives.filter((l) => l.expiresAtMs != null).map((l) => l.expiresAtMs as number),
     // Total de sommeil qui passe 1 h : le format change (« 59 min » → « 1h00 »).
     ...(sleepBaseMs != null ? [Math.floor(sleepBaseMs / 60000) * 60000 + HOUR] : []),
+    ...(bandStart != null ? [bandStart + 10 * HOUR] : []),
+    // Session de plus de 23 h : passage au texte (« > 23 h »), puis aux jours.
+    ...lives
+      .filter((l) => l.kind !== "nursing")
+      .flatMap((l) => [l.timerStartMs + DAYS_FROM_MS, l.timerStartMs + (Math.floor((now - l.timerStartMs) / DAY) + 1) * DAY]),
     ...(n === 0 && props.lastMealMs ? [props.lastMealMs + HOUR] : []),
     nextMidnight,
     midnightFromNow,
@@ -990,8 +1012,8 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
           if (!ms) return [];
           const el = now - ms;
           if (el < DAYS_FROM_MS) return [ms + DAYS_FROM_MS];
-          // Jours entiers écoulés (39 h = « 1 j », A08) : change à chaque 24 h.
-          const k = Math.max(1, Math.floor(el / DAY));
+          // « > 23 h » puis jours entiers (A08) : change à 24 h, puis chaque 24 h.
+          const k = Math.floor(el / DAY);
           return [ms + (k + 1) * DAY];
         })
       : []),
@@ -1084,9 +1106,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   // Données de plus de 24 h (membre retiré du foyer, consentement retiré, app
   // plus ouverte) : ni prénom ni données, seulement une invitation à ouvrir
   // l'app. Redessin programmé à l'heure dite (RefreshAt), comme l'iPhone.
-  // Widget vidé (déconnexion, consentement retiré : aucun enfant) : même écran
+  // Widget vidé (déconnexion, consentement retiré : ni enfant ni prénom) : même écran
   // neutre, plutôt qu'« Aucun repas noté » qui laissait croire à un suivi vide (A06).
-  if ((generatedAt > 0 && now - generatedAt > EXPIRE_MS) || !props.childName?.trim()) {
+  if ((generatedAt > 0 && now - generatedAt > EXPIRE_MS) || (!props.childName?.trim() && !props.childId)) {
     const msg = "Ouvrez SuiviBaby pour mettre à jour";
     return (
       <Column

@@ -116,8 +116,14 @@ describe("session oubliée ? (staleAtMs)", () => {
 
 it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A06)", () => {
   for (const family of ["systemSmall", "systemMedium"]) {
-    const d = show({ childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, family);
+    const d = show({ childId: undefined, childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, family);
     expect(allText(d)).toContain("Ouvrez SuiviBaby pour mettre à jour");
     expect(allText(d)).not.toContain("Aucun repas noté");
   }
+});
+
+it("jours entiers écoulés : 39 h donne « 1 j » et « 1 jour », pas 2 (A08)", () => {
+  const d = show({ lastMealMs: NOW - 39 * H });
+  expect(allText(d)).toContain("1 j");
+  expect(allText(d)).not.toContain("2 j");
 });

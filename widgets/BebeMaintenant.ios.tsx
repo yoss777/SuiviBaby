@@ -278,9 +278,9 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   // app plus ouverte) : ni prénom ni données, seulement une invitation à
   // ouvrir l'app. Décidé par le widget à l'heure dite (entrée de timeline
   // préparée, services/widgetSync.ts) : garanti sans réseau ni notification.
-  // Widget vidé (déconnexion, consentement retiré : aucun enfant) : même écran
+  // Widget vidé (déconnexion, consentement retiré : ni enfant ni prénom) : même écran
   // neutre, plutôt qu'« Aucun repas noté » qui laissait croire à un suivi vide (A06).
-  if ((generatedAt > 0 && now - generatedAt > 24 * 3600 * 1000) || !props.childName?.trim()) {
+  if ((generatedAt > 0 && now - generatedAt > 24 * 3600 * 1000) || (!props.childName?.trim() && !props.childId)) {
     const msg = "Ouvrez SuiviBaby pour mettre à jour";
     const say = `SuiviBaby. ${msg}`;
     if (family === "accessoryInline") return <Text modifiers={[widgetURL(homeUrl), accessibilityLabel(say), typeCap]}>SuiviBaby</Text>;
@@ -458,8 +458,8 @@ const BebeMaintenant = (props: NowWidgetProps, environment: WidgetEnvironment) =
   ];
   const titleRow = (l: WidgetLive, text: string, sp: number) => (
     <HStack spacing={5}>
-      {dotText(CAT[l.kind].dot, 8)}
-      <Text modifiers={[F(sp, "semibold"), foregroundStyle(CAT[l.kind].text), ...fit1]}>{text}</Text>
+      {dotText(isStale(l) ? C.warn : CAT[l.kind].dot, 8)}
+      <Text modifiers={[F(sp, "semibold"), foregroundStyle(isStale(l) ? C.warn : CAT[l.kind].text), ...fit1]}>{text}</Text>
     </HStack>
   );
   // Une session : grande tuile (titre, [autre sein], chrono et « ■ Arrêter » sur la même ligne).

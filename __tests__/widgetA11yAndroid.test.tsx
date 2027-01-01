@@ -62,7 +62,7 @@ describe("accessibilité", () => {
       lives: [napLive(NOW - 20 * 60_000)],
       day: { mealsCount: 0, bottleMl: 0, lastMealMs: null, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 95, sleepRunningFromMs: NOW - 20 * 60_000 },
     });
-    expect(d.a11y.some((a) => a.includes("1 heure et 35 minutes de sommeil terminé, sommeil en cours depuis 14:40"))).toBe(true);
+    expect(d.a11y.some((a) => a.includes("1 heure et 35 minutes de sommeil avant la sieste en cours, commencée à 14:40"))).toBe(true);
   });
 
   it("tuile tétée : le contenu, puis l'action", () => {
@@ -478,5 +478,19 @@ describe("grand texte : tuiles de session sans débordement (A2, A3, A4, A7)", (
         expect(cells.reduce((s, c) => s + wOf(c), 0)).toBeLessThanOrEqual(dp - 24);
       }
     }
+  });
+});
+
+describe("sommeil commencé avant minuit (total du jour borné à minuit)", () => {
+  it("l'heure dite est celle de la nuit, pas « 00:00 »", () => {
+    const start = at(-1, 21, 0);
+    const night = { ...napLive(start), nap: false, sinceMs: start };
+    const d = show({
+      lives: [night],
+      day: { mealsCount: 0, bottleMl: 0, lastMealMs: null, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0, sleepRunningFromMs: at(0, 0, 0) },
+    });
+    const say = d.a11y.join(" | ");
+    expect(say).toContain("nuit en cours, commencée hier à 21:00");
+    expect(say).not.toContain("00:00");
   });
 });

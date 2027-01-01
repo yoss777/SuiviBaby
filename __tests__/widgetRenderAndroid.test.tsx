@@ -116,7 +116,7 @@ describe("petit format au repos : dernier repas de plus de 24 h (A01)", () => {
   });
 });
 
-it("petit format au repos : redessin au passage en jours (23 h 50) du dernier repas", () => {
+it("petit format au repos : « > 23 h » puis redessin au passage à « 1 j »", () => {
   const meal = NOW - 23 * H;
   const raw = JSON.stringify(
     render(widgetProps({ lastMealMs: meal, day: { mealsCount: 0, bottleMl: 0, lastMealMs: meal, diapersCount: 0, lastDiaperMs: null, sleepMinutes: 0 } }), {
@@ -126,7 +126,9 @@ it("petit format au repos : redessin au passage en jours (23 h 50) du dernier re
       heightDp: 200,
     }),
   );
-  expect(raw).toContain(`"atMs":${meal + 23 * H + 50 * 60_000}`);
+  // Seuil à 23 h (marge d'1 h pour l'alarme) : « > 23 h » tout de suite, puis « 1 j » à 24 h.
+  expect(raw).toContain("> 23 h");
+  expect(raw).toContain(`"atMs":${meal + 24 * H}`);
 });
 
 it("oubliée ? avec données anciennes : titre en ambre même si le chrono est gris (A09)", () => {
@@ -149,7 +151,10 @@ it("petit format, sommeil en cours : total 🌙 natif qui avance seul (A04)", ()
       { colorScheme: "light", nativeLevel: 3, widthDp: 200, heightDp: 200 },
     ),
   );
-  expect(raw).toContain("m'm'");
+  // Toujours « H'h'mm » (« 0h20 ») : un format en minutes repartirait de 0 à 1 h
+  // si l'alarme de redessin tardait.
+  expect(raw).toContain(`"startMs":${start},"pattern":"H'h'mm","color":"#1f2937","fontSize":12`);
+  expect(raw).not.toContain("m'm'");
 });
 
 it("jours entiers écoulés : 39 h donne « 1 j », pas « 2 j » (A08)", () => {
@@ -161,8 +166,43 @@ it("jours entiers écoulés : 39 h donne « 1 j », pas « 2 j » (A08)", () => 
 
 it("widget vidé (aucun enfant) : écran neutre, pas « Aucun repas noté » (A06)", () => {
   for (const size of [{ widthDp: 420, heightDp: 222 }, { widthDp: 200, heightDp: 200 }]) {
-    const d = show({ childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, size);
+    const d = show({ childId: undefined, childName: "", lastMealMs: null, day: null, lives: [], live: null, recent: [] }, size);
     expect(allText(d)).toContain("Ouvrez SuiviBaby pour mettre à jour");
     expect(allText(d)).not.toContain("Aucun repas noté");
   }
+});
+
+it("session ouverte depuis plus de 23 h : texte, pas l'horloge qui repart de 0h00", () => {
+  const start = NOW - (100 * H + 12 * 60_000);
+  const raw = JSON.stringify(render(widgetProps({ lives: [{ ...napLive(start), staleAtMs: start + 6 * H }] }), { colorScheme: "light", nativeLevel: 3, widthDp: 420, heightDp: 222 }));
+  expect(raw).toContain("4 j");
+  expect(raw).not.toContain(`"startMs":${start}`);
+});
+
+it("trois sessions, l'une oubliée : « Oubliée ? » en ambre sur la tuile compacte (A09)", () => {
+  const stale = { ...napLive(NOW - 7 * H), staleAtMs: NOW - H };
+  const walk = (startMs: number) => ({ ...napLive(startMs), kind: "walk", nap: null });
+  const raw = JSON.stringify(
+    render(widgetProps({ lives: [stale, walk(NOW - 10 * 60_000), { ...napLive(NOW - 20 * 60_000), nap: false }], generatedAtMs: NOW - 3 * H }), {
+      colorScheme: "light",
+      nativeLevel: 3,
+      widthDp: 420,
+      heightDp: 222,
+    }),
+  );
+  expect(raw).toContain("Oubliée ?");
+  expect(raw).toContain("#8A4B00");
+});
+
+it("petit widget étroit : si la place réservée au compteur ne tient pas, texte fixe plutôt que perdre la bande (A05)", () => {
+  const start = NOW - 20 * 60_000;
+  const d = show(
+    {
+      lives: [napLive(start)],
+      day: { mealsCount: 5, bottleMl: 0, lastMealMs: NOW - H, diapersCount: 10, lastDiaperMs: NOW - H, sleepMinutes: 0, sleepRunningFromMs: start },
+    },
+    { widthDp: 150, heightDp: 200 },
+  );
+  expect(d.texts).toContain("🍼");
+  expect(d.texts).toContain("20m");
 });

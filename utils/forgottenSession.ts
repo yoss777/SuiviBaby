@@ -19,3 +19,11 @@ export function suggestForgottenEnd(start: Date, kind: "nap" | "night" | "walk",
   endOfDay.setHours(23, 59, 0, 0);
   return new Date(Math.min(end, endOfDay.getTime()));
 }
+
+/**
+ * Session « oubliée ? » : même seuil que l'Accueil et le widget (sieste > 6 h,
+ * nuit > 15 h, balade > 9 h).
+ */
+export function isStaleSession(startMs: number, kind: "nap" | "night" | "walk", nowMs = Date.now()): boolean {
+  return Number.isFinite(startMs) && nowMs - startMs >= STALE_MS[kind];
+}
