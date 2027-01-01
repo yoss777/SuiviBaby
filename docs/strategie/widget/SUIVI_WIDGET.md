@@ -250,15 +250,15 @@ copier de jeton, d’adresse, de prénom réel ou de données de santé dans le 
 
 | ID | Cas et plateforme | Écart et reproduction | Gravité | Responsable | Version cible | Correctif ou PR | Nouvel essai et état |
 |---|---|---|---|---|---|---|---|
-| A01 | F01, Android petit format | Dernier repas vieux de 4 j 4h25 affiché « il y a 4h25 » et « à 06:06 » sans la date. La zone de repos du petit format utilise le motif « H'h'mm » de l’horloge native, qui repart de zéro toutes les 24 h, et n’a pas la bascule en jours du grand format (23 h 50). Reproduit en R08 | Moyenne | Développement | 1.0.40 ou 1.1.1 | — | Ouvert |
-| A02 | Journal, Android | Une sieste de plus de 24 h reste « en cours » au Journal (100h12) alors que l’accueil l’écarte | Mineure | Développement | À arbitrer | — | Ouvert |
-| A03 | F02, F05, Android | Lecteur d’écran : « 0 minute » pour une session de moins d’1 h (l’affichage dit 20 min) ; correct au-delà d’1 h | Mineure | Développement | 1.1.1 | — | Ouvert |
-| A04 | F05, Android | Total de sommeil figé entre deux redessins (ex. 2h01 pendant que la tuile dit 4h01) ; écart d’1 min entre tuile et total | Mineure | Développement | À arbitrer | — | Ouvert |
-| A05 | F01, Android | Total de sommeil tronqué « 🌙 … » dans la bande du petit format | Mineure | Développement | 1.1.1 | — | Ouvert |
-| A06 | C04, Android | Après retrait du consentement, « Aucun repas noté » laisse croire qu’aucun repas n’existe | Mineure | Développement | À arbitrer | — | Ouvert |
-| A07 | C01, Android | « màj 00:00 » vu à la pose du widget | Mineure | Développement | À vérifier | — | Ouvert |
-| A08 | C05, Samsung | « il y a 2 j » pour 39 h 17 (arrondi) | Mineure | Développement | À arbitrer | — | Ouvert |
-| A09 | F05, Android | « oubliée ? » reste violet (grisé « à vérifier ») au lieu de l’ambre prévu par le code | Mineure | Développement | À vérifier | — | Ouvert |
+| A01 | F01, Android petit format | Dernier repas vieux de 4 j 4h25 affiché « il y a 4h25 » et « à 06:06 » sans la date. La zone de repos du petit format utilise le motif « H'h'mm » de l’horloge native, qui repart de zéro toutes les 24 h, et n’a pas la bascule en jours du grand format (23 h 50). Reproduit en R08 | Moyenne | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A02 | Journal, Android | Une sieste de plus de 24 h reste « en cours » au Journal (100h12) alors que l’accueil l’écarte | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A03 | F02, F05, Android | Lecteur d’écran : « 0 minute » pour une session de moins d’1 h (l’affichage dit 20 min) ; correct au-delà d’1 h | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A04 | F05, Android | Total de sommeil figé entre deux redessins (ex. 2h01 pendant que la tuile dit 4h01) ; écart d’1 min entre tuile et total | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A05 | F01, Android | Total de sommeil tronqué « 🌙 … » dans la bande du petit format | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A06 | C04, Android | Après retrait du consentement, « Aucun repas noté » laisse croire qu’aucun repas n’existe | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A07 | C01, Android | « màj 00:00 » vu à la pose du widget | Mineure | Développement | 1.0.40 | — | À reconfirmer (non corrigé : heure des dernières données) |
+| A08 | C05, Samsung | « il y a 2 j » pour 39 h 17 (arrondi) | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
+| A09 | F05, Android | « oubliée ? » reste violet (grisé « à vérifier ») au lieu de l’ambre prévu par le code | Mineure | Développement | 1.0.40 | PR #229 | Corrigé, à revérifier sur appareil |
 
 ## Décisions
 
